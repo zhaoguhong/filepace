@@ -1,5 +1,12 @@
 # First-version scope and verification
 
+## Release verification for 0.12.1
+
+- Both release runners checked commit `c0cf69d` with 116 frontend and 133 Chromium tests. Locked Rust tests passed 106 cases on macOS and 88 on Windows. The Windows jobs verified the installed app, current-user installation and first installation without WebView2. [Release CI](https://github.com/zhaoguhong/filepace/actions/runs/46885245305)
+- The final DMG passed its checksum check. Its Apple Silicon app matched the updater archive, passed strict code-signature verification and launched with workspace writes isolated. Copy Full Text in its Space preview put the complete YAML fixture on the system clipboard, including indentation and the final newline. Finder drag and cross-window Option gestures were not manually reverified for this patch.
+- The Windows installer passed archive integrity checks. Its extracted x64 executable reported version 0.12.1.0. Both updater signatures verified with the app's public key and bound version 0.12.1. The license archive includes the Rust 1.100.1 standard-library notices used by both release runners.
+- Anonymous downloads of all eight public assets matched the prepublication SHA-256 digests. The stable updater endpoint served the verified manifest for both platforms. [Release downloads](https://github.com/zhaoguhong/filepace/releases/tag/v0.12.1)
+
 ## Text preview clipboard checks
 
 - The locally installed Apple Silicon app passed strict code-signature verification. In a separate Filepace window, the column preview exposed Copy Full Text for a real YAML fixture. Activating the same button in its Space preview wrote the complete file to the macOS clipboard, including the Chinese comment, indentation and final newline. The original four tabs were visible after closing the test window.
