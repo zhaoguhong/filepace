@@ -1,5 +1,12 @@
 # First-version scope and verification
 
+## Text preview clipboard checks
+
+- The locally installed Apple Silicon app passed strict code-signature verification. In a separate Filepace window, the column preview exposed Copy Full Text for a real YAML fixture. Activating the same button in its Space preview wrote the complete file to the macOS clipboard, including the Chinese comment, indentation and final newline. The original four tabs were visible after closing the test window.
+- A local Chromium check exercised both Space preview and column preview for Markdown, Java, TXT, YAML and YML. In all ten cases the desktop clipboard command received the original string, including YAML indentation and comments, Markdown markup and trailing line endings.
+- A Chromium test opens a text preview with Space, activates Copy Full Text from the keyboard and checks the complete text sent to the desktop clipboard command, including line endings and content beyond the 120,000-character display limit. Switching to the next file copies its own text.
+- A browser fixture copies from the formatted Markdown column preview and retries a rejected clipboard write. Component tests check that empty files and invalid preview responses have no full-text copy action.
+
 ## Release verification for 0.12.0
 
 - Candidate `d3fa4b3` passed 116 frontend and 132 Chromium tests on each platform. The locked Rust suite passed 106 tests on macOS and 88 on Windows, including the Windows Recycle Bin worker listing a recycled folder by its original name and preserving its contents through restoration. Installed Windows checks covered current-user setup and first installation without a preinstalled WebView2 runtime. [Release checks](https://github.com/zhaoguhong/filepace/actions/runs/45567753373)

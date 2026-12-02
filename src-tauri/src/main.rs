@@ -723,8 +723,13 @@ fn clipboard_copy_paths(paths: Vec<String>, names_only: Option<bool>) -> Result<
         .collect::<std::io::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
     let separator = if cfg!(windows) { "\r\n" } else { "\n" };
+    clipboard_copy_text(paths.join(separator))
+}
+
+#[tauri::command]
+fn clipboard_copy_text(text: String) -> Result<(), String> {
     ClipboardContext::new()
-        .and_then(|clipboard| clipboard.set_text(paths.join(separator)))
+        .and_then(|clipboard| clipboard.set_text(text))
         .map_err(|e| e.to_string())
 }
 
@@ -1903,6 +1908,7 @@ fn main() {
             clipboard_set,
             clipboard_get,
             clipboard_copy_paths,
+            clipboard_copy_text,
             start_file_drag,
             start_task,
             undo_last,

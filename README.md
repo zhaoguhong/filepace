@@ -12,7 +12,7 @@ Filepace 是一款适用于 macOS 和 Windows 的本地文件管理器。你可�
 
 ## 下载安装
 
-| 平台 | v0.12.0 安装包 | 安装方式 |
+| 平台 | v0.12.1 安装包 | 安装方式 |
 | --- | --- | --- |
 | macOS（Apple 芯片） | [下载 DMG][mac-download] | 打开磁盘映像，将 Filepace 拖到「应用程序」。 |
 | Windows（x64） | [下载 EXE][windows-download] | 双击安装包，为当前用户安装。缺少 WebView2 时，安装程序会联网下载。 |
@@ -38,6 +38,7 @@ macOS 版采用临时签名，尚未通过 Apple 公证，首次打开时可能�
 | 想做什么 | 从哪里开始 |
 | --- | --- |
 | 在当前文件夹和子文件夹里找文件 | 按 **⌘F / Ctrl+F**。可按名称、类型、修改日期或最小大小筛选，也可保存常用条件。 |
+| 复制文本全文 | 在空格预览或列视图的预览顶部点击「复制全文」。支持 YAML、Markdown、Java、TXT 等文本文件，保留原文的缩进和换行。 |
 | 快速查看文件内容 | 选中文件后按 **空格**。支持 PDF、Markdown、JSON、CSV/TSV 和代码等格式。 |
 | 打包或解压文件 | 从右键菜单压缩为 ZIP，或浏览 ZIP 包内的文件并选择解压位置。 |
 | 批量改名 | 选中同一目录内的多个项目，按 **F2** 预览查找替换、前后缀或编号的结果，再应用。 |
@@ -97,9 +98,9 @@ npm run tauri -- build --bundles nsis
 
 提交问题或代码前，请阅读[贡献指南](CONTRIBUTING.md)和[仓库约定](AGENTS.md)。Filepace 采用 [MIT 许可证](LICENSE)。
 
-[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.12.0
-[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.0/Filepace_0.12.0_aarch64.dmg
-[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.0/Filepace_0.12.0_x64-setup.exe
+[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.12.1
+[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.1/Filepace_0.12.1_aarch64.dmg
+[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.1/Filepace_0.12.1_x64-setup.exe
 [gatekeeper]: https://support.apple.com/zh-cn/102445
 [smartscreen]: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 [tauri]: https://v2.tauri.app/start/prerequisites/

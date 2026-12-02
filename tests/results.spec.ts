@@ -85,7 +85,9 @@ async function setup(page: Page, platform?: string, seedSearch = true) {
               skipped: 0,
             };
           if (command === "read_preview")
-            return "# Results preview\n\nA local test file.";
+            return args.path === root + "/file-01.txt"
+              ? "首行\r\n" + "x".repeat(120_000) + "\r\n末行\n"
+              : "# Results preview\n\nA local test file.";
           if (command === "storage_volumes") return [];
           if (command === "scan_storage")
             return {
@@ -392,10 +394,27 @@ test("previews and advances within search results without losing the selection",
   await expect(
     page.getByRole("dialog", { name: "预览 file-01.txt", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(/仅预览前/)).toBeVisible();
+  const copy = page.getByRole("button", { name: "复制全文", exact: true });
+  await copy.press("Space");
+  await expect(page.getByRole("button", { name: "已复制全文" })).toBeVisible();
+  const copied = () =>
+    page.evaluate(() =>
+      (window as unknown as { resultsFixture: Fixture }).resultsFixture.calls
+        .filter((call) => call.command === "clipboard_copy_text")
+        .map((call) => call.args.text),
+    );
+  expect(await copied()).toEqual([
+    "首行\r\n" + "x".repeat(120_000) + "\r\n末行\n",
+  ]);
   await page.keyboard.press("ArrowRight");
   await expect(
     page.getByRole("dialog", { name: "预览 file-02.txt", exact: true }),
   ).toBeVisible();
+  await copy.click();
+  expect((await copied()).at(-1)).toBe(
+    "# Results preview\n\nA local test file.",
+  );
   await page.keyboard.press("Escape");
   await expect(
     page.getByRole("button", { name: "关闭预览", exact: true }),

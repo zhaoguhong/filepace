@@ -32,6 +32,29 @@ test("browse, filter, tabs, restore, preview and grid", async ({ page }) => {
   await page.screenshot({ path: "test-results/filepace-main.png" });
 });
 
+test("copies Markdown source from the column preview and retries clipboard failures", async ({ page }) => {
+  await page.addInitScript(() => {
+    let attempts = 0;
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        async writeText(text: string) {
+          if (++attempts === 1) throw new Error("Clipboard unavailable");
+          Object.assign(window, { copiedPreviewText: text });
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "列视图", exact: true }).click();
+  await page.getByLabel("文件列表", { exact: true }).getByRole("option", { name: /产品需求\.md/ }).click();
+  const column = page.getByRole("region", { name: "文件预览" });
+  await column.getByRole("button", { name: "复制全文" }).click();
+  await column.getByRole("button", { name: "复制失败，重试" }).press("Enter");
+  await expect(column.getByRole("button", { name: "已复制全文" })).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { copiedPreviewText?: string }).copiedPreviewText))
+    .toBe("Filepace 界面预览\n\n启动桌面应用以浏览和管理真实文件。");
+});
+
 test("distinguishes document icons and saves the chosen size per tab", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "列表视图" }).click();

@@ -42,6 +42,7 @@ describe("read-only rich text previews", () => {
       <TextPreview name="empty.json" text="" />,
     );
     expect(empty).toContain("文件为空");
+    expect(empty).not.toContain("复制全文");
     expect(empty).not.toContain("正在读取");
     expect(
       renderToStaticMarkup(
@@ -57,6 +58,7 @@ describe("read-only rich text previews", () => {
         <TextPreview name="native.json" text={value as unknown as string} />,
       );
       expect(markup).toContain("暂时无法生成文本预览");
+      expect(markup).not.toContain("复制全文");
       expect(markup).not.toContain("正在读取");
     },
   );

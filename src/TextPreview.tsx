@@ -1,4 +1,5 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { call, desktop } from "./bridge";
 import {
   codeTokens,
   formatJson,
@@ -191,6 +192,44 @@ function markdownBlocks(text: string): ReactNode[] {
   return blocks;
 }
 
+function CopyFullText({ text }: { text: string }) {
+  const [status, setStatus] = useState<
+    "idle" | "copying" | "copied" | "failed"
+  >("idle");
+  useEffect(() => {
+    if (status !== "copied") return;
+    const timer = window.setTimeout(() => setStatus("idle"), 2000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  async function copy() {
+    setStatus("copying");
+    try {
+      if (desktop) await call("clipboard_copy_text", { text });
+      else await navigator.clipboard.writeText(text);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      title="复制文件的完整原文"
+      aria-live="polite"
+      disabled={status === "copying"}
+      onClick={() => void copy()}
+    >
+      {status === "copied"
+        ? "已复制全文"
+        : status === "failed"
+          ? "复制失败，重试"
+          : "复制全文"}
+    </button>
+  );
+}
+
 export default function TextPreview({
   name,
   text: inputText,
@@ -243,13 +282,20 @@ export default function TextPreview({
       className={`text-preview${compact ? " text-preview-compact" : ""}`}
       aria-label={`${label}预览`}
     >
-      <div className="text-preview-toolbar">
+      <div
+        className="text-preview-toolbar"
+        onKeyDown={(event) => {
+          if (event.key === " " || event.key === "Enter")
+            event.stopPropagation();
+        }}
+      >
         <span>{label} · 只读</span>
         {kind !== "text" && !error && text !== undefined && (
           <button onClick={() => setRaw(!raw)} aria-pressed={raw}>
             {raw ? "格式预览" : "查看原文"}
           </button>
         )}
+        {!error && text && <CopyFullText text={text} />}
       </div>
       {error ? (
         <p className="text-preview-note" role="status">
@@ -264,7 +310,7 @@ export default function TextPreview({
           {truncated && (
             <p className="text-preview-note" role="status">
               仅预览前 {TEXT_PREVIEW_LIMIT.toLocaleString("zh-CN")}{" "}
-              个字符，完整内容请用默认应用打开。
+              个字符。点击“复制全文”可复制完整原文。
               {kind === "json" || kind === "csv" || kind === "tsv"
                 ? " 大文件显示原文。"
                 : ""}
