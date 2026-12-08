@@ -283,7 +283,6 @@ mod windows {
         let directory = temp.path().join("文件夹 & [1]");
         std::fs::create_dir(&directory).unwrap();
         let directory = dunce::canonicalize(directory).unwrap();
-        std::fs::write(directory.join("terminal-location-check.txt"), b"here").unwrap();
         for (tool, major) in [(Terminal::WindowsPowerShell, "5"), (Terminal::Pwsh, "7")] {
             let Some(path) = find(&tool) else {
                 assert_eq!(tool, Terminal::Pwsh);
@@ -291,13 +290,15 @@ mod windows {
             };
             let result = command_for(&directory, &tool, &path)
                 .creation_flags(CREATE_NO_WINDOW)
-                .arg("; [Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::WriteLine($PWD.Path); [Console]::WriteLine($PSVersionTable.PSVersion.Major); if ((Get-Content -LiteralPath './terminal-location-check.txt' -Raw) -eq 'here') { [Console]::WriteLine('FILEPACE_LOCATION_OK') }; exit")
+                .arg("; [Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::WriteLine($PWD.Path); [Console]::WriteLine($PSVersionTable.PSVersion.Major); exit")
                 .output().unwrap();
             let stdout = String::from_utf8_lossy(&result.stdout);
             assert!(
                 result.status.success()
                     && stdout.lines().any(|line| line == major)
-                    && stdout.lines().any(|line| line == "FILEPACE_LOCATION_OK"),
+                    && stdout
+                        .lines()
+                        .any(|line| Path::new(line.trim_start_matches('\u{feff}')) == directory),
                 "{} in {}: {}\n{}",
                 path.display(),
                 directory.display(),
