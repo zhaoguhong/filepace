@@ -1,9 +1,15 @@
 # First-version scope and verification
 
+## Release verification for 0.13.0
+
+- The tagged commit `3a9168c` passed 116 frontend tests and 134 Chromium tests on each release runner. Rust passed 108 tests on macOS and 91 on Windows, including a native PowerShell launch check in a directory containing Chinese characters, spaces and brackets. Windows installed-app checks, current-user installation and first installation without WebView2 all passed. [Release CI](https://github.com/zhaoguhong/filepace/actions/runs/48061706274)
+- The final DMG mounted read-only and its arm64 app matched the signed updater archive. The app passed strict code-signature verification and opened a native window with writes to the user's workspace data blocked. Finder drag-and-drop and cross-window Option gestures were not reverified. The native Windows executable picker and interactive terminal windows have not had a hands-on check for this release.
+- The NSIS archive passed its integrity check and its x64 executable reported file and product version 0.13.0.0. Both updater signatures verified against the embedded key and bound version 0.13.0. The license archive includes Rust 1.100.1 standard-library notices. Anonymous downloads of all eight assets matched the checked digests, and the stable updater endpoint served the verified manifest. [Release downloads](https://github.com/zhaoguhong/filepace/releases/tag/v0.13.0)
+
 ## Windows terminal selection
 
 - A Chromium test with a simulated Windows desktop bridge checks folder, file and current-directory actions. It checks the menu label with and without PowerShell 7, the saved Git Bash and custom executable choices, cancelling the executable picker, and a one-time PowerShell retry that preserves the custom choice.
-- Rust tests on macOS cover PowerShell selection priority, missing explicit choices, custom executable validation and working directories with spaces and Unicode. The Windows x64 application and test executables cross-compiled. Launching interactive terminals and using the native executable picker still need a Windows desktop check.
+- Rust tests cover PowerShell selection priority, missing explicit choices, custom executable validation and working directories with spaces and Unicode.
 
 ## Release verification for 0.12.1
 
