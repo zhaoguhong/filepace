@@ -12,12 +12,37 @@ export const themeLabels = {
   rose: "蔷薇粉",
   slate: "石板灰",
 };
+export const terminalLabels = {
+  pwsh: "PowerShell 7",
+  windowsPowerShell: "Windows PowerShell",
+  cmd: "CMD",
+  windowsTerminal: "Windows Terminal",
+  gitBash: "Git Bash",
+};
+export type BuiltinTerminal = keyof typeof terminalLabels;
+export type TerminalChoice = "auto" | BuiltinTerminal | { custom: string };
+
+function readTerminal(value: unknown): TerminalChoice {
+  if (typeof value === "string" && Object.hasOwn(terminalLabels, value))
+    return value as BuiltinTerminal;
+  if (
+    value &&
+    typeof value === "object" &&
+    "custom" in value &&
+    typeof value.custom === "string" &&
+    value.custom
+  )
+    return { custom: value.custom };
+  return "auto";
+}
+
 export type SidebarSection = "common" | "favorites";
 export type Shortcut = Pick<Place, "name" | "path">;
 export type Preferences = {
   mode: keyof typeof modeLabels;
   theme: keyof typeof themeLabels;
   defaultView: View;
+  terminal: TerminalChoice;
   autoUpdate: boolean;
   density: "comfortable" | "compact";
   commonPlaces: Shortcut[] | null;
@@ -29,6 +54,7 @@ const defaults: Preferences = {
   mode: "system",
   theme: "default",
   defaultView: "list",
+  terminal: "auto",
   autoUpdate: true,
   density: "comfortable",
   commonPlaces: null,
@@ -53,6 +79,7 @@ function readPreferences(): Preferences {
           value.defaultView && Object.hasOwn(viewLabels, value.defaultView)
             ? value.defaultView
             : defaults.defaultView,
+        terminal: readTerminal(value.terminal),
         autoUpdate:
           typeof value.autoUpdate === "boolean"
             ? value.autoUpdate

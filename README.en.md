@@ -12,7 +12,7 @@ Filepace is a local file manager for macOS and Windows. Open two folders side by
 
 ## Download and install
 
-| Platform | v0.12.1 installer | How to install |
+| Platform | v0.13.0 installer | How to install |
 | --- | --- | --- |
 | macOS (Apple Silicon) | [Download DMG][mac-download] | Open the disk image and drag Filepace to Applications. |
 | Windows (x64) | [Download EXE][windows-download] | Run the installer to install for the current user. If WebView2 is missing, the installer downloads it. |
@@ -26,6 +26,8 @@ If you already have v0.4.0 or later, check for updates under Settings → Update
 ### Browse and compare folders side by side
 
 Open Split View (左右分栏) to give each folder its own tabs, selection, and navigation history. Switch any tab between List, Column, and Icon views. Drag frequently used folders to the sidebar to create shortcuts, or save your tabs and panes as a work layout.
+
+On Windows, the folder context menu opens PowerShell 7 when available and otherwise opens Windows PowerShell. Under Settings → Browse, select another installed terminal or choose a custom .exe.
 
 Large folders appear in batches, so you can browse the first files while the rest load. Panes reuse directory listings and sort results when opening or refreshing the same folder. [Large-folder measurements](docs/scope.md#local-performance-verification-after-0110)
 
@@ -98,9 +100,9 @@ Installers are written to `src-tauri/target/release/bundle/`. [Windows installat
 
 Read the [contribution guide](CONTRIBUTING.md) and [repository instructions](AGENTS.md) before reporting an issue or submitting a change. Filepace is available under the [MIT License](LICENSE).
 
-[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.12.1
-[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.1/Filepace_0.12.1_aarch64.dmg
-[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.1/Filepace_0.12.1_x64-setup.exe
+[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.13.0
+[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_aarch64.dmg
+[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_x64-setup.exe
 [gatekeeper]: https://support.apple.com/en-us/102445
 [smartscreen]: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 [tauri]: https://v2.tauri.app/start/prerequisites/

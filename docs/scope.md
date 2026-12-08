@@ -1,5 +1,10 @@
 # First-version scope and verification
 
+## Windows terminal selection
+
+- A Chromium test with a simulated Windows desktop bridge checks folder, file and current-directory actions. It checks the menu label with and without PowerShell 7, the saved Git Bash and custom executable choices, cancelling the executable picker, and a one-time PowerShell retry that preserves the custom choice.
+- Rust tests on macOS cover PowerShell selection priority, missing explicit choices, custom executable validation and working directories with spaces and Unicode. The Windows x64 application and test executables cross-compiled. Launching interactive terminals and using the native executable picker still need a Windows desktop check.
+
 ## Release verification for 0.12.1
 
 - Both release runners checked commit `c0cf69d` with 116 frontend and 133 Chromium tests. Locked Rust tests passed 106 cases on macOS and 88 on Windows. The Windows jobs verified the installed app, current-user installation and first installation without WebView2. [Release CI](https://github.com/zhaoguhong/filepace/actions/runs/46885245305)

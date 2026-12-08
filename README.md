@@ -12,7 +12,7 @@ Filepace 是一款适用于 macOS 和 Windows 的本地文件管理器。你可�
 
 ## 下载安装
 
-| 平台 | v0.12.1 安装包 | 安装方式 |
+| 平台 | v0.13.0 安装包 | 安装方式 |
 | --- | --- | --- |
 | macOS（Apple 芯片） | [下载 DMG][mac-download] | 打开磁盘映像，将 Filepace 拖到「应用程序」。 |
 | Windows（x64） | [下载 EXE][windows-download] | 双击安装包，为当前用户安装。缺少 WebView2 时，安装程序会联网下载。 |
@@ -26,6 +26,8 @@ macOS 版采用临时签名，尚未通过 Apple 公证，首次打开时可能�
 ### 并排浏览和对比目录
 
 点击「左右分栏」，两边各自保留标签页、选区和浏览历史。每个标签页可切换列表、列视图或图标视图。常用文件夹可以拖到侧栏创建快捷入口，也可以把整套标签页和分栏保存为工作布局。
+
+在 Windows 上右键打开命令行，Filepace 优先使用 PowerShell 7，找不到时使用系统自带的 Windows PowerShell。在「设置 → 浏览 → 默认命令行工具」中可以选择其他工具或指定自己的 .exe 程序。
 
 打开大目录时，文件会分批显示，你可以先浏览已经列出的项目。重复打开或刷新同一目录时，分栏会复用已有的列表和排序结果。[大目录性能实测](docs/scope.md#local-performance-verification-after-0110)
 
@@ -98,9 +100,9 @@ npm run tauri -- build --bundles nsis
 
 提交问题或代码前，请阅读[贡献指南](CONTRIBUTING.md)和[仓库约定](AGENTS.md)。Filepace 采用 [MIT 许可证](LICENSE)。
 
-[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.12.1
-[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.1/Filepace_0.12.1_aarch64.dmg
-[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.12.1/Filepace_0.12.1_x64-setup.exe
+[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.13.0
+[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_aarch64.dmg
+[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_x64-setup.exe
 [gatekeeper]: https://support.apple.com/zh-cn/102445
 [smartscreen]: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 [tauri]: https://v2.tauri.app/start/prerequisites/

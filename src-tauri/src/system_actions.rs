@@ -196,10 +196,47 @@ async fn choose_application(
 }
 
 #[cfg(windows)]
-async fn windows_shell(
+#[tauri::command]
+pub async fn choose_terminal_program(window: Window) -> Result<Option<String>, String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OPENFILENAMEW,
+    };
+    windows_shell(window, |owner| {
+        let mut path = vec![0u16; 32768];
+        let filter: Vec<_> = "命令行程序 (*.exe)\0*.exe\0\0".encode_utf16().collect();
+        let mut options = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: owner,
+            lpstrFilter: filter.as_ptr(),
+            lpstrFile: path.as_mut_ptr(),
+            nMaxFile: path.len() as u32,
+            Flags: OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
+            ..Default::default()
+        };
+        if unsafe { GetOpenFileNameW(&mut options) } == 0 {
+            return match unsafe { CommDlgExtendedError() } {
+                0 => Ok(None),
+                code => Err(format!("无法选择命令行程序（{code}）")),
+            };
+        }
+        let end = path
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(path.len());
+        let selected = String::from_utf16(&path[..end]).map_err(|_| "无法读取所选路径")?;
+        if !crate::terminal::is_executable(std::path::Path::new(&selected)) {
+            return Err("请选择一个 .exe 程序".into());
+        }
+        Ok(Some(selected))
+    })
+    .await
+}
+
+#[cfg(windows)]
+async fn windows_shell<T: Send + 'static>(
     window: Window,
-    action: impl FnOnce(windows_sys::Win32::Foundation::HWND) -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
+    action: impl FnOnce(windows_sys::Win32::Foundation::HWND) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     use std::ptr::null;
     use windows_sys::Win32::System::Com::{
         CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,

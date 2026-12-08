@@ -93,7 +93,12 @@ import { ScrollPositions } from "./scrollPositions";
 import { describeFile } from "./fileTypes";
 import { useFilePreview } from "./filePreview";
 import { useFileActivity } from "./fileActivity";
-import { usePreferences } from "./preferences";
+import { usePreferences, type TerminalChoice } from "./preferences";
+import TerminalSetting, {
+  terminalName,
+  useInstalledTerminals,
+  windowsTerminalSettings,
+} from "./TerminalSetting";
 import { useUpdates } from "./updates";
 import {
   basename,
@@ -249,6 +254,14 @@ export default function App() {
     [createError, setCreateError] = useState(""),
     [closePrompt, setClosePrompt] = useState(false),
     [applyAllTask, setApplyAllTask] = useState<string | null>(null);
+  const installedTerminals = useInstalledTerminals(
+    Boolean(menu) || settingsSection === "browse",
+  );
+  const [terminalFailure, setTerminalFailure] = useState<{
+    path: string;
+    inParent: boolean;
+    message: string;
+  } | null>(null);
   const [batchEntries, setBatchEntries] = useState<Entry[] | null>(null);
   const [batchDuplicateGuard, setBatchDuplicateGuard] =
     useState<DuplicateGuard>();
@@ -948,6 +961,25 @@ export default function App() {
       await action();
     } catch (e) {
       setNotice(String(e));
+    }
+  }
+  async function openTerminal(
+    path: string,
+    inParent = false,
+    choice: TerminalChoice = preferences.terminal,
+  ) {
+    setMenu(null);
+    setTerminalFailure(null);
+    try {
+      await call("open_terminal", {
+        path,
+        inParent,
+        ...(windowsTerminalSettings && { terminal: choice }),
+      });
+    } catch (error) {
+      if (windowsTerminalSettings && choice !== "auto") {
+        setTerminalFailure({ path, inParent, message: String(error) });
+      } else setNotice(String(error));
     }
   }
   function submittedResultTask(id: string) {
@@ -1799,6 +1831,7 @@ export default function App() {
         ]
       : []),
   ];
+  const terminalTestPath = tab.path === TRASH_PATH ? places[0]?.path : tab.path;
   const menuPath = menu?.entry?.path ?? tab.path;
   const commonIndex = commonPlaces.findIndex(
     (place) => place.path === menuPath,
@@ -2822,6 +2855,20 @@ export default function App() {
               section={settingsSection}
               onSection={setSettingsSection}
               preferences={preferences}
+              terminalSetting={
+                windowsTerminalSettings && (
+                  <TerminalSetting
+                    choice={preferences.terminal}
+                    installed={installedTerminals}
+                    change={(terminal) => changePreferences({ terminal })}
+                    test={
+                      terminalTestPath
+                        ? () => void openTerminal(terminalTestPath)
+                        : undefined
+                    }
+                  />
+                )
+              }
               change={changePreferences}
               status={updates.status}
               busy={running.length > 0}
@@ -2962,6 +3009,39 @@ export default function App() {
             <X size={14} />
           </button>
         </div>
+      )}
+      {terminalFailure && (
+        <ModalDialog
+          className="form-modal"
+          label="无法打开命令行工具"
+          onEscape={() => setTerminalFailure(null)}
+        >
+          <h3>无法打开命令行工具</h3>
+          <p>{terminalFailure.message}</p>
+          <div className="modal-buttons">
+            <button onClick={() => setTerminalFailure(null)}>取消</button>
+            <button
+              onClick={() => {
+                setTerminalFailure(null);
+                openSettings("browse");
+              }}
+            >
+              重新选择工具
+            </button>
+            <button
+              className="primary"
+              onClick={() =>
+                void openTerminal(
+                  terminalFailure.path,
+                  terminalFailure.inParent,
+                  "auto",
+                )
+              }
+            >
+              本次用 PowerShell 打开
+            </button>
+          </div>
+        </ModalDialog>
       )}
       {diagnosisNotice && (
         <DiagnosisCompletion
@@ -3241,15 +3321,12 @@ export default function App() {
               </button>
               <button
                 onClick={() =>
-                  runMenuAction(() =>
-                    call("open_terminal", {
-                      path: menuPath,
-                      inParent: menu.entry?.isDir === false,
-                    }),
-                  )
+                  void openTerminal(menuPath, menu.entry?.isDir === false)
                 }
               >
-                在命令行中打开
+                {windowsTerminalSettings
+                  ? `在 ${terminalName(preferences.terminal, installedTerminals)} 中打开`
+                  : "在命令行中打开"}
               </button>
               <hr />
               {menu.entry ? (

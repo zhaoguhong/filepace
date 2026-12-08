@@ -19,6 +19,7 @@ mod system_actions;
 mod system_process;
 mod task_control;
 mod task_feed;
+mod terminal;
 mod transfer;
 #[cfg(test)]
 mod transfer_benchmark;
@@ -35,12 +36,13 @@ use diagnostics::Failure;
 use fs_safety::{entry_path, is_link, missing, rename_exclusive, Directory, Identity, Snapshot};
 use native_drag::start_file_drag;
 use serde::{Deserialize, Serialize};
+#[cfg(any(target_os = "macos", all(test, unix)))]
+use std::process::Command;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
     io::{BufReader, ErrorKind, Read},
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc, Condvar, Mutex,
@@ -452,71 +454,6 @@ fn open_entry(path: String, app: tauri::AppHandle) -> Result<(), String> {
     app.opener()
         .open_path(strpath(&path), None::<&str>)
         .map_err(|e| e.to_string())
-}
-#[tauri::command]
-async fn open_terminal(path: String, in_parent: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let absolute = std::path::absolute(&path).map_err(|e| e.to_string())?;
-        let directory = if in_parent {
-            absolute.parent().ok_or("找不到上一级文件夹")?
-        } else {
-            absolute.as_path()
-        };
-        let directory = canonical(&strpath(directory))?;
-        if !directory.is_dir() {
-            return Err("命令行的起始位置必须是文件夹".into());
-        }
-        launch_terminal(&directory)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[cfg(target_os = "macos")]
-fn launch_terminal(directory: &Path) -> Result<(), String> {
-    let status = Command::new("/usr/bin/open")
-        .args(["-b", "com.apple.Terminal"])
-        .arg(directory)
-        .status()
-        .map_err(|e| format!("无法打开终端：{e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("无法打开终端：{status}"))
-    }
-}
-
-#[cfg(windows)]
-fn launch_terminal(directory: &Path) -> Result<(), String> {
-    use std::{
-        ffi::OsString,
-        os::windows::{ffi::OsStringExt, process::CommandExt},
-    };
-    use windows_sys::Win32::{
-        System::SystemInformation::GetSystemDirectoryW, System::Threading::CREATE_NEW_CONSOLE,
-    };
-
-    let mut system_directory = [0u16; 260];
-    let len = unsafe {
-        GetSystemDirectoryW(system_directory.as_mut_ptr(), system_directory.len() as u32)
-    } as usize;
-    if len == 0 || len >= system_directory.len() {
-        return Err("找不到 Windows 系统目录".into());
-    }
-    let powershell = PathBuf::from(OsString::from_wide(&system_directory[..len]))
-        .join("WindowsPowerShell/v1.0/powershell.exe");
-    Command::new(powershell)
-        .args(["-NoLogo", "-NoProfile"])
-        .current_dir(directory)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map(drop)
-        .map_err(|e| format!("无法打开 PowerShell：{e}"))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn launch_terminal(_directory: &Path) -> Result<(), String> {
-    Err("当前系统暂不支持打开命令行".into())
 }
 
 #[tauri::command]
@@ -1899,7 +1836,11 @@ fn main() {
             duplicates::find_duplicates,
             duplicates::cancel_duplicates,
             archives::list_archive,
-            open_terminal,
+            terminal::open_terminal,
+            #[cfg(windows)]
+            terminal::installed_terminals,
+            #[cfg(windows)]
+            system_actions::choose_terminal_program,
             make_directory,
             make_text_file,
             rename_entry,

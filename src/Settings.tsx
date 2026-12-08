@@ -119,6 +119,7 @@ export default function Settings({
   section,
   onSection,
   preferences,
+  terminalSetting,
   change,
   status,
   busy,
@@ -129,6 +130,7 @@ export default function Settings({
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   preferences: Preferences;
+  terminalSetting?: React.ReactNode;
   change: (value: Partial<Preferences>) => void;
   status: UpdateStatus;
   busy: boolean;
@@ -216,6 +218,7 @@ export default function Settings({
                   <option value="compact">紧凑</option>
                 </select>
               </label>
+              {terminalSetting}
             </>
           )}
           {section === "appearance" && (

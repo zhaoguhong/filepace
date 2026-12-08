@@ -139,3 +139,13 @@
   margin: 6px 0 0;
   white-space: pre-wrap;
 }
+.terminal-setting {
+  flex-wrap: wrap;
+}
+.terminal-setting > span {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+.terminal-setting select {
+  max-width: 100%;
+}

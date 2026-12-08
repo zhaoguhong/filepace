@@ -690,6 +690,68 @@ async function mockDesktop(page: Page, defaultView: "list" | "columns", root = h
   }, { home: root, defaultView, count, version: packageInfo.version, files, persistSession });
 }
 
+test("Windows terminal preferences apply to folders, files and the current directory", async ({ page }) => {
+  const root = "C:\\My Files";
+  const custom = "C:\\My Tools\\Shell.exe";
+  await mockDesktop(page, "list", root);
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
+  await page.goto("/");
+  await page.evaluate((custom) => {
+    const fixture = window as Window & {
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
+      filepaceWrites: { command: string; args: Record<string, unknown> }[];
+    };
+    const original = fixture.__TAURI_INTERNALS__.invoke;
+    let hasSeven = false;
+    let picks = 0;
+    fixture.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      if (command === "installed_terminals") return [
+        ...(hasSeven ? ["pwsh"] : []), "windowsPowerShell", "cmd", "gitBash",
+      ];
+      if (command === "choose_terminal_program") return ++picks === 1 ? null : custom;
+      if (command === "open_terminal") {
+        fixture.filepaceWrites.push({ command, args });
+        hasSeven = true;
+        if (typeof args.terminal === "object") throw "所选程序已被移除";
+        return null;
+      }
+      return original(command, args);
+    };
+  }, custom);
+  const file = page.getByRole("option").filter({ hasText: "左栏文件.txt" });
+  const folder = page.getByRole("option").filter({ hasText: "项目" });
+  const lastLaunch = () => page.evaluate(() =>
+    (window as Window & { filepaceWrites: { args: unknown }[] }).filepaceWrites.at(-1)?.args);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+  await folder.click({ button: "right" });
+  await button("在 Windows PowerShell 中打开").click();
+  expect(await lastLaunch()).toEqual({ path: root + "\\项目", inParent: false, terminal: "auto" });
+  await file.click({ button: "right" });
+  await button("在 PowerShell 7 中打开").click();
+  expect(await lastLaunch()).toEqual({ path: root + "\\左栏文件.txt", inParent: true, terminal: "auto" });
+
+  await button("设置").click();
+  const select = page.getByRole("combobox", { name: "默认命令行工具" });
+  await expect(select).toHaveValue("auto");
+  await select.selectOption("gitBash");
+  await select.selectOption("choose");
+  await expect(select).toHaveValue("gitBash");
+  await button("测试打开").click();
+  expect(await lastLaunch()).toEqual({ path: root, inParent: false, terminal: "gitBash" });
+  await select.selectOption("choose");
+  await expect(select).toHaveValue("custom");
+  await button("返回文件").click();
+  await button("更多操作").click();
+  await button("在 Shell.exe 中打开").click();
+  expect(await lastLaunch()).toEqual({ path: root, inParent: false, terminal: { custom } });
+  await button("本次用 PowerShell 打开").click();
+  expect(await lastLaunch()).toEqual({ path: root, inParent: false, terminal: "auto" });
+  await button("设置").click();
+  await expect(select).toHaveValue("custom");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("filepace-preferences")!).terminal)).toEqual({ custom });
+});
+
 test("updates an already visible thumbnail after same-size replacement at the same timestamp", async ({ page }) => {
   await mockDesktop(page, "list", home, 0, [["photo.png", false]]);
   await page.goto("/");
