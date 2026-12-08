@@ -242,8 +242,11 @@ mod windows {
         command.current_dir(directory);
         match tool {
             Terminal::Pwsh | Terminal::WindowsPowerShell => {
+                // Windows PowerShell can interpret brackets in its inherited cwd as wildcards.
                 command
-                    .args(["-NoLogo", "-NoProfile"])
+                    .env("FILEPACE_TERMINAL_DIRECTORY", directory)
+                    .args(["-NoLogo", "-NoProfile", "-NoExit", "-Command",
+                        "Set-Location -LiteralPath $env:FILEPACE_TERMINAL_DIRECTORY -ErrorAction Stop"])
                     .creation_flags(CREATE_NEW_CONSOLE);
             }
             Terminal::WindowsTerminal => {
@@ -280,6 +283,7 @@ mod windows {
         let directory = temp.path().join("文件夹 & [1]");
         std::fs::create_dir(&directory).unwrap();
         let directory = dunce::canonicalize(directory).unwrap();
+        std::fs::write(directory.join("terminal-location-check.txt"), b"here").unwrap();
         for (tool, major) in [(Terminal::WindowsPowerShell, "5"), (Terminal::Pwsh, "7")] {
             let Some(path) = find(&tool) else {
                 assert_eq!(tool, Terminal::Pwsh);
@@ -287,14 +291,17 @@ mod windows {
             };
             let result = command_for(&directory, &tool, &path)
                 .creation_flags(CREATE_NO_WINDOW)
-                .env("FILEPACE_TEST_DIRECTORY", &directory)
-                .env("FILEPACE_TEST_MAJOR", major)
-                .args(["-NonInteractive", "-Command", "if ((Get-Location).ProviderPath -ne $env:FILEPACE_TEST_DIRECTORY -or $PSVersionTable.PSVersion.Major -ne [int]$env:FILEPACE_TEST_MAJOR) { exit 1 }"])
+                .arg("; [Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::WriteLine($PWD.Path); [Console]::WriteLine($PSVersionTable.PSVersion.Major); if ((Get-Content -LiteralPath './terminal-location-check.txt' -Raw) -eq 'here') { [Console]::WriteLine('FILEPACE_LOCATION_OK') }; exit")
                 .output().unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
             assert!(
-                result.status.success(),
-                "{}: {}",
+                result.status.success()
+                    && stdout.lines().any(|line| line == major)
+                    && stdout.lines().any(|line| line == "FILEPACE_LOCATION_OK"),
+                "{} in {}: {}\n{}",
                 path.display(),
+                directory.display(),
+                stdout,
                 String::from_utf8_lossy(&result.stderr)
             );
         }
