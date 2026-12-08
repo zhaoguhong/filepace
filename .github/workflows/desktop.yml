@@ -1,6 +1,9 @@
 name: Desktop checks and installers
 on:
   push:
+    branches: ['**']
+    # Release tags point to commits already checked by the installer workflow dispatch.
+    tags-ignore: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
     inputs:
