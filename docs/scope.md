@@ -1,5 +1,10 @@
 # First-version scope and verification
 
+## Release verification for 0.14.0
+
+- Release commit `3ef2ecd` passed the macOS and Windows desktop jobs, installed Windows checks, standard-user installation, and first installation without WebView2. The Windows native tests include JPEG keyword round trips and locating a tagged folder after Explorer renames it. [Release CI](https://github.com/zhaoguhong/filepace/actions/runs/48830994098)
+- The final Apple Silicon DMG verified and its signed bundle matched the updater archive and opened a native window in isolation. The x64 NSIS archive passed integrity and executable version checks. Both updater signatures bound version 0.14.0. The eight published assets matched the checked files and the latest update endpoint served the new manifest.
+
 ## Release verification for 0.13.0
 
 - The tagged commit `3a9168c` passed 116 frontend tests and 134 Chromium tests on each release runner. Rust passed 108 tests on macOS and 91 on Windows, including a native PowerShell launch check in a directory containing Chinese characters, spaces and brackets. Windows installed-app checks, current-user installation and first installation without WebView2 all passed. [Release CI](https://github.com/zhaoguhong/filepace/actions/runs/48061706274)
