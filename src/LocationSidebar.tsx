@@ -503,7 +503,7 @@ export default function LocationSidebar({
               place
                 ? choosingGroup
                   ? "移动到分组"
-                  : "管理常用位置"
+                  : "管理个人收藏"
                 : "分组操作"
             }
             onClick={(event) => event.stopPropagation()}
@@ -594,7 +594,9 @@ export default function LocationSidebar({
                   }}
                 >
                   <Minus size={14} />
-                  从常用位置移除
+                  {group.id === "common" && group.name === "个人收藏"
+                    ? "从个人收藏移除"
+                    : "从此分组移除"}
                 </button>
               </>
             ) : (
@@ -681,7 +683,7 @@ export default function LocationSidebar({
               {
                 create: "新建分组",
                 rename: "重命名分组",
-                add: "添加常用位置",
+                add: "添加个人收藏",
                 delete: "移除分组",
               }[form.kind]
             }
@@ -748,7 +750,7 @@ export default function LocationSidebar({
                 {
                   create: "新建分组",
                   rename: "重命名分组",
-                  add: "添加常用位置",
+                  add: "添加个人收藏",
                   delete: "移除分组",
                 }[form.kind]
               }
@@ -757,7 +759,7 @@ export default function LocationSidebar({
               <p className="sidebar-dialog-description">
                 添加到「
                 {groups.find((group) => group.id === form.group)?.name ??
-                  "常用位置"}
+                  "个人收藏"}
                 」，方便从侧栏快速打开。
               </p>
             )}

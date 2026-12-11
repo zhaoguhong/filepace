@@ -12,7 +12,7 @@ Filepace 是一款适用于 macOS 和 Windows 的本地文件管理器。你可�
 
 ## 下载安装
 
-| 平台 | v0.13.0 安装包 | 安装方式 |
+| 平台 | v0.14.0 安装包 | 安装方式 |
 | --- | --- | --- |
 | macOS（Apple 芯片） | [下载 DMG][mac-download] | 打开磁盘映像，将 Filepace 拖到「应用程序」。 |
 | Windows（x64） | [下载 EXE][windows-download] | 双击安装包，为当前用户安装。缺少 WebView2 时，安装程序会联网下载。 |
@@ -100,9 +100,9 @@ npm run tauri -- build --bundles nsis
 
 提交问题或代码前，请阅读[贡献指南](CONTRIBUTING.md)和[仓库约定](AGENTS.md)。Filepace 采用 [MIT 许可证](LICENSE)。
 
-[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.13.0
-[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_aarch64.dmg
-[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_x64-setup.exe
+[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.14.0
+[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.14.0/Filepace_0.14.0_aarch64.dmg
+[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.14.0/Filepace_0.14.0_x64-setup.exe
 [gatekeeper]: https://support.apple.com/zh-cn/102445
 [smartscreen]: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 [tauri]: https://v2.tauri.app/start/prerequisites/

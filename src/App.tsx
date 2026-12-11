@@ -1,6 +1,16 @@
 import FileIcon from "./FileIcon";
 import "./storage.css";
 import LocationSidebar from "./LocationSidebar";
+import { FileTagDots, TagEditor, TagSidebar } from "./FileTags";
+import { refreshTagDots } from "./tagReads";
+import {
+  COMPUTER,
+  TAG_PREFIX,
+  locationTitle,
+  virtual,
+} from "./specialLocations";
+import LocationResults from "./LocationResults";
+import SidebarDisks from "./SidebarDisks";
 import { useSidebarLocations } from "./sidebarLocations";
 import { useSidebarLayout } from "./sidebarLayout";
 import SidebarDivider from "./SidebarDivider";
@@ -216,6 +226,18 @@ function Tool({
 export default function App() {
   const { preferences, change: changePreferences } = usePreferences();
   const updates = useUpdates(preferences.autoUpdate);
+  const [tagPaths, setTagPaths] = useState<string[] | null>(null);
+  function refreshTags() {
+    refreshTagDots();
+    window.dispatchEvent(new Event("filepace-tags"));
+  }
+  useEffect(() => {
+    if (!desktop) return;
+    const stop = listen("filepace-tags-changed", refreshTags);
+    return () => {
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
   const [loadingPlaces, setLoadingPlaces] = useState<Promise<Place[]> | null>(
     null,
   );
@@ -351,12 +373,15 @@ export default function App() {
   const sidebarLayout = useSidebarLayout();
   const sidebar = sidebarLayout.visible;
   const commonPlaces = locations.places;
+  const favoritesGroup = locations.groups.find(
+    (group) => group.id === "common",
+  );
   const { tabs, active } =
     (focused === "right" ? session.right : session) ?? session;
   const stateRef = useRef(session);
   stateRef.current = session;
   const selected = tab?.selected || [];
-  const filesystemLocation = Boolean(tab && tab.path !== TRASH_PATH);
+  const filesystemLocation = Boolean(tab && !virtual(tab.path));
   const browsingFiles = filesystemLocation && showingPanes;
   const hasFiles = browsingFiles && selected.length > 0;
   const otherPaneUnavailable = !desktop
@@ -367,7 +392,7 @@ export default function App() {
         ? "请打开双栏并选择目标文件夹"
         : undefined;
   const fileDrag = useFileDrag({
-    focusedPath: tab?.path === TRASH_PATH ? undefined : tab?.path,
+    focusedPath: virtual(tab?.path) ? undefined : tab?.path,
     transfer: start,
     onStart: () => setMenu(null),
     onError: setNotice,
@@ -533,7 +558,7 @@ export default function App() {
     path?: string,
   ) {
     const scope = path || listing?.path || tab?.path;
-    if (page !== "overview" && scope === TRASH_PATH) return;
+    if (page !== "overview" && virtual(scope)) return;
     setMenu(null);
     setTaskPanel(false);
     setSearchScope(null);
@@ -565,7 +590,7 @@ export default function App() {
     void diagnosisNotifications.notify(status);
   }
   function openSearch(path = listing?.path ?? tab?.path) {
-    if (!path || path === TRASH_PATH) return;
+    if (!path || virtual(path)) return;
     setMenu(null);
     setTaskPanel(false);
     setStoragePage("");
@@ -816,7 +841,7 @@ export default function App() {
   const watchGeneration = useRef(0);
   const watchedPaths = JSON.stringify(
     [left.tab, right.tab].flatMap((tab) =>
-      tab && tab.path !== TRASH_PATH
+      tab && !virtual(tab.path)
         ? tab.view === "columns"
           ? columnPaths(tab)
           : [tab.path]
@@ -1134,7 +1159,7 @@ export default function App() {
     });
   }
   async function paste(destination = tab?.path) {
-    if (!destination || destination === TRASH_PATH) return;
+    if (!destination || virtual(destination)) return;
     try {
       const [paths, cut] = await call<[string[], boolean]>("clipboard_get");
       if (!paths.length) {
@@ -1154,8 +1179,7 @@ export default function App() {
     within?: string,
     duplicateGuard?: DuplicateGuard,
   ) {
-    if (!paths.length || !destination || destination === TRASH_PATH)
-      return false;
+    if (!paths.length || !destination || virtual(destination)) return false;
     try {
       await submitFileTask(kind, paths, destination, within, duplicateGuard);
       return true;
@@ -1310,8 +1334,8 @@ export default function App() {
     }
   }
   function addCommonPlace(path: string, name = basename(path)) {
-    if (path === TRASH_PATH) return;
-    locations.add({ path, name });
+    if (virtual(path)) return;
+    locations.add({ path, name }, "common");
     setMenu(null);
   }
   const onKey = useEffectEvent(
@@ -1327,7 +1351,14 @@ export default function App() {
       rememberViewportPositions();
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
-      if (fileOperation || commandPalette || layoutsOpen || comparison) return;
+      if (
+        tagPaths ||
+        fileOperation ||
+        commandPalette ||
+        layoutsOpen ||
+        comparison
+      )
+        return;
       if (menu && key === "escape") {
         e.preventDefault();
         setMenu(null);
@@ -1419,13 +1450,13 @@ export default function App() {
         if (key === "escape" && !typing) setStoragePage("");
         return;
       }
-      if (tab.path === TRASH_PATH) {
+      if (virtual(tab.path)) {
         if (mod && ["t", "n", "w", "f"].includes(key)) {
           e.preventDefault();
           if (key === "w") void closeTab(tab.id);
           if (key === "t") e.shiftKey ? restore() : newTab();
           if (key === "n" && !e.shiftKey)
-            void windowFor(makeTab(TRASH_PATH, preferences.defaultView));
+            void windowFor(makeTab(tab.path, preferences.defaultView));
           if (key === "f")
             document
               .querySelector<HTMLInputElement>(
@@ -1831,9 +1862,9 @@ export default function App() {
         ]
       : []),
   ];
-  const terminalTestPath = tab.path === TRASH_PATH ? places[0]?.path : tab.path;
+  const terminalTestPath = virtual(tab.path) ? places[0]?.path : tab.path;
   const menuPath = menu?.entry?.path ?? tab.path;
-  const commonIndex = commonPlaces.findIndex(
+  const commonIndex = (favoritesGroup?.places ?? []).findIndex(
     (place) => place.path === menuPath,
   );
   const currentPath = listing?.path ?? tab.path;
@@ -1989,6 +2020,7 @@ export default function App() {
                 {entry.name}
               </span>
             )}
+            <FileTagDots path={entry.path} />
           </div>
           {columns && entry.isDir && (
             <ChevronRight size={14} className="column-chevron" />
@@ -2173,7 +2205,7 @@ export default function App() {
             >
               <Folder size={15} />
               <span>
-                {t.path === TRASH_PATH ? "回收站" : basename(t.path)}
+                {locationTitle(t.path)}
                 {tabs.some(
                   (other) =>
                     other.id !== t.id &&
@@ -2184,7 +2216,7 @@ export default function App() {
                   : ""}
               </span>
               <button
-                aria-label={`关闭标签 ${t.path === TRASH_PATH ? "回收站" : basename(t.path)}`}
+                aria-label={`关闭标签 ${locationTitle(t.path)}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   closeTab(t.id, side);
@@ -2208,12 +2240,26 @@ export default function App() {
               <option key={t.id} value={t.id}>
                 {t.path === TRASH_PATH
                   ? "回收站 — 系统回收站"
-                  : `${basename(t.path)} — ${t.path}`}
+                  : `${locationTitle(t.path)} — ${t.path}`}
               </option>
             ))}
           </select>
         </nav>
-        {isTrash ? (
+        {path === COMPUTER || path.startsWith(TAG_PREFIX) ? (
+          <LocationResults
+            key={path}
+            path={path}
+            back={tab.index > 0 ? () => travel(-1, side) : undefined}
+            forward={
+              tab.index < tab.history.length - 1
+                ? () => travel(1, side)
+                : undefined
+            }
+            browse={(path) => go(path, side)}
+            open={(entry) => void open(entry, side)}
+            edit={(path) => setTagPaths([path])}
+          />
+        ) : isTrash ? (
           <TrashPanel
             key={tab.id}
             tasks={tasks}
@@ -2548,7 +2594,7 @@ export default function App() {
                 ? "搜索子文件夹"
                 : tab.path === TRASH_PATH
                   ? "回收站"
-                  : basename(tab.path)}
+                  : locationTitle(tab.path)}
         </span>
         <div className="title-actions">
           {!searchScope &&
@@ -2601,7 +2647,7 @@ export default function App() {
           <button
             className="window-action"
             aria-label="搜索子文件夹"
-            disabled={tab.path === TRASH_PATH}
+            disabled={virtual(tab.path)}
             aria-pressed={Boolean(searchScope)}
             onClick={() => (searchScope ? setSearchScope(null) : openSearch())}
           >
@@ -2621,7 +2667,7 @@ export default function App() {
           <button
             className="window-action"
             aria-label="目录分析"
-            disabled={tab.path === TRASH_PATH}
+            disabled={virtual(tab.path)}
             aria-pressed={storagePage === "analysis"}
             onClick={() =>
               storagePage === "analysis"
@@ -2708,19 +2754,17 @@ export default function App() {
                     ))}
                 </section>
               )}
-              <div className="section-label section-spaced">磁盘与位置</div>
-              {places
-                .filter((p) => p.kind === "disk")
-                .map((p) => (
-                  <button
-                    className={`place ${p.path === tab.path ? "selected" : ""}`}
-                    key={p.path}
-                    onClick={() => go(p.path)}
-                  >
-                    <HardDrive size={17} />
-                    <span>{p.name}</span>
-                  </button>
-                ))}
+              <SidebarDisks
+                places={places}
+                currentPath={tab.path}
+                onBrowse={go}
+                onError={setNotice}
+              />
+              <TagSidebar
+                path={tab.path}
+                go={go}
+                manage={() => setTagPaths([])}
+              />
             </div>
             <div className="sidebar-bottom">
               <DiagnosisActivity
@@ -2791,11 +2835,16 @@ export default function App() {
               scope={storageScope}
               places={[
                 ...places.filter((place) => place.kind === "disk"),
-                ...commonPlaces.map((place) => ({ ...place, kind: "favorite" })),
+                ...commonPlaces.map((place) => ({
+                  ...place,
+                  kind: "favorite",
+                })),
               ]}
               onChoose={setStorageScope}
               onCheckDuplicates={
-                desktop ? (path) => openStoragePage("duplicates", path) : undefined
+                desktop
+                  ? (path) => openStoragePage("duplicates", path)
+                  : undefined
               }
               onBrowse={(path, selectedPath) => {
                 setAnalysisReturn(true);
@@ -2879,13 +2928,20 @@ export default function App() {
           )}
         </main>
       </div>
+      {tagPaths && (
+        <TagEditor
+          paths={tagPaths}
+          onClose={() => setTagPaths(null)}
+          onChange={refreshTags}
+        />
+      )}
       <footer className="statusbar">
         <span>
-          {tab.path === TRASH_PATH &&
+          {virtual(tab.path) &&
           !settingsSection &&
           !storageVisible &&
           !searchScope ? (
-            "系统回收站"
+            locationTitle(tab.path)
           ) : settingsSection ? (
             "应用设置"
           ) : storageVisible ? (
@@ -2985,7 +3041,7 @@ export default function App() {
             </span>
           )}
           {fileDrag.locationHint ? (
-            <span className="drag-preview-operation">添加到常用位置</span>
+            <span className="drag-preview-operation">添加到个人收藏</span>
           ) : (
             fileDrag.hint && (
               <span className="drag-preview-operation">
@@ -3208,6 +3264,19 @@ export default function App() {
                     </>
                   )}
                   <MenuAction
+                    disabled={!desktop}
+                    onClick={() => {
+                      setTagPaths(
+                        selected.includes(menu.entry!.path)
+                          ? [...selected]
+                          : [menu.entry!.path],
+                      );
+                      setMenu(null);
+                    }}
+                  >
+                    文件标签…
+                  </MenuAction>
+                  <MenuAction
                     shortcut={isMac ? "↩" : "F2"}
                     onClick={() => renameSelected(menu.entry)}
                   >
@@ -3240,20 +3309,20 @@ export default function App() {
                   <button
                     onClick={() => {
                       if (
-                        commonPlaces.some(
+                        favoritesGroup?.places.some(
                           (place) => place.path === menu.entry!.path,
                         )
                       )
-                        locations.remove(menu.entry!.path);
+                        locations.remove(menu.entry!.path, "common");
                       else addCommonPlace(menu.entry!.path, menu.entry!.name);
                       setMenu(null);
                     }}
                   >
-                    {commonPlaces.some(
+                    {favoritesGroup?.places.some(
                       (place) => place.path === menu.entry!.path,
                     )
-                      ? "从常用位置移除"
-                      : "添加到常用位置"}
+                      ? "从个人收藏移除"
+                      : "添加到个人收藏"}
                   </button>
                 </>
               )}
@@ -3415,7 +3484,7 @@ export default function App() {
 
                   {commonIndex < 0 && listing && (
                     <button onClick={() => addCommonPlace(currentPath)}>
-                      添加当前目录到常用位置
+                      添加当前目录到个人收藏
                     </button>
                   )}
                   <button
@@ -3711,11 +3780,7 @@ export default function App() {
                 ["目标项目", conflict.conflict.destination],
               ] as const
             ).map(([label, item]) => (
-              <section
-                className="conflict-item"
-                key={label}
-                aria-label={label}
-              >
+              <section className="conflict-item" key={label} aria-label={label}>
                 <h4>{label}</h4>
                 {item ? (
                   <>

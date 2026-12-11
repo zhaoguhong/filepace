@@ -23,7 +23,7 @@ describe("sidebar location migration", () => {
     expect(groups).toEqual([
       {
         id: "common",
-        name: "常用位置",
+        name: "个人收藏",
         collapsed: true,
         places: [defaults[0], { name: "work", path: "/work" }],
       },

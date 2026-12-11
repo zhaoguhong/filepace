@@ -34,6 +34,11 @@ export async function call<T>(
   args: Record<string, unknown> = {},
 ): Promise<T> {
   if (desktop) return invoke<T>(command, args);
+  if (command === "computer_name")
+    return (navigator.platform.includes("Mac") ? "本机" : "此电脑") as T;
+  if (command === "tag_catalog") return { 待处理: 7, 工作: 4 } as T;
+  if (command === "tagged_files") return { entries: [] } as T;
+  if (command === "read_tags") return {} as T;
   if (command === "list_trash") return { items: [], warnings: [] } as T;
   if (command === "places")
     return [

@@ -8,12 +8,10 @@ import {
   FolderSearch,
 } from "lucide-react";
 import { call, desktop } from "./bridge";
-import { formatSize } from "./model";
-import { isMac } from "./fileDrag";
+import { volumeUsage } from "./volumeUsage";
 import type { StorageVolume } from "./storageTypes";
 import "./storage.css";
 
-const volumeUnit = isMac ? 1000 : 1024;
 export default function StorageDashboard({
   visible,
   onAnalyze,
@@ -114,14 +112,7 @@ export default function StorageDashboard({
         )}
         <div className="storage-volumes">
           {volumes.map((volume) => {
-            const known =
-              volume.total !== null &&
-              volume.total > 0 &&
-              volume.available !== null;
-            const used = known ? volume.total! - volume.available! : 0;
-            const percent = known
-              ? Math.round((used / volume.total!) * 100)
-              : 0;
+            const usage = volumeUsage(volume);
             return (
               <article
                 className="storage-card storage-volume"
@@ -133,29 +124,27 @@ export default function StorageDashboard({
                     <b>{volume.name}</b>
                     <small title={volume.path}>{volume.path}</small>
                   </div>
-                  {known && (
-                    <span className={percent >= 90 ? "storage-high" : ""}>
-                      {percent}% 已用
+                  {usage && (
+                    <span className={usage.percent >= 90 ? "storage-high" : ""}>
+                      {usage.percent}% 已用
                     </span>
                   )}
                 </div>
-                {known ? (
+                {usage ? (
                   <>
                     <div
                       className="storage-meter"
                       role="meter"
                       aria-label={`${volume.name}已用比例`}
-                      aria-valuenow={percent}
+                      aria-valuenow={usage.percent}
                       aria-valuemin={0}
                       aria-valuemax={100}
                     >
-                      <span style={{ width: `${percent}%` }} />
+                      <span style={{ width: `${usage.percent}%` }} />
                     </div>
                     <div className="storage-volume-values">
-                      <b>{formatSize(volume.available!, volumeUnit)} 可用</b>
-                      <span>
-                        总容量 {formatSize(volume.total!, volumeUnit)}
-                      </span>
+                      <b>{usage.available} 可用</b>
+                      <span>总容量 {usage.total}</span>
                     </div>
                   </>
                 ) : (

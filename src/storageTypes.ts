@@ -1,4 +1,5 @@
 export type StorageVolume = {
+  action?: "eject" | "disconnect" | null;
   name: string;
   path: string;
   total: number | null;

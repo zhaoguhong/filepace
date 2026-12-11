@@ -12,6 +12,8 @@ import {
 import { revealItem, useFileViewport } from "./fileViewport";
 import { DirectoryFilter } from "./directoryFilter";
 import type { ScrollPositions } from "./scrollPositions";
+import { virtual } from "./specialLocations";
+import { refreshTagDots } from "./tagReads";
 import { invalidateThumbnails } from "./thumbnailCache";
 
 export type PaneSide = "left" | "right";
@@ -139,6 +141,7 @@ const normalizePath = (path: string) =>
   path.replaceAll("\\", "/").replace(/\/+$/, "");
 export function invalidateDirectories(paths: string[] | null) {
   invalidateThumbnails(paths);
+  refreshTagDots();
   const changes = paths?.map(normalizePath);
   for (const [path, item] of cache) {
     const locations = [path, item.state.listing?.path ?? path].map(
@@ -207,9 +210,7 @@ export function useBrowsePane(
   const tab =
     session?.tabs.find((t) => t.id === session.active) ?? session?.tabs[0];
   const path = tab?.path;
-  const directory = useDirectoryListing(
-    path === "filepace://trash" ? undefined : path,
-  );
+  const directory = useDirectoryListing(virtual(path) ? undefined : path);
   const { listing } = directory;
   const viewport = useFileViewport(tab?.view, tab?.gridSize, compact);
   const { listRef, layout } = viewport;

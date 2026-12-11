@@ -1710,7 +1710,7 @@ test("merges old favorites, remembers custom groups and keeps Settings visible",
       );
   });
   await page.goto("/");
-  const common = page.getByRole("region", { name: "常用位置", exact: true });
+  const common = page.getByRole("region", { name: "个人收藏", exact: true });
   await expect(page.getByRole("region", { name: "收藏目录" })).toHaveCount(0);
   await expect(
     common.getByRole("button", { name: "设计素材", exact: true }),
@@ -1719,11 +1719,11 @@ test("merges old favorites, remembers custom groups and keeps Settings visible",
     .getByRole("button", { name: "下载", exact: true })
     .click({ button: "right" });
   await page
-    .getByRole("menu", { name: "管理常用位置" })
-    .getByRole("menuitem", { name: "从常用位置移除" })
+    .getByRole("menu", { name: "管理个人收藏" })
+    .getByRole("menuitem", { name: "从个人收藏移除" })
     .click();
   await common
-    .getByRole("button", { name: "管理分组 常用位置", exact: true })
+    .getByRole("button", { name: "管理分组 个人收藏", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "新建分组", exact: true }).click();
   await page.getByLabel("分组名称", { exact: true }).fill("工作");
@@ -1758,7 +1758,7 @@ test("merges old favorites, remembers custom groups and keeps Settings visible",
     work.getByRole("button", { name: "设计素材", exact: true }),
   ).toBeVisible();
   await common
-    .getByRole("button", { name: "管理分组 常用位置", exact: true })
+    .getByRole("button", { name: "管理分组 个人收藏", exact: true })
     .click();
   await page
     .getByRole("menuitem", { name: "恢复默认位置", exact: true })

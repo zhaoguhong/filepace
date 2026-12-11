@@ -26,11 +26,13 @@ pub struct Volume {
     path: String,
     total: Option<u64>,
     available: Option<u64>,
+    action: Option<&'static str>,
 }
 
 impl Volume {
     fn new(name: String, path: String, capacity: Option<(u64, u64)>) -> Self {
         Self {
+            action: None,
             name,
             path,
             total: capacity.map(|(total, _)| total),
@@ -84,11 +86,16 @@ fn volumes(read_capacity: bool) -> Vec<Volume> {
             let block = u64::from(stats.f_bsize);
             let total = stats.f_blocks.saturating_mul(block);
             let available = stats.f_bavail.saturating_mul(block);
-            Some(Volume::new(
-                name,
+            let (label, ejectable) = crate::platform_locations::mac::volume(&path);
+            let mut volume = Volume::new(
+                label.unwrap_or(name),
                 path.into_owned(),
                 (total > 0).then_some((total, available)),
-            ))
+            );
+            if ejectable && volume.path != "/" {
+                volume.action = Some("eject");
+            }
+            Some(volume)
         })
         .collect();
     if !volumes.iter().any(|volume| volume.path == "/") {
@@ -146,7 +153,16 @@ fn volumes(read_capacity: bool) -> Vec<Volume> {
                     }
                 }
             }
-            Volume::new(name, path, capacity)
+            let action = if remote {
+                Some("disconnect")
+            } else if read_capacity && crate::windows_locations::can_eject(&path) {
+                Some("eject")
+            } else {
+                None
+            };
+            let mut volume = Volume::new(name, path, capacity);
+            volume.action = action;
+            volume
         })
         .collect()
 }
@@ -676,6 +692,71 @@ mod tests {
         }));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "mounts and ejects two disposable disk images"]
+    fn identical_volume_labels_keep_separate_eject_targets() {
+        use std::process::Command;
+        struct Mount(String);
+        impl Drop for Mount {
+            fn drop(&mut self) {
+                if Path::new(&self.0).is_dir() {
+                    let _ = Command::new("/usr/bin/hdiutil")
+                        .args(["detach", &self.0])
+                        .output();
+                }
+            }
+        }
+        let work = tempfile::tempdir().unwrap();
+        let name = format!("Filepace-QA-{}", uuid::Uuid::new_v4().simple());
+        let mut mounted = Vec::new();
+        for marker in ["one", "two"] {
+            let src = work.path().join(marker);
+            fs::create_dir(&src).unwrap();
+            fs::write(src.join("marker"), marker).unwrap();
+            let image = work.path().join(format!("{marker}.dmg"));
+            let create = Command::new("/usr/bin/hdiutil")
+                .args(["create", "-fs", "HFS+", "-volname", &name, "-srcfolder"])
+                .arg(src)
+                .arg(&image)
+                .output()
+                .unwrap();
+            assert!(
+                create.status.success(),
+                "{}",
+                String::from_utf8_lossy(&create.stderr)
+            );
+            let attach = Command::new("/usr/bin/hdiutil")
+                .args(["attach", "-readonly", "-nobrowse", "-plist"])
+                .arg(image)
+                .output()
+                .unwrap();
+            assert!(attach.status.success());
+            let info: plist::Value = plist::from_bytes(&attach.stdout).unwrap();
+            let path = info.as_dictionary().unwrap()["system-entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|e| e.as_dictionary()?.get("mount-point")?.as_string())
+                .unwrap();
+            mounted.push(Mount(path.to_owned()));
+        }
+        assert_ne!(mounted[0].0, mounted[1].0);
+        let all = volumes(true);
+        for m in &mounted {
+            let v = all.iter().find(|v| v.path == m.0).unwrap();
+            assert_eq!(v.name, name);
+            assert_eq!(v.action, Some("eject"));
+        }
+        tauri::async_runtime::block_on(volume_action(mounted[1].0.clone(), "eject".into()))
+            .unwrap();
+        assert!(!volumes(true).iter().any(|v| v.path == mounted[1].0));
+        assert_eq!(
+            fs::read_to_string(Path::new(&mounted[0].0).join("marker")).unwrap(),
+            "one"
+        );
+    }
+
     #[test]
     fn counts_file_kinds_and_ranks_folders_and_files() {
         let root = tempfile::tempdir().unwrap();
@@ -747,4 +828,40 @@ mod tests {
         assert_eq!(report.counts.bytes, report.tree[0].size);
         assert_eq!(fs::read(root.path().join("many/0")).unwrap(), [1u8; 2]);
     }
+}
+
+#[tauri::command]
+pub async fn volume_action(path: String, action: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let supported = volumes(true)
+            .into_iter()
+            .any(|v| v.path == path && v.action == Some(action.as_str()));
+        if !supported {
+            return Err("该驱动器已改变或不支持此操作".into());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let result = std::process::Command::new("/usr/sbin/diskutil")
+                .args(["eject", &path])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if result.status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "推出失败：{}{}",
+                    String::from_utf8_lossy(&result.stdout),
+                    String::from_utf8_lossy(&result.stderr)
+                ))
+            }
+        }
+        #[cfg(windows)]
+        {
+            crate::windows_locations::act(&path, &action)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        Err("不支持此操作".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

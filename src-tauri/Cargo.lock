@@ -1051,8 +1051,9 @@ dependencies = [
 
 [[package]]
 name = "filepace"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
+ "cc",
  "clipboard-rs",
  "dirs 6.0.0",
  "drag",
@@ -1065,6 +1066,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "plist",
  "serde",
  "serde_json",
  "serde_yaml_ng",

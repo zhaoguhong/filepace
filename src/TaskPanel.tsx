@@ -254,6 +254,7 @@ export default function TaskPanel({
                         unzip: "解压",
                         undo: "撤销",
                         rename: "批量重命名",
+                        tags: "编辑标签",
                       } as Record<string, string>
                     )[t.kind]
                   }

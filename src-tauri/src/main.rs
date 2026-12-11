@@ -8,9 +8,11 @@ mod directory_listing;
 mod directory_watch;
 mod duplicates;
 mod file_icon;
+mod file_tags;
 mod fs_safety;
 mod locations;
 mod native_drag;
+mod platform_locations;
 mod recovery;
 mod search;
 mod storage;
@@ -28,6 +30,8 @@ mod trash_browser;
 mod trash_metadata;
 mod undo;
 mod updates;
+#[cfg(windows)]
+mod windows_locations;
 #[cfg(windows)]
 mod windows_sparse;
 
@@ -1824,6 +1828,13 @@ fn main() {
             open_with,
             open_system_storage,
             storage_volumes,
+            storage::volume_action,
+            platform_locations::open_network,
+            platform_locations::computer_name,
+            file_tags::tag_catalog,
+            file_tags::read_tags,
+            file_tags::edit_tags,
+            file_tags::tagged_files,
             scan_storage,
             cancel_storage_scan,
             storage_diagnosis::diagnosis_agents,

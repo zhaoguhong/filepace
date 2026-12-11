@@ -12,7 +12,7 @@ Filepace is a local file manager for macOS and Windows. Open two folders side by
 
 ## Download and install
 
-| Platform | v0.13.0 installer | How to install |
+| Platform | v0.14.0 installer | How to install |
 | --- | --- | --- |
 | macOS (Apple Silicon) | [Download DMG][mac-download] | Open the disk image and drag Filepace to Applications. |
 | Windows (x64) | [Download EXE][windows-download] | Run the installer to install for the current user. If WebView2 is missing, the installer downloads it. |
@@ -100,9 +100,9 @@ Installers are written to `src-tauri/target/release/bundle/`. [Windows installat
 
 Read the [contribution guide](CONTRIBUTING.md) and [repository instructions](AGENTS.md) before reporting an issue or submitting a change. Filepace is available under the [MIT License](LICENSE).
 
-[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.13.0
-[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_aarch64.dmg
-[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.13.0/Filepace_0.13.0_x64-setup.exe
+[release]: https://github.com/zhaoguhong/filepace/releases/tag/v0.14.0
+[mac-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.14.0/Filepace_0.14.0_aarch64.dmg
+[windows-download]: https://github.com/zhaoguhong/filepace/releases/download/v0.14.0/Filepace_0.14.0_x64-setup.exe
 [gatekeeper]: https://support.apple.com/en-us/102445
 [smartscreen]: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 [tauri]: https://v2.tauri.app/start/prerequisites/

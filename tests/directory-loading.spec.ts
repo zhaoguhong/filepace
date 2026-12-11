@@ -230,7 +230,7 @@ test("restores the active directory and accepts keyboard input before sidebar pl
     .getByRole("option", { name: /Destination/ })
     .click({ button: "right" });
   await page
-    .getByRole("button", { name: "添加到常用位置", exact: true })
+    .getByRole("button", { name: "添加到个人收藏", exact: true })
     .click();
   await page.evaluate(() =>
     (window as any).filepaceListingFixture.releasePlaces(),

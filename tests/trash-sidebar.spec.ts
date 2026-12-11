@@ -1,125 +1,342 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 
-async function nativeFixture(page: Page, platform = "MacIntel") {
-  await page.addInitScript((platform: string) => {
-    Object.defineProperty(navigator, "platform", {
-      configurable: true,
-      get: () => platform,
-    });
-    localStorage.setItem(
-      "filepace-preferences",
-      JSON.stringify({ autoUpdate: false }),
-    );
-    const root = "/Users/trash-fixture";
-    const items = [
-      {
-        id: "one",
-        name: "sample.txt",
-        originalPath: root + "/sample.txt",
-        deletedAt: 1794650000,
-        size: 25,
-        isDir: false,
-      },
-      {
-        id: "two",
-        name: "unknown.txt",
-        originalPath: null,
-        deletedAt: null,
-        size: 14,
-        isDir: false,
-      },
-    ];
-    const calls: { command: string; args: Record<string, unknown> }[] = [];
-    const folders = ["Project", "Reference"].map((name) => ({
-      name,
-      path: root + "/" + name,
-      isDir: true,
-      isLink: false,
-      size: 0,
-      modified: 1794650000,
-      hidden: false,
-    }));
-    let next = 0;
-    const callbacks = new Map<number, (value: unknown) => void>();
-    const listeners = new Map<number, { event: string; handler: number }>();
-    Object.assign(window, {
-      isTauri: true,
-      trashFixture: {
-        items,
-        calls,
-        root,
-        emit: (event: string, payload: unknown) => {
-          for (const [id, listener] of listeners)
-            if (listener.event === event)
-              callbacks.get(listener.handler)?.({ event, id, payload });
+import type { StorageVolume } from "../src/storageTypes";
+
+async function nativeFixture(
+  page: Page,
+  platform = "MacIntel",
+  volumes: StorageVolume[] = [],
+) {
+  await page.addInitScript(
+    ({ platform, volumes }) => {
+      Object.defineProperty(navigator, "platform", {
+        configurable: true,
+        get: () => platform,
+      });
+      localStorage.setItem(
+        "filepace-preferences",
+        JSON.stringify({ autoUpdate: false }),
+      );
+      const root = "/Users/trash-fixture";
+      const items = [
+        {
+          id: "one",
+          name: "sample.txt",
+          originalPath: root + "/sample.txt",
+          deletedAt: 1794650000,
+          size: 25,
+          isDir: false,
         },
-      },
-      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
-      __TAURI_INTERNALS__: {
-        metadata: {
-          currentWindow: { label: "main" },
-          currentWebview: { label: "main", windowLabel: "main" },
+        {
+          id: "two",
+          name: "unknown.txt",
+          originalPath: null,
+          deletedAt: null,
+          size: 14,
+          isDir: false,
         },
-        transformCallback: (callback: (value: unknown) => void) => {
-          callbacks.set(++next, callback);
-          return next;
+      ];
+      const calls: { command: string; args: Record<string, unknown> }[] = [];
+      const folders = ["Project", "Reference"].map((name) => ({
+        name,
+        path: root + "/" + name,
+        isDir: true,
+        isLink: false,
+        size: 0,
+        modified: 1794650000,
+        hidden: false,
+      }));
+      const fileTags: Record<string, Record<string, number>> = {};
+      let next = 0;
+      const callbacks = new Map<number, (value: unknown) => void>();
+      const listeners = new Map<number, { event: string; handler: number }>();
+      Object.assign(window, {
+        isTauri: true,
+        trashFixture: {
+          items,
+          calls,
+          root,
+          emit: (event: string, payload: unknown) => {
+            for (const [id, listener] of listeners)
+              if (listener.event === event)
+                callbacks.get(listener.handler)?.({ event, id, payload });
+          },
         },
-        invoke: async (command: string, args: Record<string, unknown> = {}) => {
-          calls.push({ command, args });
-          if (command === "places")
-            return [{ name: "个人目录", path: root, kind: "favorite" }];
-          if (command === "load_session") return null;
-          if (command === "update_status")
-            return { current: "0.9.0", phase: "current" };
-          if (command === "tasks")
-            return { tasks: [], revision: 0, undo: null };
-          if (command === "list_directory")
-            return {
-              path: args.path,
-              parent: "/Users",
-              entries: [
-                ...folders,
-                {
-                  name: "retained.txt",
-                  path: root + "/retained.txt",
-                  isDir: false,
-                  isLink: false,
-                  size: 18,
-                  modified: 1794650000,
-                  hidden: false,
-                },
-              ],
-            };
-          if (command === "resolve_location_shortcuts") {
-            const paths = args.paths as string[];
-            const places = folders
-              .filter((folder) => paths.includes(folder.path))
-              .map(({ name, path }) => ({ name, path }));
-            return { places, skipped: paths.length - places.length };
-          }
-          if (command === "list_trash")
-            return { items: items.map((item) => ({ ...item })), warnings: [] };
-          if (command === "start_trash_task") return "trash-task";
-          if (command === "choose_location")
-            return "/Users/trash-fixture/Restore";
-          if (command === "validate_location") return args.path;
-          if (command === "plugin:event|listen") {
-            const id = ++next;
-            listeners.set(id, {
-              event: args.event as string,
-              handler: args.handler as number,
-            });
-            return id;
-          }
-          return null;
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+        __TAURI_INTERNALS__: {
+          metadata: {
+            currentWindow: { label: "main" },
+            currentWebview: { label: "main", windowLabel: "main" },
+          },
+          transformCallback: (callback: (value: unknown) => void) => {
+            callbacks.set(++next, callback);
+            return next;
+          },
+          invoke: async (
+            command: string,
+            args: Record<string, unknown> = {},
+          ) => {
+            calls.push({ command, args });
+            if (command === "tag_catalog") return { 保留: 3, 待处理: 7 };
+            if (command === "read_tags")
+              return Object.fromEntries(
+                (args.paths as string[]).map((path) => [
+                  path,
+                  {
+                    tags: fileTags[path] ?? {},
+                    local: platform === "Win32",
+                    identity: path,
+                  },
+                ]),
+              );
+            if (command === "edit_tags") {
+              for (const path of args.paths as string[]) {
+                if ((args.expected as Record<string, string>)[path] !== path)
+                  throw Error("Missing selection identity");
+                const tags = {
+                  ...fileTags[path],
+                  ...(args.add as Record<string, number>),
+                };
+                for (const name of args.remove as string[]) delete tags[name];
+                fileTags[path] = tags;
+              }
+              return [];
+            }
+            if (command === "tagged_files")
+              return {
+                entries: folders.filter((f) =>
+                  Object.hasOwn(fileTags[f.path] ?? {}, String(args.name)),
+                ),
+              };
+            if (command === "storage_volumes") return volumes;
+            if (command === "places")
+              return [{ name: "个人目录", path: root, kind: "favorite" }];
+            if (command === "load_session") return null;
+            if (command === "update_status")
+              return { current: "0.9.0", phase: "current" };
+            if (command === "tasks")
+              return { tasks: [], revision: 0, undo: null };
+            if (command === "list_directory")
+              return {
+                path: args.path,
+                parent: "/Users",
+                entries: [
+                  ...folders,
+                  {
+                    name: "retained.txt",
+                    path: root + "/retained.txt",
+                    isDir: false,
+                    isLink: false,
+                    size: 18,
+                    modified: 1794650000,
+                    hidden: false,
+                  },
+                ],
+              };
+            if (command === "resolve_location_shortcuts") {
+              const paths = args.paths as string[];
+              const places = folders
+                .filter((folder) => paths.includes(folder.path))
+                .map(({ name, path }) => ({ name, path }));
+              return { places, skipped: paths.length - places.length };
+            }
+            if (command === "list_trash")
+              return {
+                items: items.map((item) => ({ ...item })),
+                warnings: [],
+              };
+            if (command === "start_trash_task") return "trash-task";
+            if (command === "choose_location")
+              return "/Users/trash-fixture/Restore";
+            if (command === "validate_location") return args.path;
+            if (command === "plugin:event|listen") {
+              const id = ++next;
+              listeners.set(id, {
+                event: args.event as string,
+                handler: args.handler as number,
+              });
+              return id;
+            }
+            return null;
+          },
         },
-      },
-    });
-  }, platform);
+      });
+    },
+    { platform, volumes },
+  );
   await page.goto("/");
 }
 
 for (const platform of ["MacIntel", "Win32"]) {
+  test(`disk capacity stays compact until hover or keyboard focus on ${platform}`, async ({
+    page,
+  }) => {
+    const mac = platform === "MacIntel";
+    const unit = mac ? 1000 : 1024;
+    const path = mac ? "/Volumes/Workspace" : "C:\\";
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "filepace-sidebar-layout-v1",
+        JSON.stringify({ width: 160 }),
+      );
+    });
+    await nativeFixture(page, platform, [
+      {
+        name: "Workspace",
+        path,
+        total: 100 * unit ** 3,
+        available: 38 * unit ** 3,
+      },
+      {
+        name: "Archive",
+        path: mac ? "/Volumes/Archive" : "Z:\\",
+        total: null,
+        available: null,
+      },
+    ]);
+    const sidebar = page.getByRole("complementary", { name: "位置侧栏" });
+    const disk = sidebar.getByRole("button", {
+      name: "Workspace",
+      exact: true,
+    });
+    const hint = sidebar.getByRole("tooltip");
+    await expect(disk).toHaveText("Workspace");
+    const track = disk.locator(".sidebar-disk-track");
+    await expect(track).toBeVisible();
+    const width = (await track.boundingBox())!.width;
+    expect(
+      (await track.locator("span").boundingBox())!.width / width,
+    ).toBeCloseTo(0.62);
+    await expect(hint).toBeHidden();
+    await disk.hover();
+    await expect(hint).toHaveText(
+      `已用 62% · 可用 38.0 GB · 总容量 100.0 GB · ${path}`,
+    );
+    await page.mouse.move(0, 0);
+    await expect(hint).toBeHidden();
+    const unknown = sidebar.getByRole("button", {
+      name: "Archive",
+      exact: true,
+    });
+    await unknown.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(disk).toBeFocused();
+    await expect(hint).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(hint).toBeHidden();
+    await page.keyboard.press("Enter");
+    await expect(disk).toHaveClass(/selected/);
+    await unknown.hover();
+    await expect(unknown.locator(".sidebar-disk-track")).toHaveCount(0);
+    await expect(hint).toContainText("容量暂不可用");
+  });
+
+  test(`computer view lists duplicate volume names by path and routes system actions on ${platform}`, async ({
+    page,
+  }) => {
+    const mac = platform === "MacIntel";
+    const first = mac ? "/Volumes/Archive" : "D:\\";
+    const second = mac ? "/Volumes/Archive 1" : "Z:\\";
+    const label = mac ? "Archive" : "Archive (D:)";
+    await nativeFixture(page, platform, [
+      { name: label, path: first, total: 100, available: 20, action: "eject" },
+      {
+        name: mac ? label : "Archive (Z:)",
+        path: second,
+        total: null,
+        available: null,
+        action: mac ? "eject" : "disconnect",
+      },
+    ]);
+    const sidebar = page.getByRole("complementary", { name: "位置侧栏" });
+    await sidebar
+      .getByRole("button", { name: mac ? "本机" : "此电脑", exact: true })
+      .click();
+    const overview = page.getByRole("region", { name: "本机驱动器" });
+    await expect(
+      overview.getByRole("button").filter({ hasText: second }),
+    ).toBeVisible();
+    await sidebar.getByRole("button", { name: "展开驱动器" }).click();
+    await expect(
+      sidebar.getByRole("button", { name: label, exact: true }),
+    ).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "展开驱动器" }).click();
+    await sidebar
+      .getByRole("button", { name: new RegExp(mac ? "^推出" : "^断开连接") })
+      .last()
+      .click();
+    await sidebar.getByRole("button", { name: "网络", exact: true }).click();
+    const calls = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            trashFixture: {
+              calls: { command: string; args: Record<string, unknown> }[];
+            };
+          }
+        ).trashFixture.calls,
+    );
+    expect(calls.find((c) => c.command === "volume_action")?.args).toEqual({
+      path: second,
+      action: mac ? "eject" : "disconnect",
+    });
+    expect(calls.some((c) => c.command === "open_network")).toBeTruthy();
+    expect(
+      calls.some(
+        (c) =>
+          c.command === "list_directory" &&
+          String(c.args.path).startsWith("filepace://"),
+      ),
+    ).toBeFalsy();
+  });
+
+  test(`file tags support batch edits, pins, and pane history on ${platform}`, async ({
+    page,
+  }) => {
+    await nativeFixture(page, platform);
+    const files = page.getByLabel("文件列表", { exact: true });
+    const a = files.getByRole("option", { name: /Project/ });
+    const b = files.getByRole("option", { name: /Reference/ });
+    await a.click();
+    await b.click({ modifiers: ["Shift"] });
+    await b.click({ button: "right" });
+    await page.getByRole("button", { name: "文件标签…", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "编辑文件标签" });
+    if (platform === "Win32")
+      await expect(editor).toContainText("仅在本机 Filepace 可见");
+    await editor.getByLabel("待处理", { exact: true }).check();
+    await editor
+      .getByRole("button", { name: "固定 待处理", exact: true })
+      .click();
+    await editor.getByLabel("新标签名称").fill("Next");
+    await editor.getByRole("button", { name: "添加", exact: true }).click();
+    await editor.getByRole("button", { name: "保存标签" }).click();
+    await expect(a.locator(".file-tag-dots")).toHaveAttribute(
+      "title",
+      /待处理/,
+    );
+    await expect(b.locator(".file-tag-dots")).toHaveAttribute("title", /Next/);
+    const sidebar = page.getByRole("region", { name: "文件标签", exact: true });
+    await expect(
+      sidebar.getByRole("button", { name: "Next", exact: true }),
+    ).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "待处理", exact: true }).click();
+    const results = page.getByRole("region", { name: "标签结果" });
+    await expect(
+      results.getByRole("button", { name: "编辑 Project 的标签" }),
+    ).toBeVisible();
+    await results
+      .getByRole("button", { name: "编辑 Reference 的标签" })
+      .click();
+    await editor.getByLabel("待处理", { exact: true }).uncheck();
+    await editor.getByRole("button", { name: "保存标签" }).click();
+    await expect(
+      results.getByRole("button", { name: "编辑 Reference 的标签" }),
+    ).toHaveCount(0);
+    await results.getByRole("button", { name: "后退" }).click();
+    await expect(b.locator(".file-tag-dots")).toHaveAttribute("title", "Next");
+  });
+
   test(`trash shows colored file type icons without reading original paths on ${platform}`, async ({
     page,
   }) => {
@@ -554,7 +771,7 @@ test("custom groups support folder addition, drag sorting, rename and removal wi
 }) => {
   await page.goto("/");
   await page
-    .getByRole("button", { name: "管理分组 常用位置", exact: true })
+    .getByRole("button", { name: "管理分组 个人收藏", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "新建分组", exact: true }).click();
   await page.getByLabel("分组名称", { exact: true }).fill("工作");
@@ -574,10 +791,10 @@ test("custom groups support folder addition, drag sorting, rename and removal wi
     .click();
   await page.getByLabel("文件夹路径", { exact: true }).fill("/Users/demo/Work");
   await page
-    .getByRole("dialog", { name: "添加常用位置", exact: true })
+    .getByRole("dialog", { name: "添加个人收藏", exact: true })
     .getByRole("button", { name: "保存", exact: true })
     .click();
-  const common = page.getByRole("region", { name: "常用位置", exact: true });
+  const common = page.getByRole("region", { name: "个人收藏", exact: true });
   await common.getByRole("button", { name: "下载", exact: true }).dragTo(work);
   await expect(
     work.getByRole("button", { name: "下载", exact: true }),
@@ -635,7 +852,7 @@ test("sidebar management stays in an anchored keyboard menu and an empty sidebar
     exact: true,
   });
   const trigger = sidebar.getByRole("button", {
-    name: "管理分组 常用位置",
+    name: "管理分组 个人收藏",
     exact: true,
   });
   await expect(
@@ -673,7 +890,7 @@ test("sidebar management stays in an anchored keyboard menu and an empty sidebar
     .click();
   await page.reload();
   await expect(
-    sidebar.getByRole("region", { name: "常用位置", exact: true }),
+    sidebar.getByRole("region", { name: "个人收藏", exact: true }),
   ).toHaveCount(0);
   await sidebar.getByRole("button", { name: "新建分组", exact: true }).click();
   await page.getByLabel("分组名称", { exact: true }).fill("工作");
@@ -707,7 +924,7 @@ test("sidebar management stays in an anchored keyboard menu and an empty sidebar
   const download = work.getByRole("button", { name: "下载", exact: true });
   await download.click({ button: "right" });
   await expect(
-    page.getByRole("menu", { name: "管理常用位置", exact: true }),
+    page.getByRole("menu", { name: "管理个人收藏", exact: true }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(download).toBeFocused();
@@ -718,7 +935,7 @@ test("adding a sidebar folder supports typed paths, validation and the folder pi
 }) => {
   await nativeFixture(page);
   const trigger = page.getByRole("button", {
-    name: "管理分组 常用位置",
+    name: "管理分组 个人收藏",
     exact: true,
   });
   await trigger.click();
@@ -726,7 +943,7 @@ test("adding a sidebar folder supports typed paths, validation and the folder pi
     .getByRole("menuitem", { name: "添加文件夹…", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
-    name: "添加常用位置",
+    name: "添加个人收藏",
     exact: true,
   });
   const input = dialog.getByRole("textbox", {
@@ -734,7 +951,7 @@ test("adding a sidebar folder supports typed paths, validation and the folder pi
     exact: true,
   });
   await expect(input).toBeFocused();
-  await expect(dialog).toContainText("添加到「常用位置」");
+  await expect(dialog).toContainText("添加到「个人收藏」");
   await page.screenshot({ path: "test-results/sidebar-add-folder-light.png" });
   await input.fill("");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
@@ -747,7 +964,7 @@ test("adding a sidebar folder supports typed paths, validation and the folder pi
   await expect(dialog).toHaveCount(0);
   await expect(
     page
-      .getByRole("region", { name: "常用位置", exact: true })
+      .getByRole("region", { name: "个人收藏", exact: true })
       .getByRole("button", { name: "Restore", exact: true }),
   ).toBeVisible();
   await page.setViewportSize({ width: 800, height: 520 });
@@ -767,7 +984,7 @@ test("adding a sidebar folder supports typed paths, validation and the folder pi
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(
     page
-      .getByRole("region", { name: "常用位置", exact: true })
+      .getByRole("region", { name: "个人收藏", exact: true })
       .locator(".place"),
   ).toHaveCount(2);
 });
@@ -782,7 +999,7 @@ test("location context menus stay compact and preserve files and selection while
       JSON.stringify([
         {
           id: "common",
-          name: "常用位置",
+          name: "个人收藏",
           collapsed: false,
           places: [
             { name: "Project", path: "/Users/trash-fixture/Project" },
@@ -796,12 +1013,12 @@ test("location context menus stay compact and preserve files and selection while
       new StorageEvent("storage", { key: "filepace-location-groups-v1" }),
     );
   });
-  const common = page.getByRole("region", { name: "常用位置", exact: true });
+  const common = page.getByRole("region", { name: "个人收藏", exact: true });
   const project = common.getByRole("button", { name: "Project", exact: true });
   const retained = page.getByRole("option", { name: /retained.txt/ });
   await retained.click();
   await project.click({ button: "right", position: { x: 60, y: 15 } });
-  const menu = page.getByRole("menu", { name: "管理常用位置", exact: true });
+  const menu = page.getByRole("menu", { name: "管理个人收藏", exact: true });
   await expect(menu).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const anchor = (await project.boundingBox())!;
@@ -828,10 +1045,10 @@ test("location context menus stay compact and preserve files and selection while
   await page.keyboard.press("ArrowRight");
   const groups = page.getByRole("menu", { name: "移动到分组", exact: true });
   await expect(
-    groups.getByRole("menuitemradio", { name: "常用位置", exact: true }),
+    groups.getByRole("menuitemradio", { name: "个人收藏", exact: true }),
   ).toBeDisabled();
   await expect(
-    groups.getByRole("menuitemradio", { name: "常用位置", exact: true }),
+    groups.getByRole("menuitemradio", { name: "个人收藏", exact: true }),
   ).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await expect(move).toBeFocused();
@@ -858,7 +1075,7 @@ test("location context menus stay compact and preserve files and selection while
   await moved.dispatchEvent("contextmenu", { clientX: 795, clientY: 515 });
   await expect(menu).toBeInViewport({ ratio: 1 });
   await menu
-    .getByRole("menuitem", { name: "从常用位置移除", exact: true })
+    .getByRole("menuitem", { name: "从此分组移除", exact: true })
     .click();
   await expect(moved).toHaveCount(0);
   await expect(retained).toHaveAttribute("aria-selected", "true");
@@ -902,7 +1119,7 @@ test("dragging folders to the sidebar adds and reorders shortcuts while ordinary
   page,
 }) => {
   await nativeFixture(page);
-  const common = page.getByRole("region", { name: "常用位置", exact: true });
+  const common = page.getByRole("region", { name: "个人收藏", exact: true });
   const files = page.getByRole("listbox", { name: "文件列表", exact: true });
   const project = files.getByRole("option", { name: /Project/ });
   const home = common.getByRole("button", { name: "个人目录", exact: true });
@@ -912,7 +1129,7 @@ test("dragging folders to the sidebar adds and reorders shortcuts while ordinary
   await dragPointer(page, project, home, 0.8);
   await expect(home).toHaveClass(/location-drop-after/);
   await expect(page.locator(".drag-preview-operation")).toHaveText(
-    "添加到常用位置",
+    "添加到个人收藏",
   );
   await page.mouse.up();
   const shortcut = common.getByRole("button", { name: "Project", exact: true });
@@ -975,7 +1192,7 @@ for (const platform of ["MacIntel", "Win32"]) {
         JSON.stringify([
           {
             id: "common",
-            name: "常用位置",
+            name: "个人收藏",
             collapsed: false,
             places: [{ name: "Project", path: "/Users/trash-fixture/Project" }],
           },
@@ -986,7 +1203,7 @@ for (const platform of ["MacIntel", "Win32"]) {
         new StorageEvent("storage", { key: "filepace-location-groups-v1" }),
       );
     });
-    const common = page.getByRole("region", { name: "常用位置", exact: true });
+    const common = page.getByRole("region", { name: "个人收藏", exact: true });
     const work = page.getByRole("region", { name: "工作", exact: true });
     await dragPointer(
       page,
@@ -1103,4 +1320,18 @@ test("sidebar edge resizes, collapses completely, reopens at the saved width and
   await expect(
     page.getByRole("button", { name: "回收站", exact: true }),
   ).toBeInViewport({ ratio: 1 });
+});
+
+test("upgrades the original default group while keeping custom names and removed shortcuts", async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem("filepace-location-groups-v1", JSON.stringify([
+    {id:"common",name:"常用位置",collapsed:true,places:[{name:"我的项目",path:"/project"}]},
+    {id:"mine",name:"常用位置",collapsed:false,places:[]},
+  ])));
+  await page.goto("/");
+  const favorites=page.getByRole("region",{name:"个人收藏",exact:true});
+  const toggle=favorites.getByRole("button",{name:"个人收藏",exact:true});
+  await expect(toggle).toHaveAttribute("aria-expanded","false");
+  await toggle.click();
+  await expect(favorites.locator(".place")).toHaveText(["我的项目"]);
+  await expect(page.getByRole("region",{name:"常用位置",exact:true})).toBeVisible();
 });

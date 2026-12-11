@@ -41,7 +41,7 @@ export function insertLocationPlaces(
 ): LocationGroup[] {
   const next = groups.length
     ? groups
-    : [{ id: "common", name: "常用位置", collapsed: false, places: [] }];
+    : [{ id: "common", name: "个人收藏", collapsed: false, places: [] }];
   const destination = next.find((group) => group.id === target.group);
   if (!destination) return groups;
   const valid = uniquePlaces(places);
@@ -92,7 +92,7 @@ export function migrateLocations(
   return [
     {
       id: "common",
-      name: "常用位置",
+      name: "个人收藏",
       collapsed: preferences.collapsedSidebar?.includes("common") ?? false,
       places: uniquePlaces([
         ...(preferences.commonPlaces ?? defaults),
@@ -118,7 +118,10 @@ function read(defaults: Shortcut[]): LocationGroup[] {
         )
         .map((group) => ({
           id: group.id,
-          name: group.name,
+          name:
+            group.id === "common" && group.name === "常用位置"
+              ? "个人收藏"
+              : group.name,
           collapsed: Boolean(group.collapsed),
           places: uniquePlaces(group.places),
         }));
@@ -196,9 +199,22 @@ export function useSidebarLocations(
   }
   function add(place: Shortcut, groupId?: string) {
     change((groups) => {
-      const next = groups.length
-        ? groups
-        : [{ id: "common", name: "常用位置", collapsed: false, places: [] }];
+      const next =
+        groupId === "common" && !groups.some((group) => group.id === "common")
+          ? [
+              { id: "common", name: "个人收藏", collapsed: false, places: [] },
+              ...groups,
+            ]
+          : groups.length
+            ? groups
+            : [
+                {
+                  id: "common",
+                  name: "个人收藏",
+                  collapsed: false,
+                  places: [],
+                },
+              ];
       return next.map((group, index) =>
         (groupId ? group.id === groupId : index === 0)
           ? {
@@ -217,14 +233,18 @@ export function useSidebarLocations(
   ) {
     change((groups) => insertLocationPlaces(groups, places, target, source));
   }
-  function remove(path: string) {
+  function remove(path: string, groupId: string) {
     change((groups) =>
-      groups.map((group) => ({
-        ...group,
-        places: group.places.filter(
-          (place) => pathKey(place.path) !== pathKey(path),
-        ),
-      })),
+      groups.map((group) =>
+        group.id !== groupId
+          ? group
+          : {
+              ...group,
+              places: group.places.filter(
+                (place) => pathKey(place.path) !== pathKey(path),
+              ),
+            },
+      ),
     );
   }
   function restoreDefaults() {
@@ -239,7 +259,7 @@ export function useSidebarLocations(
       );
       const next = groups.length
         ? groups
-        : [{ id: "common", name: "常用位置", collapsed: false, places: [] }];
+        : [{ id: "common", name: "个人收藏", collapsed: false, places: [] }];
       return next.map((group, index) =>
         index === 0
           ? {
