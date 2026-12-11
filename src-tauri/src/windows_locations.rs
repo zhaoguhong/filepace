@@ -302,7 +302,10 @@ mod tests {
         let id = identity(&before, &before.metadata().unwrap()).unwrap();
         std::fs::rename(&before, &after).unwrap();
         assert_eq!(identity(&after, &after.metadata().unwrap()).unwrap(), id);
-        assert_eq!(moved_path(&before, &id).unwrap(), after);
+        assert_eq!(
+            dunce::canonicalize(moved_path(&before, &id).unwrap()).unwrap(),
+            dunce::canonicalize(after).unwrap()
+        );
     }
     #[test]
     fn jpeg_keywords_round_trip_through_the_shell_property_store() {
