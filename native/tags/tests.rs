@@ -212,7 +212,8 @@ fn local_edits_leave_read_only_native_tags_intact_and_reject_symlinks() {
 
 #[cfg(windows)]
 #[test]
-fn windows_shell_jpeg_keywords_preserve_pixels_and_file_identity() {
+fn windows_shell_jpeg_keywords_preserve_pixels_and_track_committed_file_identity() {
+    use std::os::windows::fs::MetadataExt;
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     let engine = Engine::new(dir.to_owned()).unwrap();
@@ -221,18 +222,64 @@ fn windows_shell_jpeg_keywords_preserve_pixels_and_file_identity() {
         .save(&file)
         .unwrap();
     let original = image::open(&file).unwrap().to_rgb8();
-    let id = open(&file).unwrap().id;
+    let created = file.metadata().unwrap().creation_time();
+    let check_saved = |expected: &Tags| {
+        let (_, current) = inspect(&file).unwrap();
+        assert_eq!(file.metadata().unwrap().creation_time(), created);
+        assert_eq!(image::open(&file).unwrap().to_rgb8(), original);
+        assert!(current.tags.keys().eq(expected.keys()));
+        let db = Catalog::load(dir).unwrap();
+        if expected.is_empty() {
+            assert!(db.items.is_empty());
+        } else {
+            // Even if Commit used a replacement, the newly opened file
+            // must have the only catalog record and all the original colors.
+            assert_eq!(db.items.len(), 1);
+            let record = &db.items[&current.id];
+            assert!(!record.local);
+            assert_eq!(record.tags, *expected);
+            assert_eq!(
+                record.path.canonicalize().unwrap(),
+                file.canonicalize().unwrap()
+            );
+        }
+        current.id
+    };
     let paths = std::slice::from_ref(&file);
-    let tags = Tags::from([("Review".into(), 3), ("项目".into(), 5)]);
+    let mut tags = Tags::from([("Review".into(), 3), ("项目".into(), 5)]);
     apply(&engine, dir, paths, tags.clone(), vec![]);
     let item = read(dir, &file).unwrap();
     assert!(!item.local);
     assert_eq!(item.tags, tags);
-    assert_eq!(open(&file).unwrap().tags.len(), 2);
+    let first = check_saved(&tags);
+    tags.insert("Review".into(), 7);
+    apply(&engine, dir, paths, tags.clone(), vec![]);
+    assert_eq!(
+        check_saved(&tags),
+        first,
+        "recoloring must not rewrite the JPEG"
+    );
+    tags.remove("项目");
+    apply(&engine, dir, paths, Tags::new(), vec!["项目".into()]);
+    check_saved(&tags);
     apply(&engine, dir, paths, Tags::new(), tags.into_keys().collect());
-    assert!(open(&file).unwrap().tags.is_empty());
-    assert_eq!(open(&file).unwrap().id, id);
-    assert_eq!(image::open(&file).unwrap().to_rgb8(), original);
+    check_saved(&Tags::new());
+
+    // A Shell replacement must never silently separate two hard links.
+    let linked = dir.join("linked.jpg");
+    fs::hard_link(&file, &linked).unwrap();
+    let before = fs::read(&linked).unwrap();
+    let identity = open(&linked).unwrap().id;
+    let private = Tags::from([("Local".into(), 4)]);
+    apply(&engine, dir, paths, private.clone(), vec![]);
+    for name in [&file, &linked] {
+        assert_eq!(open(name).unwrap().id, identity);
+        assert_eq!(fs::read(name).unwrap(), before);
+        assert!(open(name).unwrap().tags.is_empty());
+        let item = read(dir, name).unwrap();
+        assert!(item.local);
+        assert_eq!(item.tags, private);
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -109,6 +109,8 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
             Change::BatchRename(changes) => crate::batch_rename::reverse(changes, shared, id)?,
             Change::Moved { from, to, identity } => {
                 update(shared, id, |task| task.current = strpath(to));
+                #[cfg(windows)]
+                let _paused = crate::directory_watches::pause(to);
                 verify_item(to, identity)?;
                 verify_original(from)?;
                 match rename_exclusive(to, from) {

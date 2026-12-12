@@ -240,6 +240,9 @@ mod windows {
         let directory = temp.path().join("文件夹 & [1]");
         std::fs::create_dir(&directory).unwrap();
         let directory = std::path::absolute(directory).unwrap();
+        // TEMP can contain an 8.3 user name that PowerShell expands in $PWD.
+        // Keep the original spelling for launch and compare resolved paths.
+        let expected = directory.canonicalize().unwrap();
         for (tool, major) in [(Terminal::WindowsPowerShell, "5"), (Terminal::Pwsh, "7")] {
             let Some(path) = find(&tool) else {
                 assert_eq!(tool, Terminal::Pwsh);
@@ -253,9 +256,13 @@ mod windows {
             assert!(
                 result.status.success()
                     && stdout.lines().any(|line| line == major)
-                    && stdout
-                        .lines()
-                        .any(|line| Path::new(line.trim_start_matches('\u{feff}')) == directory),
+                    && stdout.lines().any(|line| {
+                        let reported = Path::new(line.trim_start_matches('\u{feff}'));
+                        reported.is_absolute()
+                            && reported
+                                .canonicalize()
+                                .is_ok_and(|actual| actual == expected)
+                    }),
                 "{} in {}: {}\n{}",
                 path.display(),
                 directory.display(),

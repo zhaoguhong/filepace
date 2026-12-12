@@ -527,6 +527,17 @@ fn failed_refresh_discards_stale_rows_and_retry_recovers() {
 fn rename_and_undo_follow_subfolders_histories_tabs_and_two_windows() {
     let root = tempdir().unwrap();
     let dir = root.path();
+    // The runner's %TEMP% can use an 8.3 alias. Match the resolved parent
+    // published in the engine's change batch, without the verbatim prefix.
+    #[cfg(windows)]
+    let resolved = dir.canonicalize().unwrap();
+    #[cfg(windows)]
+    let dir = resolved
+        .to_str()
+        .and_then(|p| p.strip_prefix(r"\\?\"))
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .unwrap_or(&resolved);
     let a = dir.join("交付");
     let b = dir.join("已归档");
     fs::create_dir_all(a.join("child")).unwrap();
@@ -552,10 +563,8 @@ fn rename_and_undo_follow_subfolders_histories_tabs_and_two_windows() {
             assert!(start.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(
-            engine.tasks().iter().find(|t| t.id == id).unwrap().status,
-            "done"
-        );
+        let task = engine.tasks().into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(task.status, "done", "{}: {:?}", task.kind, task.errors);
         let batches = engine
             .take_change_batches()
             .into_iter()

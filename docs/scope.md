@@ -1,6 +1,12 @@
 # Native desktop verification
 
-## Release review · 2026-12-12
+## Release candidate 0.20.0-rc.1 · 2026-12-12
+
+On Apple Silicon, 210 workspace tests and both standalone exporter tests passed. The graphical smoke run used temporary files and simulated assistant replies. The app copied from the local DMG opened twice with a temporary profile. Both launches restored two windows, four tabs, the active pane and the assistant preferences. The sample files were unchanged.
+
+For results on the exact release commit, see the [desktop workflow](https://github.com/zhaoguhong/filepace/actions/workflows/desktop.yml). The manual installer run includes a Windows standard-user installation, native window launch and uninstall. The table below records the earlier local review.
+
+## Development build review · 2026-12-12
 
 Tested `0.15.0-dev` on Apple Silicon with macOS 15.6.1 and Rust 1.100.1. The table covers this review. The scenarios below also include earlier checks of the native branch. See [remaining platform checks](#remaining-coverage-and-feature-limits) before publishing a stable build.
 

@@ -12,7 +12,7 @@ fn protected_paths() -> &'static Mutex<HashMap<PathBuf, usize>> {
     PATHS.get_or_init(Mutex::default)
 }
 
-fn protected_path_key(path: &Path) -> PathBuf {
+pub(crate) fn protected_path_key(path: &Path) -> PathBuf {
     // Windows and most macOS volumes resolve names without case sensitivity.
     // Conservatively protect case aliases even on case-sensitive volumes.
     #[cfg(any(windows, target_os = "macos"))]

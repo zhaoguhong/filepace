@@ -437,6 +437,38 @@ impl Drop for Listing {
     }
 }
 
+fn watch_directory(path: &Path, changed: Arc<AtomicBool>) -> notify::Result<impl Send> {
+    #[cfg(windows)]
+    let refresh = changed.clone();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if !matches!(event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
+            changed.store(true, Relaxed);
+        }
+    })?;
+    watcher.watch(path, RecursiveMode::NonRecursive)?;
+    #[cfg(windows)]
+    let watcher = {
+        let watcher = std::sync::Mutex::new(watcher);
+        let watched = path.to_owned();
+        filepace_engine::directory_watches::register(path, move |active| {
+            let mut watcher = watcher.lock().unwrap();
+            if active {
+                // On failure, restore the original subscription. On success,
+                // reconciliation creates a new listing at the new path.
+                if watcher.watch(&watched, RecursiveMode::NonRecursive).is_ok() {
+                    refresh.store(true, Relaxed);
+                }
+            } else {
+                let _ = watcher.unwatch(&watched);
+                // notify queues unwatch. Its synchronous configure reply
+                // comes from the same worker, after CloseHandle.
+                let _ = watcher.configure(notify::Config::default());
+            }
+        })
+    };
+    Ok(watcher)
+}
+
 impl Listing {
     fn start(query: Query, cached: Option<Rows>, ready: async_channel::Sender<()>) -> Self {
         let (requests, commands) = mpsc::sync_channel(1);
@@ -464,17 +496,7 @@ impl Listing {
                 if cancelled.load(Relaxed) {
                     return;
                 }
-                let _watch =
-                    notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                        if !matches!(event, Ok(event) if matches!(event.kind, EventKind::Access(_)))
-                        {
-                            changed.store(true, Relaxed);
-                        }
-                    })
-                    .and_then(|mut watcher| {
-                        watcher.watch(&query.path, RecursiveMode::NonRecursive)?;
-                        Ok(watcher)
-                    });
+                let _watch = watch_directory(&query.path, changed);
                 while let Ok(publish) = commands.recv() {
                     if cancelled.load(Relaxed) {
                         return;
@@ -751,6 +773,14 @@ mod tests {
             last: Instant::now(),
             first_batch: 1,
         };
+        // Preserve the literal parent component returned by an untrusted
+        // index. On Windows, joining onto a verbatim canonical path would
+        // resolve ".." immediately, turning this into a valid second hit.
+        let mut traversal = root.clone().into_os_string();
+        for segment in ["..", "root", "hit two.txt"] {
+            traversal.push(std::path::MAIN_SEPARATOR_STR);
+            traversal.push(segment);
+        }
         let mut records = Vec::new();
         for rejected in [
             root.clone(),
@@ -759,8 +789,12 @@ mod tests {
             skip,
             root.join("hit stale"),
             root.join("alias/hit.txt"),
-            root.join("../root/hit two.txt"),
+            PathBuf::from(traversal),
         ] {
+            assert!(
+                indexed_entry(&root, &query, &rejected).is_none(),
+                "unexpected index match: {rejected:?}"
+            );
             records.extend_from_slice(rejected.to_str().unwrap().as_bytes());
             records.push(0);
         }

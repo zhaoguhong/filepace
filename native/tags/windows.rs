@@ -60,7 +60,8 @@ pub(super) struct Source {
     // Drop order matters. Release the handler before uninitializing COM.
     writer: Option<IPropertyStore>,
     _apartment: Option<Apartment>,
-    _file: File,
+    file: File,
+    volume: u32,
 }
 
 fn keywords(props: &IPropertyStore) -> Result<Tags> {
@@ -107,8 +108,8 @@ impl Source {
     }
 
     fn load(path: &Path, expected: &Metadata, editing: bool) -> Result<Self> {
-        // Do not grant delete sharing during the read/modify/write sequence.
-        // A handler unable to edit in place can fall back to the local catalog.
+        // Attribute-only handles cannot guarantee that the Shell commits
+        // in place. Reopen the path after a successful native edit.
         let file = OpenOptions::new()
             .access_mode(FILE_READ_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -122,9 +123,10 @@ impl Source {
             return Err("不支持链接或已更换的文件".into());
         }
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        let id = if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0
-            && (info.nFileIndexHigh != 0 || info.nFileIndexLow != 0)
-        {
+        let identified = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) }
+            != 0
+            && (info.nFileIndexHigh != 0 || info.nFileIndexLow != 0);
+        let id = if identified {
             format!(
                 "{}:{}:{}:{}",
                 info.dwVolumeSerialNumber,
@@ -144,7 +146,8 @@ impl Source {
             tags: Tags::new(),
             writer: None,
             _apartment: None,
-            _file: file,
+            file,
+            volume: info.dwVolumeSerialNumber,
         };
         if !meta.is_file() {
             return Ok(source);
@@ -159,7 +162,8 @@ impl Source {
             };
             source.tags = keywords(&reader)?;
             drop(reader);
-            if editing && !meta.permissions().readonly() {
+            // A replacement would split a hard link. Keep those edits local.
+            if editing && identified && info.nNumberOfLinks == 1 && !meta.permissions().readonly() {
                 let writer: windows::core::Result<IPropertyStore> =
                     SHGetPropertyStoreFromParsingName(
                         &name,
@@ -180,10 +184,11 @@ impl Source {
         self.writer.is_some()
     }
 
-    pub fn write(&self, tags: &Tags) -> Result<bool> {
-        let Some(writer) = &self.writer else {
+    pub fn write(&mut self, path: &Path, tags: &Tags) -> Result<bool> {
+        let Some(writer) = self.writer.take() else {
             return Ok(false);
         };
+        let expected = self.file.metadata().map_err(|e| e.to_string())?;
         let names: Vec<_> = tags.keys().map(HSTRING::from).collect();
         let ptrs: Vec<_> = names.iter().map(|s| PCWSTR(s.as_ptr())).collect();
         unsafe {
@@ -207,6 +212,18 @@ impl Source {
                 return Err(format!("无法提交 Windows 关键字。{error}"));
             }
         }
+        drop(writer);
+        // Validate against the original creation time and the actual Shell
+        // keywords, never the pathname alone. A successful commit can retain
+        // creation time while changing the NTFS file index.
+        let saved = Self::inspect(path, &expected)?;
+        if saved.volume != self.volume
+            || !saved.file.metadata().map_err(|e| e.to_string())?.is_file()
+            || !saved.tags.keys().eq(tags.keys())
+        {
+            return Err("Windows 关键字写入后校验失败，未更新标签记录".into());
+        }
+        self.id = saved.id;
         Ok(true)
     }
 }

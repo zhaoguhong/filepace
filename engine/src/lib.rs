@@ -7,6 +7,8 @@ pub use batch_rename::{RenameIssue, RenamePreview, UndoRenamePreview};
 pub use comparison::{Comparison, Difference, DifferenceKind};
 mod duplicates;
 pub use duplicates::DuplicateGroups;
+#[cfg(windows)]
+pub mod directory_watches;
 mod fs_safety;
 pub use fs_safety::is_placeholder;
 mod recovery;
@@ -1267,6 +1269,8 @@ impl Engine {
             fs_safety::ensure_mutation_path(&to)?;
             let source = Source::at(from.clone())?;
             Ok(Box::new(move |state, id, _| {
+                #[cfg(windows)]
+                let _paused = directory_watches::pause(&from);
                 source.check()?;
                 if from == to {
                     return Ok(());

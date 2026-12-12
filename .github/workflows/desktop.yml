@@ -63,7 +63,7 @@ jobs:
           echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
       - name: Test native app and engine
         working-directory: ${{ steps.source.outputs.root || '.' }}
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Build the native app
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: cargo build --release --locked --bin filepace

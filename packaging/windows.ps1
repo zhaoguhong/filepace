@@ -33,7 +33,9 @@ try {
     if (-not (Test-Path -LiteralPath $makensis)) { throw 'Install NSIS 3 first.' }
     & $makensis /V2 /WX "/DVERSION=$version" "/DNUMERIC=$numeric" "/DAPP=$exe" "/DOUTPUT=$installer" "$PSScriptRoot\windows.nsi"
     if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
-    Get-FileHash -Algorithm SHA256 -LiteralPath $installer
+    # Keep the full digest in CI logs even in a narrow PowerShell console.
+    $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+    Write-Output "$digest  $installer"
 } finally {
     Pop-Location
 }

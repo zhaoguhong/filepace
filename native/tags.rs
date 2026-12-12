@@ -1,5 +1,6 @@
 //! Finder tags and Shell keywords. Edits go through the same mutation queue as
-//! transfers. Only the private JSON catalog is replaced, never a user's file.
+//! transfers. Native property handlers own the file update and may commit
+//! through a replacement file on Windows.
 use filepace_engine::Engine;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -244,6 +245,8 @@ fn update(
         return Err("文件路径无法保存到标签数据库".into());
     }
     let file = open(path)?;
+    #[cfg(windows)]
+    let mut file = file;
     let mut item = db.item(&file);
     for name in remove {
         item.tags.remove(name);
@@ -253,7 +256,23 @@ fn update(
     // Keep existing local records local. A removable drive can become writable
     // later, but that must not silently publish earlier private labels.
     if !item.local && file.tags != item.tags {
-        item.local = !file.write(&item.tags)?;
+        #[cfg(target_os = "macos")]
+        {
+            item.local = !file.write(&item.tags)?;
+        }
+        #[cfg(windows)]
+        if !file.tags.keys().eq(item.tags.keys()) {
+            // Colors only live in the catalog. Do not rewrite the file to
+            // change a color. A Shell commit may change the file index.
+            let before = file.id.clone();
+            item.local = !file.write(path, &item.tags)?;
+            if file.id != before {
+                if db.items.contains_key(&file.id) {
+                    return Err("写入后的文件标识与其他标签记录冲突，未覆盖原记录".into());
+                }
+                db.items.remove(&before);
+            }
+        }
     }
     db.names.extend(item.tags.clone());
     let mut removed = BTreeSet::new();
