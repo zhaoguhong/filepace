@@ -1,0 +1,136 @@
+use super::*;
+
+pub(super) async fn check(
+    root: &Path,
+    handle: AnyWindowHandle,
+    view: &Entity<Files>,
+    cx: &mut gpui::AsyncApp,
+) {
+    let project = root.join("客户项目");
+    let current = project.join("十二月发布");
+    let child = current.join("01-交付资料");
+    std::fs::create_dir_all(&child).unwrap();
+    for folder in ["上月归档", "下月规划", "参考资料"] {
+        std::fs::create_dir(project.join(folder)).unwrap();
+    }
+    for name in ["01-交付清单.md", "02-说明.txt", "03-设计稿.pdf"] {
+        std::fs::write(child.join(name), "交付清单").unwrap();
+    }
+    let brief = "项目会议纪要\n\n活动物料已齐备，请在交付前确认以下内容。\n\n1. 封面配色\n2. 现场照片\n3. 印刷版文件";
+    std::fs::write(current.join("02-项目会议纪要.md"), brief).unwrap();
+    handle
+        .update(cx, |_, w, cx| {
+            view.update(cx, |this, cx| {
+                this.focus_pane(0);
+                this.act(Action::Split, w, cx);
+                this.act(Action::Go(current.clone()), w, cx);
+                this.act(Action::View(View::Columns), w, cx);
+            });
+            draw(w, cx);
+            assert_eq!(
+                view.read(cx).browser.column(0).path.as_deref(),
+                Some(project.as_path())
+            );
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| !v.browser.tab(0).loading
+        && v.browser.column(0).entries.len() == 4);
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            assert_eq!(view.read(cx).browser.column(0).entries.len(), 4);
+            w.click(("left-label", 0usize), cx);
+            draw(w, cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| v.browser.column(1).entries.len() == 3);
+    handle
+        .update(cx, |_, w, cx| {
+            assert_eq!(view.read(cx).browser.column(1).entries.len(), 3);
+            capture("columns-child.png", w, cx);
+            w.click(("children-l", 0usize), cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| matches!(v.panel, Panel::Document { .. }));
+    handle.update(cx,|_,w,cx|{
+            assert!(matches!(&view.read(cx).panel,Panel::Document{data,..} if matches!(&data.body,crate::preview::Body::Text(source) if source.text.contains("交付清单"))));
+            key("escape",w,cx);draw(w,cx);
+            w.click(("left-label",1usize),cx);
+            draw(w,cx);
+        }).unwrap();
+    wait_for!(cx, view, |v| v.current_excerpt(0) == Some(brief));
+    handle
+        .update(cx, |_, w, cx| {
+            assert_eq!(view.read(cx).current_excerpt(0), Some(brief));
+            assert_eq!(view.read(cx).browser.tab(0).path, current);
+            capture("columns-file.png", w, cx);
+            key("up", w, cx);
+            key("right", w, cx);
+            assert_eq!(view.read(cx).browser.tab(0).path, child);
+            key("left", w, cx);
+            assert_eq!(view.read(cx).browser.tab(0).path, current);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| !v.browser.tab(0).loading);
+    handle
+        .update(cx, |_, w, cx| {
+            view.update(cx, |this, cx| {
+                this.browser.select(0, 1, false, false);
+                this.focus.focus(w, cx);
+                cx.notify();
+            });
+            draw(w, cx);
+            w.dispatch_action(Box::new(menus::RenameSelection), cx);
+        })
+        .unwrap();
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Editor(Edit::Rename(_))
+            ));
+            w.input("测试选择", cx);
+            draw(w, cx);
+            w.dispatch_action(Box::new(gpui::component::input::SelectAll), cx);
+        })
+        .unwrap();
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            assert_eq!(view.read(cx).browser.tab(0).selected.len(), 1);
+            assert_eq!(
+                view.read(cx).input.read(cx).selected_value().as_ref(),
+                "测试选择"
+            );
+            key("tab", w, cx);
+            draw(w, cx);
+            assert!(view.read(cx).dialog_focus.contains_focused(w, cx));
+            assert!(!view.read(cx).input.read(cx).focus_handle(cx).is_focused(w));
+            capture("dialog-focus.png", w, cx);
+            key("shift-tab", w, cx);
+            draw(w, cx);
+            assert!(view.read(cx).input.read(cx).focus_handle(cx).is_focused(w));
+            key("escape", w, cx);
+            draw(w, cx);
+            w.dispatch_action(Box::new(gpui::component::input::SelectAll), cx);
+        })
+        .unwrap();
+    handle
+        .update(cx, |_, w, cx| {
+            assert_eq!(view.read(cx).browser.tab(0).selected.len(), 2);
+            assert_eq!(
+                std::fs::read_to_string(current.join("02-项目会议纪要.md")).unwrap(),
+                brief
+            );
+            assert!(!current.join("测试选择").exists());
+            view.update(cx, |this, cx| this.act(Action::Settings, w, cx));
+            draw(w, cx);
+            for _ in 0..12 {
+                key("tab", w, cx);
+                assert!(view.read(cx).dialog_focus.contains_focused(w, cx));
+            }
+            key("escape", w, cx);
+        })
+        .unwrap();
+}

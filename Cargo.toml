@@ -1,0 +1,78 @@
+[workspace]
+members = ["engine"]
+exclude = ["migration"]
+resolver = "3"
+
+[workspace.package]
+version = "0.20.0-rc.1"
+license = "GPL-3.0-only"
+
+[package]
+name = "filepace"
+version.workspace = true
+edition = "2024"
+build = "packaging/build.rs"
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "filepace"
+path = "native/main.rs"
+
+[features]
+ui-smoke = ["gpui-kit/test-support"]
+
+[build-dependencies]
+cc = "1"
+
+[dependencies]
+async-channel = "2"
+unicode-segmentation = "1"
+semver = "1"
+base64 = "0.22"
+minisign-verify = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico", "tiff"] }
+resvg = { version = "0.49", default-features = false }
+roxmltree = "0.21"
+encoding_rs = "0.8"
+filepace-engine = { path = "engine" }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+tempfile = "3"
+walkdir = "2"
+notify = "8"
+clipboard-rs = { version = "0.3.5", default-features = false }
+chrono = "0.4"
+open = "5"
+fs2 = "0.4"
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[profile.dev]
+debug = 0
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSFileManager", "NSString", "NSURL", "NSEnumerator"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSWorkspace"] }
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+xattr = "1"
+plist = "1"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# The #[implement] COM bindings in native/windows_drag.rs refer to ::windows_core.
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = [
+    "Data_Pdf", "Graphics_Imaging", "UI", "Storage_Streams",
+    "Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_SystemServices",
+    "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell", "Win32_System_Memory", "Win32_Graphics_Gdi", "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_Diagnostics_Debug", "Win32_System_WindowsProgramming",
+    "Win32_Foundation", "Win32_Security", "Win32_System_DataExchange", "Win32_System_JobObjects", "Win32_System_Threading"] }

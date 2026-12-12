@@ -1,0 +1,119 @@
+# Filepace user guide
+
+[Overview](../README.en.md) · [简体中文](guide.md)
+
+[Everyday shortcuts](#everyday-shortcuts) · [Customize the sidebar and tags](#customize-the-sidebar-and-tags) · [Icons and file previews](#icons-and-file-previews) · [Organize and inspect files](#organize-and-inspect-files) · [AI assistant](#ai-assistant) · [Updates](#updates)
+
+## Everyday shortcuts
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Switch between one and two panes | F6 | F6 |
+| Switch pane focus | Tab | Tab |
+| Open a new tab or window | Command+T or Command+N | Ctrl+T or Ctrl+N |
+| Enter a folder path | Command+L | Ctrl+L |
+| Filter the current list | / | / |
+| Search this folder and its subfolders | Command+F | Ctrl+F |
+| Toggle the AI assistant | Command+J | Ctrl+J |
+| Preview an item | Space | Space |
+| Resize grid icons or zoom an image or PDF | Command with `+`, `-` or `0` | Ctrl with `+`, `-` or `0` |
+| Rename one or more items | F2 | F2 |
+| Search actions and shortcuts (搜索操作) | Command+K | Ctrl+K |
+| Undo the last move or rename | Command+Z | Ctrl+Z |
+
+Panes showing the same folder share a listing and keep separate selections, sort orders, filters and scroll positions. If both folders have the same name, look for the differing parent in each path. A line in the theme color marks the active pane. Drag the dividers to resize the sidebar and panes. **F6** returns to one pane and retains both sets of tabs. Work Layouts (工作布局) saves the tabs and split.
+
+Large folders load in batches. **Command+A / Ctrl+A** during a read selects all matching items once the read succeeds. Press Esc to cancel a pending selection. Press **/** to filter the current list. Enter keeps the filter. Esc restores the previous filter, selection and scroll position. You can clear a filter and a folder search separately.
+
+Right-click for actions on the current selection. Press **Command+K / Ctrl+K** to search actions by name or shortcut. For example, enter 去重 to find the duplicate checker. Disabled actions include a reason.
+
+Dragging between columns, panes or Filepace windows moves items by default. Hold **Option** on macOS or **Ctrl** on Windows when you drop to copy. Dropping into a folder from another app copies by default. Drop a folder on a bookmark group to add a favorite, or drop items on a tag to apply it. The buttons at the bottom of each pane show the transfer direction. When both panes show the same folder, Create Duplicate (创建副本) adds a numbered copy. Cross-window dragging and exchanges with Finder or Explorer still need hands-on checks on each platform.
+
+A cut made in Filepace authorizes a single move submission. A different file at the same source path fails validation. To move another item, select and cut it again.
+
+### File tasks and recovery
+
+Open File Tasks (文件任务) to follow progress, pause, resume or cancel supported tasks. A cross-volume move commits the destination before removing the source. Task cards show completed, skipped and replaced items, plus errors. Expand the errors to retry eligible individual files.
+
+On a name conflict, compare both locations, sizes and modification times before choosing Skip, Keep Both or Replace. The optional rule applies only to later regular-file conflicts in this task. **Replace requires a second confirmation. The old target goes to the system Trash or Recycle Bin. Undoing a move only moves the incoming item back.** To recover the old target, open 回收站, search by filename or original path and select the items to restore. Choose the original location or the current folder.
+
+If access to the Trash is restricted on macOS, click Open System Settings (打开系统设置) to review Full Disk Access for Filepace. If you grant access, click Reload (重新读取) or restart Filepace when prompted by macOS.
+
+## Customize the sidebar and tags
+
+Press **Command+, / Ctrl+,** to open Settings (设置). General (通用) controls appearance, spacing and thumbnails. Sidebar (侧栏) manages groups, favorites and shortcuts. AI Assistant (AI 助手) manages installed tools and model settings. Updates & About (更新与关于) shows the update controls and license. The sliders at the top of the sidebar open the Sidebar page directly.
+
+Select a theme preview in General to apply it to all windows. Classic Blue (经典蓝) keeps the system folder icons. Pine (青松), Clay (陶土), Wisteria (紫藤) and Graphite (石墨) use distinct folder colors and selection styles. Dark appearance (深色外观) works with every theme. Filepace remembers both choices across launches.
+
+Click a heading to collapse or expand it. Filepace remembers the state across launches. Right-click a location, tag or shortcut to hide it. Re-enable it under Settings → Sidebar. Tools is hidden by default. Enable it here or search for actions with **Command+K / Ctrl+K**.
+
+### Personal Favorites and Locations
+
+Installed builds sync Personal Favorites (个人收藏) with visible Finder favorite folders or folders pinned to Quick Access in Windows Explorer. Click the star beside the path, press **Command+D / Ctrl+D** or drop a folder onto Personal Favorites to update the system list. Filepace asks before the first change to system favorites.
+
+Right-click a favorite to open it in a new tab or the other pane, copy its path, move it to a group or remove the shortcut. Removing a local favorite leaves the folder intact. Removing a Finder favorite or unpinning a Quick Access folder also changes the system list. Choose Hide Only in Filepace (仅在 Filepace 中隐藏) to keep the system pin.
+
+Drag a favorite within a group or right-click and choose Move Up or Move Down. This order applies only to Filepace. To follow system order again, right-click the Personal Favorites heading and choose 跟随访达排序 or 跟随快速访问排序.
+
+The first sync keeps unmatched Filepace bookmarks in Local Favorites (本地收藏). Drag one to Personal Favorites to pin it in the system. Refresh or turn off sync under Settings → Sidebar → Personal Favorites. Turning sync off preserves the current bookmarks locally. Temporary profiles and unpackaged macOS binaries do not connect to system favorites.
+
+Personal Favorites and custom groups appear above Locations (位置) and Tags. Bookmarks use folder icons. The star in the address bar toggles the current folder’s favorite status.
+
+On macOS, Locations shows the startup disk and other mounted volumes listed in Finder’s sidebar. Click the computer name to browse mount points in the current pane. Network opens Finder’s network browser. Same-name volumes show their mount paths. Hover for the full path. Click the eject icon beside an eligible volume to request a safe eject. Windows lists logical drives. Paths already shown as bookmarks appear only once.
+
+The thin bar under a drive shows how much of its capacity is in use. Hover over the drive for the used space, percentage, available space and total capacity. Drives with unknown capacity appear without a bar.
+
+### Custom groups
+
+Click New Group (新建分组) to add as many groups as you need. Drop a folder on the heading or click the plus button to bookmark the current folder. Drag a bookmark to a group or right-click it and use Move to Group (移动到分组) to choose an existing group or create one. Filing a system favorite into a custom group leaves the system pin intact and displays it once in Filepace.
+
+Right-click a custom group heading to rename, reorder, hide or delete it. Filepace asks for confirmation before deleting a group. With sync enabled, deleting a group returns synced entries to Personal Favorites and removes its local-only shortcuts. With sync off, all its entries return to Personal Favorites. Deleting a group leaves files and folders on disk unchanged.
+
+### File tags
+
+Tags (标签) are visible by default. Drop an item on a tag to apply it. To add or remove tags in bulk, select items and choose File Tags (文件标签) under **Command+K / Ctrl+K**. New Tag (新增标签) lets you name a tag and pick one of seven colors or leave it uncolored. You can hide the dots beside filenames separately under Settings → Sidebar → Tags.
+
+Click a standard color to find tags of that color or a custom tag to search by name in the active pane. Filepace checks system index results, local records and direct children of the current folder. It can miss unindexed files elsewhere. Filepace uses Finder tags on macOS and file keywords with locally stored colors on Windows. If the system cannot write tags, Filepace stores them in the local profile.
+
+## Icons and file previews
+
+Choose List, Columns or Grid independently per tab. Photos show thumbnails and PDFs show the first page. Word, Excel and PowerPoint documents use the system file icons when available. In Grid, use the plus and minus buttons at the bottom right to choose from three sizes. Click the size label to reset. To hide thumbnails, open Settings or search for 隐藏文件缩略图 under **Command+K / Ctrl+K**.
+
+On macOS, applications display their own icons. Double-click to launch an app. Press Space to inspect its icon, version and location. Right-click and choose Show Package Contents (显示包内容) to browse the bundle.
+
+Select a file and press **Space** to preview it. Press Space again or Esc to return. Up and Down move between files, staying within the selection when you select multiple files.
+
+- **Images and PDFs** support zoom and fit to width. Use Left and Right to turn PDF pages or Home and End to jump to the first or last page.
+- **Markdown, CSV, TSV and JSON** can switch between formatted content and source. Markdown uses placeholders for images and leaves links inactive. Use Page Up and Page Down to scroll long documents. Text previews support UTF-8, UTF-16 with a byte order mark and common GB18030 files. They show up to about 64 KB and support copying the full text of files up to 4 MiB.
+- **DOCX, XLSX and PPTX** previews show paragraphs, worksheets or slide text in presentation order. Large documents may be truncated. Formulas show saved values only. Use Quick Look on macOS to check the original layout or reveal the file in Explorer on Windows.
+- **ZIP** previews show a read-only listing of up to 250,000 entries.
+
+## Organize and inspect files
+
+- Use **Command+K / Ctrl+K** to create a ZIP or extract one or more ZIPs. Choose the destination and review each output folder before extracting.
+- Select up to 10,000 items in one folder and press **F2**. Use a numbered template, find and replace text, or add a prefix and suffix. The pattern `{n}-{name}` adds a three-digit number before the name and preserves the extension. Jump to a conflict and review the list before applying or undoing a batch rename.
+- Compare Folders (对比目录) checks names, types, sizes and modification times at the current level. Choose 核对内容 for a byte comparison of same-name regular files. Matching folders are marked as uninspected. Select differences and a copy direction, then review and confirm the copy. Copying a folder includes its contents. Items unique to the destination stay in place.
+- Directory Analysis (目录分析) shows folders, large files and categories by logical size and supports saved baselines. Check Duplicate Files (检查重复文件) groups candidates by size and SHA-256. Search groups, preview files, reveal their locations or verify bytes. Estimated savings use logical size and may overstate the space you could recover. Analysis leaves files unchanged.
+- In the treemap, select a folder to drill down or a file to reveal it in the system file manager. Smart Diagnosis (智能诊断) uses local metadata to prioritize items for review. You decide which files to keep.
+- Combine name, category, modification date range and minimum size. Name searches try Spotlight or Windows Search and fall back to scanning when the index yields no usable matches. Choose Full Scan (完整扫描) to walk the same volume directly if an index misses files. Results are limited to 10,000 items. Rename, update or remove saved searches and layouts in Work Layouts.
+- On Windows, choose PowerShell, Command Prompt, Windows Terminal, Git Bash or a custom executable in Settings. Check the program path and working directory before confirming a custom launch.
+
+## AI assistant
+
+Press **Command+J / Ctrl+J** to open the file assistant. In Settings → AI assistant (设置 → AI 助手), set a default assistant, hide tools, specify an executable or choose a model and reasoning effort. Install the CLI and sign in there first. Model and effort options depend on the connected tool.
+
+Filepace looks for Codex, Claude Code, OpenCode, Gemini CLI, Qwen Code, Kimi CLI, DeepSeek Harness, CodeBuddy Code, Qoder, Qoder CN, Cursor Agent and GitHub Copilot CLI. Codex and Claude Code prefer their native connections and can use installed ACP adapters. The others require an ACP-compatible version.
+
+- Rescan (重新检测) only looks for programs. Check connection (检查连接) starts the selected tool without sending a prompt. Pick a model if the tool supplies a list, or enter its ID. After confirmation, Test reply (测试回复) sends a fixed message without attachments or history and may use account quota.
+- Type `@` to reference an item in the current list, or drag files into the pane. Review the question, attachments and history under 发送范围. Press Enter to send or Shift+Enter for a new line. You can stop generation, copy replies or regenerate the last answer.
+- Use 智能搜索 to describe files, such as “videos larger than 100 MiB modified last month”. Choose 查看搜索条件 to review or edit the filters before searching.
+- Select 2–10,000 items in one folder and choose 批量改名. The assistant receives names and attributes for up to the first 20 items. Filepace previews numbering, find-and-replace or prefix and suffix rules locally for the entire selection. Keep the selection and order unchanged, then review and confirm the rename.
+- 整理文件分组 includes modification dates when available and groups only the items shared. With a selection attached, select a group or choose 移到… to pick a destination and confirm the move. Directory analysis, duplicate results, folder comparisons and ZIP previews can also prepare a summary and question for review before sending.
+
+New chats start without file information. File references and lists omit file contents and full paths. Filepace keeps drafts and conversations separate by connection in each window, with up to 30 turns per chat, and leaves them out of the saved profile. Follow-ups include completed questions and attachments from the last three turns and the first 3,000 characters of each answer by default. Turn off history under 发送范围.
+
+Filepace starts assistants in a temporary directory and declines protocol requests for file operations or terminal access. External tools may send data to their services, retain logs and use account quota. ACP assistants retain their own OS permissions. Choose tools you trust.
+
+## Updates
+
+Use Settings → Updates & About to check for updates manually or on startup. Confirm the download to verify the signature for a stable native installer, then confirm again to quit Filepace and open the installer. Install previews manually. See the [platform verification notes](scope.md).

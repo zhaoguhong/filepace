@@ -1,26 +1,40 @@
-# Windows standard-user installation
+# Windows current-user installation
 
-Filepace must install and run without membership in the Administrators group.
+Filepace ships as an x64 NSIS installer. It runs with the rights of the current user. The installed Rust desktop app requires a Direct3D 11 adapter and has no WebView2 dependency. Installation does not download a browser runtime.
 
-- Build NSIS only: `npm run tauri -- build --bundles nsis`.
-- `bundle.windows.nsis.installMode` is explicitly `currentUser`. Never change to `both` or `perMachine`: the former also requires elevation.
-- The NSIS installer installs under the current user's profile and registers per-user shortcuts/uninstall data. No services, drivers, machine PATH changes or privileged startup tasks.
-- `downloadBootstrapper` installs WebView2 when absent. The bootstrapper must run unelevated; Microsoft supports per-user installation in this case. Initial runtime installation needs network access. Managed devices may restrict installation through organizational policy.
-- Preferences and session state are stored in Tauri's per-user app configuration directory. WebView data uses the framework's per-user location. Never write settings beside the executable.
-- Installation does not confer permission to access protected files: filesystem access errors appear in the UI without requesting elevation.
+## Build the installer
 
-## Release gate (requires a Windows machine or VM)
+Use the x64 MSVC Rust toolchain, Visual Studio C++ build tools, a Windows SDK with `rc.exe` and `fxc.exe`, and NSIS 3. Run these commands from the repository root in PowerShell.
 
-CI verifies the installer and desktop workflows on Windows Server. The following scenarios still need a standard-user Windows 10 or 11 test. [Platform verification](scope.md)
+```powershell
+cargo test --workspace --locked
+cargo build --locked --release --bin filepace
+.\packaging\windows.ps1
+```
 
-1. Sign in with a standard local user; start installer normally (not Run as administrator). No UAC or administrator credentials.
-2. Repeat on Windows 10/11 with and without WebView2; absent runtime should install per-user. Check offline failure messaging, then retry online.
-3. Launch, create/copy/rename/recycle files within the user's profile; protected locations must fail without elevation.
-4. Test Explorer file copy/paste in both directions, multiple files, Unicode paths, UNC paths and removable drives.
-5. Install a newer version over the old one and uninstall as the same standard user; preserve user-created files.
-6. Validate signed distribution and SmartScreen handling separately from UAC. Signing credentials are not configured in this repository.
+The script checks the x64 application header and compares the embedded version with `Cargo.toml`. It creates `target\release\bundle\Filepace_<version>_x64-setup.exe` and prints the SHA-256 digest. A native Windows build embeds the Filepace icon and version information. GPUI supplies the process manifest with per-monitor DPI awareness. A cross-platform `cargo check` cannot validate those resources or the release shaders.
 
-References:
+## Install and remove
 
-- https://v2.tauri.app/distribute/windows-installer/
-- https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution
+Run the installer normally or pass `/S` for unattended installation. The installer uses `RequestExecutionLevel user` and the current user's shell folders. Close Filepace before replacing or removing it. Use Installed apps to uninstall, or run the installed `uninstall.exe` with `/S`.
+
+| Item | Location |
+| --- | --- |
+| Executable, uninstaller, `LICENSE.txt` and `NOTICE.txt` | `%LOCALAPPDATA%\Programs\Filepace\` |
+| Start menu | `Filepace Native` |
+| Uninstall information | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FilepaceNative` |
+| Native profile | `%APPDATA%\app.filepace.native\` |
+
+Uninstall removes the installed files and registration, keeping the profile and user files.
+
+## Verification
+
+The manual installer-artifact workflow runs [a smoke test](../packaging/test-windows.ps1) under a temporary standard account on its disposable Windows runner. It compares the installed executable's SHA-256 digest with the Cargo release build, checks the Start menu shortcut, version registration and license files, and opens a native window without a WebView2 child. After closing the app and uninstalling silently, it verifies shortcut and registration removal and checks that the temporary profile and sample file remain. Record actual results in [the platform notes](scope.md).
+
+Before distributing a release, also check these scenarios on real Windows desktops.
+
+1. Install offline with a standard account on a machine without WebView2. Confirm that no UAC prompt appears. Repeat with WebView2 already installed.
+2. Open a temporary directory with Chinese characters and spaces in its name. Check keyboard navigation, text composition, Explorer integration and mixed monitor scaling.
+3. Copy, move, rename and recycle temporary files. Verify source and destination bytes. Check that access to a restricted directory fails without prompting for elevation.
+4. Close the app, reinstall a newer build, and confirm the saved session returns. Uninstall and check that the profile, unrelated files and previous installations are intact.
+5. Check SmartScreen and publisher signature status separately. The preview packaging script produces unsigned installers.

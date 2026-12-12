@@ -1,93 +1,71 @@
-# Source and installer releases
+# Native desktop releases
 
-## Release titles and notes
+The desktop workflow builds an Apple Silicon disk image and a Windows x64 current-user installer. These builds use the Rust workspace and the platform packaging scripts. The optional [settings exporter](../migration/README.md) is a separate project. Keep it outside native application bundles and installers.
 
-Use `Filepace vVERSION` as the release title, including pre-releases. Keep preview labels in the release status and body.
+## Build
 
-Write release notes for users: describe changes, provide downloads and installation requirements, and explain known limitations. Chinese and English content may both be included. Keep signing and notarization status, system prompts, WebView2 requirements, upgrade instructions, checksums, and license links visible. Retain unverified scenarios when they affect installation or normal use, using the coverage known for that version.
-
-Record test counts, CI runs, installer checks, and other verification details in [the platform notes](scope.md) and CI records. Release notes should omit a separate verification section and descriptions of internal testing or build procedures.
-
-## Before opening the source repository
-
-- Review the tracked file list for credentials, local paths, test output, and installer bundles.
-- Check that the README, contribution instructions, project license, and both dependency lockfiles are included.
-- Enable GitHub Actions and check the macOS and Windows jobs on the default branch after the first push.
-
-A source preview can be published as a GitHub pre-release after the source checks pass. Point the release tag at the checked commit and describe how to build it from source.
-
-## Installer previews
-
-1. Dispatch **Desktop checks and installers** on the release candidate with **Upload installer artifacts** enabled. Confirm that both jobs passed, including the Windows installer smoke test, and point the release tag at that commit.
-2. Check the downloaded installers for the expected version and architecture. For an unsigned macOS preview, ad-hoc sign the app bundle before making the disk image. Mount the final image, launch the copied app, and run the [macOS drag-and-drop checks](#macos-drag-and-drop-checks). Record installer coverage in [the platform notes](scope.md).
-3. Include SHA-256 checksums, the Filepace license, dependency notices, and source download information for any bundled MPL-covered components alongside the installers. Review the exact versions in both lockfiles and use the standard-library notices from the Rust toolchain that built the installers. [Mozilla MPL 2.0 FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)
-4. Publish the assets on the tagged GitHub pre-release. List the supported platforms and tell users about Gatekeeper and SmartScreen prompts when distributing installers without publisher signatures. Record verification coverage in [the platform notes](scope.md).
-
-## Before publishing a signed release
-
-1. Build installers from the release commit on macOS and Windows and run the checks in the [README](../README.md).
-2. Run the [Windows standard-user matrix](windows-installation.md) and exercise native file dragging on Windows. Run the [macOS drag-and-drop checks](#macos-drag-and-drop-checks). Exercise clipboard interoperability and window closing on both systems.
-3. Sign the Windows installer and sign and notarize the macOS distribution. Validate both downloads on clean machines before publishing. [Tauri distribution guide](https://v2.tauri.app/distribute/)
-
-## Regular releases
-
-Use the same build and asset checks as an installer preview. Verify the final installers on both platforms, including an unelevated Windows installation and a first installation without WebView2. Record the observed coverage in [the platform notes](scope.md) and publish the checked tag as a regular GitHub release. Describe the current signing and notarization status on the download page.
-
-## macOS drag-and-drop checks
-
-Run this matrix with the installed candidate when verifying an installer or a change to native drag handling. Record the app build and macOS version. Create the fixture in Terminal. The three test folders share a volume so Finder's default behavior for a local transfer is move.
+Run the workspace checks from the repository root on both platforms.
 
 ```sh
-drag_root=$(mktemp -d "${TMPDIR:-/tmp}/filepace-drag.XXXXXX")
-mkdir "$drag_root/left" "$drag_root/right" "$drag_root/finder" "$drag_root/reference"
-
-for file in window-move window-copy window-press-option window-release-option \
-  to-finder-move to-finder-copy from-finder-move from-finder-copy
-do
-  printf 'Filepace drag fixture %s\n' "$file" > "$drag_root/reference/$file.txt"
-  case $file in
-    from-finder-*) cp "$drag_root/reference/$file.txt" "$drag_root/finder/" ;;
-    *) cp "$drag_root/reference/$file.txt" "$drag_root/left/" ;;
-  esac
-done
-
-printf '%s\n' "$drag_root"
+cargo test --workspace --locked
+cargo build --locked --release --bin filepace
 ```
 
-Open `left` and `right` in separate Filepace windows using Command+N and the path bar. Open `finder` in Finder. Arrange the source and destination so both remain visible. Drop onto the destination file area, wait for the Filepace task to finish or for the Finder transfer to settle, then check the bytes and source state for each file.
+Use the Rust toolchain pinned by `rust-toolchain.toml`. Build the app on the target OS so the platform shader compiler and resource tools run.
 
-| File stem | Source | Destination | Gesture | Expected |
-| --- | --- | --- | --- | --- |
-| `window-move` | `left` | `right` | Drag without Option | Move |
-| `window-copy` | `left` | `right` | Hold Option from mouse-down through drop | Copy |
-| `window-press-option` | `left` | `right` | Start without Option, cross the window boundary, then press Option while dragging and hold it through drop | Copy |
-| `window-release-option` | `left` | `right` | Start with Option held, cross the window boundary, then release Option while dragging before drop | Move |
-| `to-finder-move` | `left` | `finder` | Drag without Option | Move |
-| `to-finder-copy` | `left` | `finder` | Hold Option through drop | Copy |
-| `from-finder-move` | `finder` | `right` | Drag without Option | Move |
-| `from-finder-copy` | `finder` | `right` | Hold Option through drop | Copy |
+| System | Packaging command | Output under `target/release/bundle/` |
+| --- | --- | --- |
+| macOS with Xcode and Metal tools | `bash packaging/macos.sh` | `Filepace.app` and `Filepace_<version>_aarch64.dmg` on Apple Silicon |
+| Windows with MSVC, Windows SDK and NSIS 3 | `.\packaging\windows.ps1` | `Filepace_<version>_x64-setup.exe` |
 
-In the same Terminal session, load this check and run it with each row's file stem, source, destination, and expected operation in lowercase. A copy requires both files to match the reference. A move requires matching destination bytes and an absent source.
+The Mac script stages the app and resources, applies an ad-hoc signature and verifies the compressed disk image. It mounts the image read-only, checks the app signature and Applications link, compares the executable and license files, then detaches the volume. The Windows script checks the executable's x64 architecture and embedded version against the package manifest before compiling the installer. Both scripts print the installer's SHA-256 digest and leave installed apps untouched.
+
+## Check the release candidate
+
+1. Dispatch **Desktop checks and installers** with **Upload native preview installers and matching source** enabled. Confirm the run's commit matches the candidate. The macOS job runs native tests and builds from a clean extraction of that commit. The Windows job installs and exercises the release build as a standard user. Download both installer artifacts and **Filepace-source**. Check the SHA-256 digests of the files inside the artifact wrappers against the job logs.
+2. Mount the DMG read-only. Copy the app to a temporary folder, check `codesign --verify --strict` and launch the copied executable with `FILEPACE_DATA_DIR` set to an empty temporary directory. On Windows follow [the installation matrix](windows-installation.md).
+3. Open temporary directories in two panes. Check independent tabs and selections, changes on disk, cancellation, name conflicts and restart. Verify that unfinished file operations block exit. For each copy or move compare destination bytes to a saved reference. A copy must leave the source intact, and a completed move must remove it only after the destination commits.
+4. Verify every advertised integration on each platform. Check Finder or Explorer drag-in and drag-out separately from transfers between Filepace panes and windows. Test pressing and releasing Option on macOS or Ctrl on Windows during the gesture. Record unsupported cases in the release notes and the scenarios actually exercised in [the platform notes](scope.md).
+5. Check that a temporary native profile restores its single-pane and split windows, theme, dark appearance and interrupted-operation records after a restart. Confirm that startup ignores any unrelated export files.
+
+## Publish a preview or a stable release
+
+Use the checked commit for the release tag. Include versions and target architectures, SHA-256 checksums, the Filepace license, notices for bundled dependencies, installation instructions and known limitations. The macOS preview uses ad-hoc signing without Apple notarization. The Windows installer has no publisher signature. Explain the Gatekeeper and SmartScreen implications when sharing a build.
+
+Attach `Filepace-<commit>-source.tar.gz` from **Filepace-source** alongside the installers. This archive contains the tracked tree, including both Cargo lockfiles, the build and installation scripts and the standalone exporter source. Check it against the tagged tree before publishing. The read-only workflow uploads temporary Actions artifacts and never creates a GitHub release.
+
+For the GPL-3.0-only native builds, check that the application contains both `LICENSE.txt` and `NOTICE.txt` from the exact release commit. Keep the original MIT notice for earlier code. Review third-party notices and licenses separately. When publishing installers for download, provide equivalent access to the complete Corresponding Source alongside them, including the scripts needed to build and install that exact version. Verify the source archive by rebuilding from a clean extraction. See [GPLv3, section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
+
+Publish previews as GitHub pre-releases and leave the current stable release marked as latest. Install previews manually. The desktop workflow builds and tests packages. Signing updates and publishing releases are separate steps.
+
+For a stable release, set `version` in the root `[workspace.package]` table to `X.Y.Z` and refresh both local package entries in `Cargo.lock` before building. Use the matching tag `vX.Y.Z` and upload the final installers under their original filenames. The [native updater](../native/updates.rs) checks the latest regular GitHub release. It accepts versions from `0.15.0` onward that are newer than the running build. For example, `0.20.0-rc.1` can update to `0.20.0`. Drafts, pre-releases and tags with build metadata are ignored.
+
+Keep the legacy `latest.json` and `Filepace.app.tar.gz` off the native release. Either asset causes the native app to skip that release.
+
+## Sign and verify the installers
+
+Complete any platform signing and notarization before signing updates. Filepace uses a separate Minisign signature for each final installer. This signature authenticates the download inside Filepace. Gatekeeper and SmartScreen still apply their own checks.
+
+On the offline signing machine, install Minisign and set `FILEPACE_MINISIGN_KEY` to the path of the existing Filepace update secret key in Minisign format. Keep the key outside the checkout. Place both final installers in the same bundle directory. Run the following from the repository root, replacing the example version with the release version.
 
 ```sh
-check_drag() {
-  cmp "$drag_root/reference/$1.txt" "$drag_root/$3/$1.txt" || return 1
-  case $4 in
-    copy) cmp "$drag_root/reference/$1.txt" "$drag_root/$2/$1.txt" ;;
-    move) test ! -e "$drag_root/$2/$1.txt" ;;
-    *) return 2 ;;
-  esac
-}
-
-check_drag window-press-option left right copy && printf 'PASS\n'
+version=0.20.0
+bundle=target/release/bundle
+mac="$bundle/Filepace_${version}_aarch64.dmg"
+win="$bundle/Filepace_${version}_x64-setup.exe"
+bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$mac"
+bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$win"
+shasum -a 256 "$mac" "$win"
 ```
 
-Record each result in [the platform notes](scope.md), including any case that could not be run. Remove the temporary fixture after verification.
+The [signing script](../packaging/sign-update.sh) binds the native channel, version and exact installer filename to the signature. It verifies the result against the [public key](../packaging/update.pub) embedded in Filepace and refuses to replace an existing signature. For a separate Intel Mac build use the `_x64.dmg` suffix.
 
-## In-app updates
+Upload each installer and its adjacent `.sig` file to the same release. Publish the final SHA-256 digests in the release notes. Filepace accepts installers up to 512 MiB and signatures up to 8 KiB. Check the uploaded filenames and digests against the signed originals before marking the release as latest.
 
-The release build signs the Windows NSIS installer and the macOS app archive with the repository's `FILEPACE_UPDATE_SIGNING_KEY` secret. Keep the matching private key backed up outside version control. The app verifies the artifact signature and the signed version against its embedded public key.
+## Download and install an update
 
-In-app updates use quiet NSIS installation under the current Windows user. The installer language selector is available when users run the installer manually.
+In Settings, turn startup checks on or off, or choose **Check for updates**. Startup checks only fetch release information. A launch with `FILEPACE_DATA_DIR` set skips the startup check. When a matching installer and signature are available, choose **Download and verify signature**. Filepace verifies the downloaded bytes, version and platform before offering to open the installer. Finish any file tasks and confirm to save the workspace, open the installer and exit Filepace.
 
-Copy both signed artifacts and their `.sig` files into the directory containing the release assets. Run `node scripts/update-manifest.mjs VERSION ASSET_DIRECTORY` to produce `latest.json`. Upload the manifest, Mac app archive, and both signatures alongside the DMG and NSIS installer before publishing the latest release. [Tauri updater](https://v2.tauri.app/plugin/updater/)
+For a preview or a release without a matching signature, download the installer for your platform from [Filepace releases](https://github.com/zhaoguhong/filepace/releases). Compare its SHA-256 digest with the published value. On macOS run `shasum -a 256 <installer>`. On Windows run `Get-FileHash -Algorithm SHA256 -LiteralPath <installer>` in PowerShell. Replace `<installer>` with the quoted download path. If a digest or signature fails verification, discard the download and report the mismatch.
+
+Close Filepace before a manual installation. On macOS open the DMG and drag Filepace into Applications. On Windows run the [current-user installer](windows-installation.md) and follow the setup prompts. Reopen Filepace and confirm the version in Settings.

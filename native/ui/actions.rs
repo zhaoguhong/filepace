@@ -1,0 +1,593 @@
+use super::*;
+
+#[derive(Clone)]
+pub(super) enum Edit {
+    Address,
+    Filter,
+    Search,
+    Folder,
+    File,
+    Rename(PathBuf),
+    Tag(Vec<PathBuf>),
+    SidebarGroup(Option<String>, GroupOrigin),
+}
+
+#[derive(Clone)]
+pub(super) enum GroupOrigin {
+    Sidebar,
+    Settings,
+    Move(PathBuf),
+}
+
+impl Edit {
+    pub(super) fn title(&self) -> &'static str {
+        match self {
+            Self::Address => "前往文件夹",
+            Self::Filter => "筛选当前列表",
+            Self::Search => "搜索当前文件夹和子文件夹",
+            Self::Folder => "新建文件夹",
+            Self::File => "新建文件",
+            Self::Rename(_) => "重命名",
+            Self::Tag(_) => "新增标签",
+            Self::SidebarGroup(None, GroupOrigin::Move(_)) => "将收藏移到新分组",
+            Self::SidebarGroup(None, _) => "新建收藏分组",
+            Self::SidebarGroup(Some(_), _) => "重命名分组",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Action {
+    Go(PathBuf),
+    #[cfg(target_os = "macos")]
+    Network,
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    Split,
+    Hidden,
+    Thumbnails,
+    ResizeGrid(i8),
+    Sidebar,
+    View(View),
+    Activate(usize),
+    NewTab,
+    CloseTab(usize),
+    NewWindow,
+    Edit(Edit),
+    Open,
+    Copy(bool),
+    CopyPath,
+    Duplicate,
+    Locate,
+    Paste,
+    CopyToOther(bool),
+    Undo,
+    Trash,
+    Zip,
+    Unzip,
+    Favorite,
+    Bin,
+    Tags,
+    FilterTag(String, u8),
+    Preview,
+    Compare,
+    Usage,
+    Duplicates,
+    Tasks,
+    Commands,
+    Settings,
+    ManageSidebar,
+    Assistant,
+    Ask(chat::Idea),
+    ManageAssistants,
+    Layouts,
+    SaveSearch,
+    DarkMode,
+    SetTheme(profile::ColorTheme),
+    Compact,
+    ClearFilter,
+    ClearSearch,
+    FullScan,
+    Reveal,
+    Terminal,
+    SelectAll,
+    Rename,
+}
+
+impl Files {
+    pub(super) fn can_run(&self, action: &Action) -> bool {
+        let side = self.browser.active_pane;
+        let tab = self.browser.tab(side);
+        let selected = !tab.selected.is_empty() && !tab.select_after_load;
+        match action {
+            Action::Copy(_)
+            | Action::Open
+            | Action::Rename
+            | Action::Trash
+            | Action::Zip
+            | Action::CopyPath
+            | Action::Duplicate
+            | Action::Preview
+            | Action::Tags
+            | Action::Locate => selected,
+            Action::Ask(chat::Idea::Rename) => {
+                selected && (2..=10_000).contains(&tab.selected.len())
+            }
+            Action::Ask(chat::Idea::Organize | chat::Idea::Explain) => selected,
+            Action::Unzip => {
+                selected
+                    && !tab.unavailable
+                    && tab.selected.iter().all(|path| {
+                        path.extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+                    })
+            }
+            Action::Paste | Action::Edit(Edit::Folder | Edit::File) => !tab.unavailable,
+            Action::CopyToOther(_) => {
+                selected
+                    && self.browser.split
+                    && !self.browser.tab(1 - side).unavailable
+                    && self.browser.tab(1 - side).path != tab.path
+            }
+            Action::Compare => {
+                self.browser.split
+                    && !tab.unavailable
+                    && !self.browser.tab(1 - side).unavailable
+                    && self.browser.tab(1 - side).path != tab.path
+            }
+            Action::Back => tab.index > 0,
+            Action::Forward => tab.index + 1 < tab.history.len(),
+            Action::Up => tab.path.parent().is_some(),
+            Action::SelectAll => tab.loading || !self.browser.entries(side).is_empty(),
+            Action::Undo => self.engine.can_undo(),
+            Action::SaveSearch => !tab.search.is_empty() && tab.search.tag_filter().is_none(),
+            _ => true,
+        }
+    }
+
+    pub(super) fn change_preference(&mut self, action: Action, cx: &mut Context<Self>) {
+        use Action::*;
+        if matches!(action, Hidden) {
+            self.browser.set_hidden(!self.browser.show_hidden);
+            cx.notify();
+            return;
+        }
+        let mut app = self.shared.borrow_mut();
+        let prefs = &mut app.profile.preferences;
+        match action {
+            Thumbnails => prefs.show_thumbnails = !prefs.show_thumbnails,
+            Sidebar => prefs.show_sidebar = !prefs.show_sidebar,
+            Compact => {
+                prefs.density = if prefs.density == "compact" {
+                    "comfortable"
+                } else {
+                    "compact"
+                }
+                .into()
+            }
+            DarkMode => {
+                prefs.mode = if Theme::global(cx).is_dark() {
+                    "light"
+                } else {
+                    "dark"
+                }
+                .into();
+                apply_appearance(prefs, cx);
+            }
+            SetTheme(theme) => {
+                if prefs.theme == theme {
+                    return;
+                }
+                prefs.theme = theme;
+                apply_appearance(prefs, cx);
+            }
+            _ => unreachable!(),
+        }
+        app.save();
+        cx.refresh_windows();
+    }
+
+    pub(super) fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        use Action::*;
+        let side = self.browser.active_pane;
+        let path = self.browser.tab(side).path.clone();
+        self.commit_inline_filter();
+        self.dismiss(window, cx);
+        self.message.clear();
+        if (self.browser.tab(side).unavailable
+            && matches!(
+                action,
+                Paste | Edit(super::Edit::File | super::Edit::Folder) | Unzip
+            ))
+            || (matches!(action, CopyToOther(_))
+                && self.browser.split
+                && self.browser.tab(1 - side).unavailable)
+        {
+            self.message = "目标目录无法读取，请先重试或选择其他目录".into();
+            cx.notify();
+            return;
+        }
+        let engine = self.engine.clone();
+        match action {
+            #[cfg(target_os = "macos")]
+            Network => {
+                let task = cx.background_executor().spawn(async move {
+                    open::that(
+                        "/System/Library/CoreServices/Finder.app/Contents/Applications/Network.app",
+                    )
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Err(e) = task.await {
+                        let _ = this.update(cx, |this, cx| {
+                            this.message = format!("无法打开访达的网络浏览器。{e}");
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+            Go(to) => self.navigate(side, |b| b.go(side, to)),
+            Back => self.navigate(side, |b| b.back(side)),
+            Forward => self.navigate(side, |b| b.forward(side)),
+            Up => self.navigate(side, |b| b.up(side)),
+            Refresh => {
+                self.shared.borrow_mut().system.refresh();
+                self.tag_cache.invalidate();
+                self.refresh_tags(cx);
+                self.browser.refresh();
+            }
+            FilterTag(label, color) => {
+                let dir = self.shared.borrow().dir.clone();
+                self.browser
+                    .search_with(side, crate::browser::Search::tag(label, color, dir));
+                self.restore_offsets[side] = Some(0.);
+            }
+            Split => {
+                for i in 0..2 {
+                    self.browser.tab_mut(i).scroll =
+                        self.scroll[i].0.borrow().base_handle.offset().y.into();
+                }
+                self.browser.toggle_split();
+                self.restore_offsets = [Some(self.browser.tab(0).scroll), Some(0.)];
+                self.save();
+            }
+            View(mode) => self.change_view(side, mode, self.browser.tab(side).grid_size, window),
+            ResizeGrid(delta) => {
+                let old = self.browser.tab(side).grid_size;
+                let next = old.step(delta);
+                if old != next {
+                    self.change_view(side, super::View::Grid, next, window);
+                }
+            }
+            Hidden | Sidebar | Compact | DarkMode | SetTheme(_) | Thumbnails => {
+                self.change_preference(action, cx)
+            }
+            Activate(index) => self.navigate(side, |b| b.activate_tab(side, index)),
+            NewTab => self.navigate(side, |b| b.new_tab(side, path)),
+            NewWindow => Desktop::open(self.shared.clone(), crate::one_window(path), cx),
+            CloseTab(index) => {
+                if self.browser.panes[side].tabs.len() > 1 {
+                    self.navigate(side, |b| b.close_tab(side, index));
+                } else if self.browser.split {
+                    if side == 0 {
+                        self.scroll.swap(0, 1);
+                    }
+                    self.browser.close_tab(side, index);
+                    self.save();
+                } else if self.allow_close(cx) {
+                    window.remove_window();
+                }
+            }
+            Edit(edit) => self.edit(edit, window, cx),
+            Paste => self.submitted(crate::clipboard::paste(&engine, path)),
+            Undo => {
+                if let Some(preview) = engine.preview_undo_rename() {
+                    self.panel = Panel::UndoBatch(preview, Default::default());
+                } else {
+                    self.submitted(engine.undo());
+                }
+            }
+            Rename => {
+                let selected = self.browser.selected_items(side);
+                match selected.as_slice() {
+                    [] => self.message = "请先选择文件或文件夹".into(),
+                    [(path, _)] => self.edit(super::Edit::Rename(path.clone()), window, cx),
+                    _ => self.open_batch(selected, "{n}-{name}", window, cx),
+                }
+            }
+            SelectAll => self.browser.select_all(side),
+            Favorite => self.toggle_favorite(path, cx),
+            ManageSidebar => self.show_settings(SettingsPage::Sidebar, window, cx),
+            Bin => {
+                self.input
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+                self.prepare(
+                    "正在读取回收站",
+                    cx,
+                    move || engine.list_trash().map(panels::TrashView::index),
+                    panels::TrashView::panel,
+                );
+            }
+            Tasks => self.panel = Panel::Tasks,
+            Commands => self.open_commands(None, window, cx),
+            Settings => self.show_settings(SettingsPage::General, window, cx),
+            Layouts => self.panel = Panel::Layouts(Default::default()),
+            SaveSearch => self.save_search(cx),
+            Assistant => self.toggle_chat(window, cx),
+            Ask(idea) => self.start_idea(idea, window, cx),
+            ManageAssistants => self.open_assistants(window, cx),
+            ClearFilter => {
+                self.browser.set_filter(side, String::new());
+                self.restore_offsets[side] = Some(0.);
+            }
+            ClearSearch | FullScan => {
+                self.browser.change_search(side, matches!(action, FullScan));
+                self.restore_offsets[side] = Some(0.);
+            }
+            Compare => {
+                if self.browser.split {
+                    self.compare_folders(false, window, cx);
+                } else {
+                    self.message = "请先打开双栏并选择要对比的目录".into();
+                }
+            }
+            Usage => self.prepare_cancellable(
+                "正在统计目录…",
+                cx,
+                move |cancel| crate::usage::scan(&path, cancel),
+                |usage| Panel::Analysis(Box::new(usage), super::analysis::Section::Children),
+            ),
+            Duplicates => {
+                self.input
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+                self.prepare_cancellable(
+                    "正在核对文件大小和 SHA-256…",
+                    cx,
+                    move |cancel| tools::duplicates(&path, false, cancel),
+                    panels::DuplicatesView::panel,
+                );
+            }
+            Reveal => {
+                if let Err(e) = open::that_detached(&path) {
+                    self.message = e.to_string();
+                }
+            }
+            Terminal => {
+                #[cfg(target_os = "macos")]
+                let result = std::process::Command::new("open")
+                    .args(["-a", "Terminal"])
+                    .arg(path)
+                    .spawn();
+                #[cfg(windows)]
+                {
+                    let choice = crate::terminal::Terminal::read(
+                        &self.shared.borrow().profile.preferences.terminal,
+                    );
+                    match choice {
+                        Ok(crate::terminal::Terminal::Custom(program)) => {
+                            self.panel = Panel::CustomTerminal {
+                                program,
+                                directory: path,
+                            }
+                        }
+                        Ok(choice) => self.launch_terminal(choice, path, cx),
+                        Err(e) => self.message = e,
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                if let Err(e) = result {
+                    self.message = e.to_string();
+                }
+            }
+            _ => {
+                let selected = self.browser.selected_paths(side);
+                let Some(first) = selected.first().cloned() else {
+                    self.message = if self.browser.tab(side).select_after_load {
+                        "读取结束后才会全选。请稍后再操作，或按 Esc 取消全选。"
+                    } else {
+                        "请先选择文件或文件夹"
+                    }
+                    .into();
+                    return;
+                };
+                match action {
+                    Tags => {
+                        let dir = self.shared.borrow().dir.clone();
+                        self.prepare_cancellable(
+                            "正在读取标签",
+                            cx,
+                            move |cancel| {
+                                let mut names = crate::tags::sidebar(&dir)?;
+                                for chunk in selected[1..].chunks(128) {
+                                    if cancel.load(Ordering::Relaxed) {
+                                        return Err("已取消".into());
+                                    }
+                                    for tags in crate::tags::read_batch(&dir, chunk)? {
+                                        for (name, color) in tags {
+                                            names.entry(name).or_insert(color);
+                                        }
+                                    }
+                                }
+                                Ok((selected, names, crate::tags::read(&dir, &first)?))
+                            },
+                            |(paths, names, item)| Panel::Tags(paths, names, item),
+                        );
+                    }
+                    Open => {
+                        if self
+                            .browser
+                            .entries(side)
+                            .iter()
+                            .any(|e| e.path == first && e.navigable())
+                        {
+                            self.navigate(side, |b| b.go(side, first));
+                        } else if let Err(e) = open::that_detached(&first) {
+                            self.message = e.to_string();
+                        }
+                    }
+                    Duplicate => self.submitted(engine.duplicate(selected)),
+                    Locate => cx.reveal_path(&first),
+                    CopyPath => {
+                        if let Some(paths) = selected
+                            .iter()
+                            .map(|p| p.to_str())
+                            .collect::<Option<Vec<_>>>()
+                        {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                paths.join("\n"),
+                            ));
+                            self.message = format!("已复制 {} 个路径", paths.len());
+                        } else {
+                            self.message = "路径包含剪贴板不支持的字符".into();
+                        }
+                    }
+                    Copy(false) => {
+                        self.message = crate::clipboard::copy(&selected)
+                            .map(|_| "已复制到剪贴板".to_owned())
+                            .unwrap_or_else(|e| e)
+                    }
+                    Copy(true) => {
+                        let stamp = crate::clipboard::revision();
+                        self.run_job(
+                            "正在核对剪切项目…",
+                            cx,
+                            move |cancel| filepace_engine::CutSelection::capture(selected, cancel),
+                            move |this, selection, _| {
+                                this.message = crate::clipboard::cut(selection, stamp)
+                                    .map(|_| "已剪切，粘贴后移动".to_owned())
+                                    .unwrap_or_else(|e| e);
+                            },
+                        );
+                    }
+                    CopyToOther(moving) => {
+                        if !self.browser.split {
+                            self.message = "请先打开双栏".into();
+                            return;
+                        }
+                        let dest = self.browser.tab(1 - side).path.clone();
+                        self.submitted(if moving {
+                            engine.move_items(selected, dest)
+                        } else {
+                            engine.copy(selected, dest)
+                        });
+                    }
+                    Trash => self.prepare(
+                        "正在核对所选项目…",
+                        cx,
+                        move || engine.preview_trash(selected),
+                        Panel::ConfirmTrash,
+                    ),
+                    Zip => self.submitted(engine.compress(selected)),
+                    Unzip if self.can_run(&Action::Unzip) => {
+                        self.panel = Panel::Extract {
+                            sources: selected.into(),
+                            destination: path,
+                            scroll: Default::default(),
+                        };
+                    }
+                    Unzip => self.message = "请只选择 ZIP 压缩包".into(),
+                    Preview => {
+                        let entries = self.browser.entries(side);
+                        let source = self
+                            .browser
+                            .lead(side)
+                            .filter(|i| entries.get(*i).is_some_and(|e| e.path == first))
+                            .or_else(|| entries.iter().position(|e| e.path == first));
+                        self.preview_file(first, source, cx);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(edit, Edit::Filter) {
+            let side = self.browser.active_pane;
+            self.browser.begin_filter(
+                side,
+                self.scroll[side].0.borrow().base_handle.offset().y.into(),
+            );
+        }
+        if matches!(edit, Edit::Search) {
+            self.prepare_search(window, cx);
+        }
+        let tab = self.browser.tab(self.browser.active_pane);
+        let value = match &edit {
+            Edit::Address => tab.path.to_string_lossy().into_owned(),
+            Edit::Filter => tab.filter.clone(),
+            Edit::Search => tab.search_text().to_owned(),
+            Edit::Rename(file) => name(file),
+            Edit::Tag(_) => {
+                self.tag_color = 0;
+                String::new()
+            }
+            Edit::Folder => "新建文件夹".into(),
+            Edit::File => "新建文件.txt".into(),
+            Edit::SidebarGroup(id, _) => self
+                .shared
+                .borrow()
+                .profile
+                .sidebar
+                .groups
+                .iter()
+                .find(|g| Some(&g.id) == id.as_ref())
+                .map(|g| g.name.clone())
+                .unwrap_or_default(),
+        };
+        self.panel = Panel::Editor(edit);
+        self.input.update(cx, |state, cx| {
+            state.set_value(value, window, cx);
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+    }
+
+    pub(super) fn submit(
+        &mut self,
+        edit: Edit,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side = self.browser.active_pane;
+        let path = self.browser.tab(side).path.clone();
+        if matches!(edit, Edit::Search) {
+            self.submit_search(value, window, cx);
+            return;
+        }
+        if let Edit::SidebarGroup(id, origin) = &edit {
+            self.submit_group(id.as_deref(), origin, &value, window, cx);
+            return;
+        }
+        if value.is_empty() && !matches!(edit, Edit::Search | Edit::Filter) {
+            return;
+        }
+        if matches!(edit, Edit::Filter) {
+            self.browser.commit_filter();
+        }
+        self.dismiss(window, cx);
+        match edit {
+            Edit::SidebarGroup(..) => unreachable!(),
+            Edit::Address => self.navigate(side, |b| b.go(side, value.into())),
+            Edit::Filter => self.browser.set_filter(side, value),
+            Edit::Search => self.browser.search(side, value),
+            Edit::Folder => self.submitted(self.engine.create_directory(path, value)),
+            Edit::File => self.submitted(self.engine.create_file(path, value)),
+            Edit::Tag(paths) => {
+                let dir = self.shared.borrow().dir.clone();
+                self.submitted(crate::tags::edit(
+                    &self.engine,
+                    &dir,
+                    paths,
+                    [(value.trim().to_owned(), self.tag_color)].into(),
+                    vec![],
+                ));
+            }
+            Edit::Rename(file) => self.submitted(self.engine.rename(file, value)),
+        }
+    }
+}

@@ -1,11 +1,19 @@
+# Native build and test output
+/target/
+/engine/target/
+/.codex-attachments/
+.DS_Store
+
+# Keep generated files from older checkouts out of the native source archive.
 node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/schemas/
 test-results/
 playwright-report/
-.DS_Store
 *.tsbuildinfo
+
+# Local settings and signing material
 .env
 .env.*
 !.env.example
@@ -13,3 +21,5 @@ playwright-report/
 *.key
 *.p12
 *.pfx
+*.minisign.key
+*.sec

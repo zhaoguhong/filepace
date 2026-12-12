@@ -1,0 +1,526 @@
+use super::*;
+use crate::ui::panels::button;
+
+impl Files {
+    fn assistant_list(
+        &self,
+        selected_product: usize,
+        prefs: &AssistantPrefs,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = colors(cx);
+        let found = &self.chat.all_providers;
+        let scanning = self.chat.scanning;
+        let active = |on: bool, control: gpui::Stateful<Div>| {
+            control
+                .aria_selected(on)
+                .when(on, |b| b.bg(p.selected).text_color(p.accent))
+        };
+
+        let mut items = col()
+            .id("assistant-list")
+            .flex_1()
+            .overflow_y_scroll()
+            .gap(px(1.))
+            .p_2();
+        for (idx, item) in assistant::CATALOG.iter().enumerate() {
+            let method = preferred(idx, prefs, found);
+            let seen = found.iter().any(|a| a.method == method);
+            let selected = idx == selected_product;
+            let label = button(("assistant-item", idx), "", "", p)
+                .aria_label(item.label)
+                .h(px(28.))
+                .justify_start()
+                .child(div().flex_1().truncate().child(item.label))
+                .when(!seen && !selected, |b| b.text_color(p.muted))
+                .child(if prefs.hidden.contains(item.id) {
+                    icon("eye-off", 14., p.muted)
+                } else if prefs.default == item.id {
+                    icon("star", 14., p.accent)
+                } else if seen {
+                    icon("check", 14., p.accent)
+                } else {
+                    icon("minus", 14., p.line)
+                });
+            items = items.child(
+                active(selected, label)
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| this.select_assistant(idx, None, w, cx)),
+                    )
+                    .test_support(),
+            );
+        }
+        col()
+            .w(px(186.))
+            .h_full()
+            .flex_shrink_0()
+            .bg(p.sidebar)
+            .border_r_1()
+            .border_color(p.line)
+            .child(items)
+            .child(
+                row()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(p.line)
+                    .py_1()
+                    .child(
+                        button(
+                            "assistant-rescan",
+                            "refresh-cw",
+                            if scanning {
+                                "查找中…"
+                            } else {
+                                "重新检测"
+                            },
+                            p,
+                        )
+                        .when(scanning, inactive)
+                        .when(!scanning, |b| {
+                            b.on_click(cx.listener(|this, _, _, cx| this.refresh_assistants(cx)))
+                        })
+                        .test_support(),
+                    ),
+            )
+    }
+
+    fn assistant_model(&self, edit: &Editor, provider: &Provider, cx: &Context<Self>) -> Div {
+        let p = colors(cx);
+        let models = self
+            .chat
+            .management
+            .checks
+            .get(provider.method)
+            .filter(|c| c.provider.executable == provider.executable)
+            .map_or(&[][..], |c| &c.models[..]);
+        let mut field = row()
+            .flex_shrink_0()
+            .gap_2()
+            .child(div().text_xs().text_color(p.muted).child("模型"))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&edit.model)
+                        .cleanable(true)
+                        .aria_label("默认模型 ID"),
+                ),
+            );
+        if !models.is_empty() {
+            field = field.child(
+                button(
+                    "assistant-models",
+                    if edit.choosing_model {
+                        "chevron-up"
+                    } else {
+                        "chevron-down"
+                    },
+                    "选择",
+                    p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(editor) = &mut this.chat.management.editor {
+                        editor.choosing_model = !editor.choosing_model;
+                        cx.notify();
+                    }
+                }))
+                .test_support(),
+            );
+        }
+        let mut body = col().gap_1().flex_shrink_0().child(field);
+        if edit.choosing_model && !models.is_empty() {
+            let mut menu = col()
+                .id("assistant-model-menu")
+                .flex_shrink_0()
+                .max_h(px(120.))
+                .overflow_y_scroll()
+                .rounded_md()
+                .bg(p.sidebar);
+            let current = edit.model.read(cx).value();
+            for (i, id) in models.iter().enumerate() {
+                let model = id.clone();
+                let selected = current.as_str() == id.as_str();
+                menu = menu.child(
+                    button(
+                        ("assistant-model", i),
+                        if selected { "check" } else { "" },
+                        "",
+                        p,
+                    )
+                    .child(div().flex_1().truncate().child(id.clone()))
+                    .aria_label(id.clone())
+                    .aria_selected(selected)
+                    .when(selected, |el| el.bg(p.selected).text_color(p.accent))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        if let Some(editor) = &mut this.chat.management.editor {
+                            editor
+                                .model
+                                .update(cx, |field, cx| field.set_value(model.clone(), w, cx));
+                            editor.choosing_model = false;
+                            cx.notify();
+                        }
+                    }))
+                    .test_support(),
+                );
+            }
+            body = body.child(menu);
+        }
+        body
+    }
+
+    fn assistant_diagnostics(&self, provider: Option<Provider>, cx: &Context<Self>) -> Div {
+        let p = colors(cx);
+        let manager = &self.chat.management;
+        let hint = |s: String| div().flex_shrink_0().text_xs().text_color(p.muted).child(s);
+        let mut body = col().gap_2().flex_shrink_0();
+        if let Some(test) = &manager.testing {
+            body =
+                body.child(
+                    row()
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(hint(format!(
+                            "正在{} {}…",
+                            if test.live {
+                                "测试回复"
+                            } else {
+                                "检查连接"
+                            },
+                            test.provider.label
+                        )))
+                        .child(button("assistant-stop", "square", "停止", p).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.chat.management.testing = None;
+                                cx.notify()
+                            }),
+                        )),
+                );
+        } else if let Some(a) = provider {
+            let confirm = manager.confirm.as_ref() == Some(&a);
+            let message = if confirm {
+                "将发送一条固定测试消息，可能消耗额度。不附带文件信息和历史。"
+            } else if a.external_tools() {
+                "此程序有本机权限。检查连接可读取助手提供的模型列表。"
+            } else if a.method == "codex" {
+                "检查连接可读取模型列表。测试回复可能消耗账号额度。"
+            } else {
+                "检查连接不会提问。测试回复可能消耗账号额度。"
+            };
+            body = body.child(hint(message.into()).when(confirm, |el| el.text_color(p.accent)));
+            if let Some(check) = manager.checked(&a) {
+                if let Some(info) = &check.probe {
+                    body = body.child(hint(info.clone()).text_color(p.accent));
+                }
+                if let Some(error) = &check.error {
+                    body = body.child(hint(error.clone()).text_color(p.danger));
+                }
+            }
+            let probe = a.clone();
+            body = body.child(
+                row()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(
+                        button(
+                            "assistant-probe",
+                            "",
+                            if confirm { "取消" } else { "检查连接" },
+                            p,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if confirm {
+                                this.chat.management.confirm = None;
+                                cx.notify()
+                            } else {
+                                this.check_assistant(probe.clone(), false, cx)
+                            }
+                        }))
+                        .test_support(),
+                    )
+                    .child(
+                        button(
+                            "assistant-test",
+                            "",
+                            if confirm {
+                                "确认发送测试消息"
+                            } else {
+                                "测试回复"
+                            },
+                            p,
+                        )
+                        .bg(p.selected)
+                        .text_color(p.accent)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.check_assistant(a.clone(), true, cx)
+                        }))
+                        .test_support(),
+                    ),
+            );
+        }
+
+        body
+    }
+
+    pub(in crate::ui) fn assistants_panel(&self, cx: &Context<Self>) -> Div {
+        let manager = &self.chat.management;
+        let Some(edit) = manager.editor.as_ref() else {
+            return col();
+        };
+        let p = colors(cx);
+        let desktop = self.shared.borrow();
+        let prefs = &desktop.profile.preferences.assistants;
+        let product = assistant::CATALOG[edit.product];
+        let id = product.id;
+        let hidden = prefs.hidden.contains(id);
+        let default = prefs.default == id;
+        let method = edit.method;
+        let found = &self.chat.all_providers;
+        let provider = found
+            .iter()
+            .find(|a| a.method == method)
+            .map(|a| prefs.configure(a.clone()));
+        let scanning = self.chat.scanning;
+        let hint = |s: String| div().flex_shrink_0().text_xs().text_color(p.muted).child(s);
+        let dirty = edit.read(cx) != edit.initial;
+        let pending = dirty || edit.busy || method != edit.original_method;
+        let active = |on: bool, control: gpui::Stateful<Div>| {
+            control
+                .aria_selected(on)
+                .when(on, |b| b.bg(p.selected).text_color(p.accent))
+        };
+
+        let sidebar = self.assistant_list(edit.product, prefs, cx);
+        let status = if scanning {
+            "检测中"
+        } else if let Some(a) = &provider {
+            manager.status(a)
+        } else if prefs.paths.contains_key(method) {
+            "路径不可用"
+        } else {
+            "未找到"
+        };
+        let header = row()
+            .gap_2()
+            .flex_shrink_0()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(product.label))
+            .child(
+                hint(status.into())
+                    .when(matches!(status, "已回复" | "已验证程序"), |el| {
+                        el.text_color(p.accent)
+                    })
+                    .when(
+                        matches!(status, "需登录" | "路径不可用" | "连接失败"),
+                        |el| el.text_color(p.danger),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                button(
+                    "assistant-default",
+                    "star",
+                    if default {
+                        "已设默认"
+                    } else {
+                        "设为默认"
+                    },
+                    p,
+                )
+                .when(default, |b| b.text_color(p.accent))
+                .when(pending || (!default && provider.is_none()), inactive)
+                .when(!pending && (default || provider.is_some()), |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_assistant_settings(cx, |prefs| {
+                            if default {
+                                prefs.default.clear()
+                            } else {
+                                prefs.default = id.to_owned();
+                                prefs.set_hidden(id, false);
+                            }
+                        });
+                    }))
+                })
+                .test_support(),
+            )
+            .child(
+                button(
+                    "assistant-hide",
+                    if hidden { "eye" } else { "eye-off" },
+                    if hidden { "显示" } else { "隐藏" },
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.apply_assistant_settings(cx, |prefs| prefs.set_hidden(id, !hidden))
+                }))
+                .test_support(),
+            );
+        let mut body = col()
+            .id("assistant-options")
+            .size_full()
+            .p_4()
+            .gap_2()
+            .overflow_y_scroll()
+            .child(header);
+        if let Some(acp) = product.adapter() {
+            let mut methods = row().flex_shrink_0().gap_1().child(hint("连接方式".into()));
+            for (kind, title) in [(id, "原生"), (acp, "ACP 适配器")] {
+                let idx = edit.product;
+                let selected = kind == method;
+                methods = methods.child(
+                    active(
+                        selected,
+                        button(format!("assistant-mode-{kind}"), "", title, p),
+                    )
+                    .when(dirty || edit.busy, inactive)
+                    .when(!dirty && !edit.busy, |b| {
+                        b.on_click(cx.listener(move |this, _, w, cx| {
+                            this.select_assistant(idx, Some(kind), w, cx);
+                        }))
+                    })
+                    .test_support(),
+                );
+            }
+            body = body.child(methods);
+        }
+        let command = if method == id {
+            product.command
+        } else {
+            method
+        };
+        let path = provider
+            .as_ref()
+            .map(|a| a.executable.display().to_string())
+            .unwrap_or_else(|| format!("找不到 {command}，安装后请重新检测或选择程序。"));
+        body = body
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(hint("程序".into()))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&edit.path)
+                                .cleanable(true)
+                                .aria_label("自定义助手程序路径"),
+                        ),
+                    )
+                    .child(
+                        button("assistant-browse", "folder-open", "选择", p)
+                            .on_click(cx.listener(|this, _, w, cx| this.browse_assistant(w, cx)))
+                            .test_support(),
+                    ),
+            )
+            .child(
+                div()
+                    .id("assistant-path")
+                    .pl(px(32.))
+                    .truncate()
+                    .text_ellipsis_middle()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .flex_shrink_0()
+                    .child(path.clone())
+                    .tooltip(move |w, cx| {
+                        gpui::component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                    }),
+            );
+        if let Some(a) = &provider {
+            if a.supports_model() {
+                body = body.child(self.assistant_model(edit, a, cx));
+            }
+            if !a.efforts().is_empty() {
+                let mut modes = row()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .flex_wrap()
+                    .child(hint("推理强度".into()));
+                for (i, level) in std::iter::once("")
+                    .chain(a.efforts().iter().copied())
+                    .enumerate()
+                {
+                    let label = match level {
+                        "" => "默认",
+                        "low" => "低",
+                        "medium" => "中",
+                        "high" => "高",
+                        "xhigh" => "很高",
+                        "max" => "最高",
+                        other => other,
+                    };
+                    modes = modes.child(
+                        active(
+                            level == edit.effort,
+                            button(("assistant-effort", i), "", label, p),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(e) = &mut this.chat.management.editor {
+                                e.effort = level.to_owned();
+                                e.error = None;
+                                this.chat.management.confirm = None;
+                                cx.notify();
+                            }
+                        }))
+                        .test_support(),
+                    );
+                }
+                body = body.child(modes);
+            }
+        }
+        if let Some(error) = edit.error.as_ref().or(desktop.flush_error.as_ref()) {
+            body = body.child(hint(error.clone()).text_color(p.danger));
+        }
+        if pending {
+            let idx = edit.product;
+            body = body.child(
+                row()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(hint("仅使用信任的程序，不要粘贴密钥。".into()))
+                    .child(div().flex_1())
+                    .child(
+                        button("assistant-reset", "", "放弃更改", p)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.select_assistant(idx, None, w, cx)
+                            }))
+                            .test_support(),
+                    )
+                    .child(
+                        button(
+                            "assistant-apply",
+                            "",
+                            if edit.busy { "检查中…" } else { "应用" },
+                            p,
+                        )
+                        .bg(p.selected)
+                        .text_color(p.accent)
+                        .on_click(cx.listener(|this, _, w, cx| this.save_assistant(false, w, cx)))
+                        .test_support(),
+                    ),
+            );
+        }
+        body = body.child(
+            row()
+                .gap_1()
+                .flex_shrink_0()
+                .child(hint(format!("在终端运行 {} 完成登录", product.login)))
+                .child(
+                    button("assistant-help", "external-link", "安装说明", p)
+                        .text_color(p.accent)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Err(error) = open::that_detached(product.help)
+                                && let Some(e) = &mut this.chat.management.editor
+                            {
+                                e.error = Some(format!("无法打开安装说明。{error}"));
+                                cx.notify();
+                            }
+                        })),
+                ),
+        );
+        if manager.testing.is_some() || (provider.is_some() && !pending && !scanning) {
+            body = body.child(self.assistant_diagnostics(provider, cx));
+        }
+        row()
+            .size_full()
+            .items_start()
+            .child(sidebar)
+            .child(div().flex_1().h_full().min_w_0().child(body))
+    }
+}

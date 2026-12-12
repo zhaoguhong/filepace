@@ -1,0 +1,386 @@
+use super::*;
+
+pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui::AsyncApp) {
+    let assistant_key = if cfg!(target_os = "macos") {
+        "cmd-j"
+    } else {
+        "ctrl-j"
+    };
+    handle
+        .update(cx, |_, window, cx| {
+            assert_eq!(view.read(cx).browser.entries(0).len(), 13);
+            draw(window, cx);
+            window.click("folder-plus", cx);
+            assert!(matches!(view.read(cx).panel, Panel::Editor(Edit::Folder)));
+            key("escape", window, cx);
+            window.click("file-plus", cx);
+            assert!(matches!(view.read(cx).panel, Panel::Editor(Edit::File)));
+            key("escape", window, cx);
+            key("down", window, cx);
+            assert_eq!(view.read(cx).browser.tab(0).selected.len(), 1);
+            view.update(cx, |this, _| {
+                let mut app = this.shared.borrow_mut();
+                app.system.available = true;
+                app.profile
+                    .sidebar
+                    .pinned
+                    .insert(profile::bookmark_key(&this.browser.tab(0).path).into_owned());
+                use crate::favorites::{Location, VolumeSpace};
+                #[cfg(target_os = "macos")]
+                {
+                    let volume = |path: &str, free| Location::Volume {
+                        space: VolumeSpace::new(2 << 40, free),
+                        folder: profile::Favorite {
+                            name: "设计素材".into(),
+                            path: app.dir.join(path),
+                        },
+                        target: Some(crate::favorites::eject::Target::fixture(app.dir.join(path))),
+                    };
+                    app.system.locations = vec![
+                        Location::Computer("MacBook Pro".into()),
+                        Location::Volume {
+                            folder: profile::Favorite {
+                                name: "Macintosh HD".into(),
+                                path: "/".into(),
+                            },
+                            space: VolumeSpace::new(512 << 30, 128 << 30),
+                            target: None,
+                        },
+                        volume("设计素材", 720 << 30),
+                        volume("设计素材 1", 320 << 30),
+                        Location::Network,
+                    ];
+                }
+                #[cfg(windows)]
+                {
+                    app.system.locations = vec![Location::Volume {
+                        space: VolumeSpace::new(512 << 30, 128 << 30),
+                        folder: profile::Favorite {
+                            name: "Windows (C:)".into(),
+                            path: app.dir.clone(),
+                        },
+                    }];
+                }
+                assert!(!app.profile.sidebar.visible("tools"));
+            });
+            capture("files.png", window, cx);
+        })
+        .unwrap();
+    super::appearance::check(handle, view, cx).await;
+    sidebar_menu::check(handle, view, cx);
+    // The menu checks close a tab and start a new directory read. The old
+    // rows can still be on screen, but they cannot be sent to an assistant.
+    wait_for!(cx, view, |v| !v.browser.tab(0).loading);
+    handle
+        .update(cx, |_, window, cx| {
+            view.update(cx, |this, cx| this.act(Action::Favorite, window, cx));
+            assert!(matches!(
+                &view.read(cx).panel,
+                Panel::SystemFavorite { pin: false, .. }
+            ));
+            assert!(!view.read(cx).shared.borrow().system.writing());
+            capture("sync-favorite.png", window, cx);
+            window.click("stop-favorite", cx);
+            assert!(!view.read(cx).shared.borrow().profile.sidebar.sync_explained);
+            assert!(!view.read(cx).shared.borrow().system.writing());
+            draw(window, cx);
+            #[cfg(target_os = "macos")]
+            {
+                let folder = view.read(cx).shared.borrow().dir.join("设计素材 1");
+                let current = view.read(cx).browser.tab(0).path.clone();
+                window.click(format!("eject-locations:{}", folder.display()), cx);
+                assert_eq!(view.read(cx).browser.tab(0).path, current);
+                assert_eq!(
+                    view.read(cx).shared.borrow().system.ejecting.as_ref(),
+                    Some(&crate::favorites::eject::Target::fixture(folder))
+                );
+            }
+            window.click("disclose-locations", cx);
+            assert!(
+                view.read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .sidebar
+                    .collapsed("locations")
+            );
+            key(if cfg!(windows) { "ctrl-," } else { "cmd-," }, window, cx);
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Settings(SettingsPage::General)
+            ));
+            capture("settings-general.png", window, cx);
+            window.click("settings-assistants", cx);
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Settings(SettingsPage::Assistants)
+            ));
+            draw(window, cx);
+            window.click(("assistant-item", 4usize), cx);
+            window.click("assistant-hide", cx);
+            assert!(
+                view.read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .preferences
+                    .assistants
+                    .hidden
+                    .contains("qwen")
+            );
+            window.click("assistant-hide", cx);
+            assert!(
+                view.read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .preferences
+                    .assistants
+                    .hidden
+                    .is_empty()
+            );
+            view.update(cx, |this, cx| this.demo_assistant_settings(window, cx));
+            capture("settings-assistants.png", window, cx);
+            window.click("assistant-models", cx);
+            window.click(("assistant-model", 1usize), cx);
+            window.click(("assistant-effort", 2usize), cx);
+            window.click("assistant-reset", cx);
+            window.click("settings-general", cx);
+            window.click("label-thumbnails", cx);
+            assert!(
+                !view
+                    .read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .preferences
+                    .show_thumbnails
+            );
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Settings(SettingsPage::General)
+            ));
+            window.click("label-thumbnails", cx);
+            window.click("label-dark-mode", cx);
+            assert!(Theme::global(cx).is_dark());
+            window.click("label-side", cx);
+            window.click("done-settings", cx);
+            draw(window, cx);
+            assert!(
+                !view
+                    .read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .preferences
+                    .show_sidebar
+            );
+            key(if cfg!(windows) { "ctrl-," } else { "cmd-," }, window, cx);
+            draw(window, cx);
+            window.click("label-side", cx);
+            assert!(
+                view.read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .preferences
+                    .show_sidebar
+            );
+            window.click("manage-sidebar", cx);
+            capture("settings-dark.png", window, cx);
+            window.click("settings-general", cx);
+            window.click("label-dark-mode", cx);
+            assert!(!Theme::global(cx).is_dark());
+            window.click("settings-about", cx);
+            capture("settings-about.png", window, cx);
+            window.click("license", cx);
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Settings(SettingsPage::License)
+            ));
+            capture("settings-license.png", window, cx);
+            key("end", window, cx);
+            assert!(view.read(cx).preview_scroll.offset().y < px(0.));
+            capture("settings-notice.png", window, cx);
+            key("home", window, cx);
+            assert_eq!(view.read(cx).preview_scroll.offset().y, px(0.));
+            key("escape", window, cx);
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Settings(SettingsPage::About)
+            ));
+            draw(window, cx);
+            window.click("manage-sidebar", cx);
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Settings(SettingsPage::Sidebar)
+            ));
+            window.click("settings-general", cx);
+            window.click("done-settings", cx);
+            assert!(matches!(view.read(cx).panel, Panel::None));
+            draw(window, cx);
+            window.click("new-sidebar-group", cx);
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Editor(Edit::SidebarGroup(None, GroupOrigin::Sidebar))
+            ));
+            view.update(cx, |this, cx| {
+                this.submit(
+                    Edit::SidebarGroup(None, GroupOrigin::Sidebar),
+                    "   ".into(),
+                    window,
+                    cx,
+                );
+                assert!(this.sidebar_error.is_some());
+                this.submit(
+                    Edit::SidebarGroup(None, GroupOrigin::Sidebar),
+                    "设计项目".into(),
+                    window,
+                    cx,
+                );
+                assert_eq!(this.shared.borrow().profile.sidebar.groups.len(), 2);
+            });
+            assert!(matches!(view.read(cx).panel, Panel::None));
+            draw(window, cx);
+            window.click("sidebar-settings", cx);
+            capture("sidebar-group.png", window, cx);
+            window.click("manage-common", cx);
+            capture("sidebar-sync.png", window, cx);
+            window.click("sync-favorites", cx);
+            assert!(!view.read(cx).shared.borrow().profile.sidebar.sync_favorites);
+            window.click("sync-favorites", cx);
+            assert!(view.read(cx).shared.borrow().profile.sidebar.sync_favorites);
+            window.click("show-section", cx);
+            assert!(
+                !view
+                    .read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .sidebar
+                    .visible("common")
+            );
+            window.click("show-section", cx);
+            window.click("manage-tools", cx);
+            window.click("show-section", cx);
+            window.click("manage-tags", cx);
+            window.click(("toggle-link", 0usize), cx);
+            window.click("show-section", cx);
+            view.update(cx, |this, _| {
+                let saved = profile::Profile::load(&this.shared.borrow().dir).unwrap();
+                assert!(saved.sidebar.collapsed("locations"));
+                assert!(!saved.sidebar.visible("tags"));
+                assert!(!saved.sidebar.visible("tags:红色"));
+                assert_eq!(saved.sidebar.groups[1].name, "设计项目");
+            });
+            window.click("show-section", cx);
+            capture("sidebar-settings.png", window, cx);
+            window.click(("toggle-link", 0usize), cx);
+            window.click("manage-locations", cx);
+            capture("sidebar-locations.png", window, cx);
+            view.update(cx, |this, cx| this.dismiss(window, cx));
+            draw(window, cx);
+            let id = view.read(cx).shared.borrow().profile.sidebar.groups[1]
+                .id
+                .clone();
+            window.drag_to("sidebar-link-common:0", format!("disclose-{id}"), cx);
+            view.update(cx, |this, _| {
+                let saved = profile::Profile::load(&this.shared.borrow().dir).unwrap();
+                assert_eq!(saved.sidebar.group_of(&saved.favorites[0].path), id);
+                assert_eq!(this.browser.tab(0).selected.len(), 1);
+            });
+            capture("sidebar.png", window, cx);
+            window.click("disclose-tools", cx);
+            capture("sidebar-tools.png", window, cx);
+            window.click("disclose-tools", cx);
+            window.click("disclose-locations", cx);
+            draw(window, cx);
+            key(assistant_key, window, cx);
+            assert!(view.read(cx).chat.visible);
+            view.update(cx, |this, cx| this.demo_connections(window, cx));
+            capture("assistant.png", window, cx);
+            window.click("providers", cx);
+            capture("assistant-picker.png", window, cx);
+            window.click("providers", cx);
+            draw(window, cx);
+            assert!(view.read(cx).chat.has_focus(window, cx));
+            key("delete", window, cx);
+            assert!(matches!(view.read(cx).panel, Panel::None));
+            view.update(cx, |this, cx| this.demo_question(window, cx));
+            draw(window, cx);
+            key("enter", window, cx);
+        })
+        .unwrap();
+    // Textarea emits PressEnter at the end of the window update.
+    cx.background_executor()
+        .timer(Duration::from_millis(80))
+        .await;
+    handle
+        .update(cx, |_, window, cx| {
+            draw(window, cx);
+            view.update(cx, |this, cx| this.demo_answer(window, cx));
+            capture("assistant-reply.png", window, cx);
+            window.click("chat-disclosure", cx);
+            assert!(matches!(view.read(cx).panel, Panel::ChatScope));
+            capture("assistant-history.png", window, cx);
+            view.read(cx).demo_disclosure(true);
+            window.click("include-history", cx);
+            view.read(cx).demo_disclosure(false);
+            capture("assistant-private.png", window, cx);
+            key("escape", window, cx);
+            view.update(cx, |this, cx| this.demo_rule(window, cx));
+            view.update(cx, |this, cx| this.demo_plans(window, cx));
+            let selection = view.read(cx).browser.lead(0).unwrap();
+            view.update(cx, |this, cx| this.demo_action_card(window, cx));
+            capture("assistant-rename.png", window, cx);
+            window.click(("suggest-rename", 0usize), cx);
+            assert!(matches!(view.read(cx).panel, Panel::Batch(_)));
+            key("escape", window, cx);
+            view.update(cx, |this, cx| {
+                this.browser.select(0, selection, false, false);
+                this.demo_reset(window, cx)
+            });
+            key(assistant_key, window, cx);
+            assert!(!view.read(cx).chat.visible);
+            draw(window, cx);
+            view.update(cx, |this, cx| {
+                this.act(Action::Edit(Edit::Search), window, cx)
+            });
+            capture("search.png", window, cx);
+            key("escape", window, cx);
+            draw(window, cx);
+            key("f6", window, cx);
+            assert!(view.read(cx).browser.split);
+            capture("split.png", window, cx);
+            key("tab", window, cx);
+            key("down", window, cx);
+            assert_eq!(view.read(cx).browser.tab(1).selected.len(), 1);
+            key("f2", window, cx);
+            assert!(matches!(view.read(cx).panel, Panel::Editor(_)));
+            capture("rename-single.png", window, cx);
+            key("escape", window, cx);
+            assert!(matches!(view.read(cx).panel, Panel::None));
+            assert_eq!(view.read(cx).browser.tab(0).selected.len(), 1);
+            view.update(cx, |this, cx| {
+                this.act(Action::View(View::Grid), window, cx)
+            });
+            capture("grid.png", window, cx);
+            view.update(cx, |this, cx| {
+                this.shared.borrow_mut().save();
+                let profile = profile::Profile::load(&this.shared.borrow().dir).unwrap();
+                let restored = restore(&profile.windows[0]);
+                assert_eq!(restored.active_pane, 1);
+                assert_eq!(restored.tab(1).view, Some(View::Grid));
+                assert_eq!(restored.tab(0).view, None);
+                this.act(Action::NewTab, window, cx);
+                assert_eq!(this.view(1), View::List);
+                this.act(Action::CloseTab(1), window, cx);
+                assert_eq!(this.view(1), View::Grid);
+            });
+            view.update(cx, |this, cx| this.act(Action::DarkMode, window, cx));
+            capture("dark.png", window, cx);
+            view.update(cx, |this, cx| this.act(Action::Commands, window, cx));
+            capture("commands.png", window, cx);
+        })
+        .expect("native window still open");
+}

@@ -1,0 +1,149 @@
+//! Opt-in native rendering check. Run with cargo run --features ui-smoke.
+//! All filesystem activity is confined to a new temporary profile and fixtures.
+use super::*;
+use gpui::test::TestWindowExt;
+use gpui::{AnyWindowHandle, Focusable, Keystroke, PlatformInput};
+
+pub(crate) fn fixture() -> std::io::Result<tempfile::TempDir> {
+    use std::fs;
+    let folder = tempfile::tempdir()?;
+    let home = folder.path().join("文稿").join("工作区").join("工作资料");
+    fs::create_dir_all(&home)?;
+    for dir in ["品牌设计", "项目归档", "摄影作品", "发布素材"] {
+        fs::create_dir(home.join(dir))?;
+    }
+    for (i, file) in [
+        "会议纪要.md",
+        "旅行计划.txt",
+        "月度报表.csv",
+        "README.md",
+        "设计说明.md",
+        "拍摄清单.txt",
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs::write(
+            home.join(file),
+            ("Filepace,测试资料\n").repeat((i + 2) * 41),
+        )?;
+    }
+    let image = image::RgbImage::from_fn(960, 540, |x, y| {
+        image::Rgb([(x / 5) as u8, (y / 3) as u8, 168])
+    });
+    image
+        .save(home.join("渐变色卡.png"))
+        .map_err(std::io::Error::other)?;
+    let mut archive = zip::ZipWriter::new(fs::File::create(home.join("发布文档.zip"))?);
+    archive.start_file("README.md", zip::write::SimpleFileOptions::default())?;
+    std::io::Write::write_all(&mut archive, b"Example")?;
+    archive.finish()?;
+    fs::write(
+        home.join("印刷色样.pdf"),
+        crate::preview::fixture::pdf_fixture(),
+    )?;
+    for (name, bytes) in [
+        ("草稿.psd", 320000),
+        ("方案.pptx", 181000),
+        ("色彩.png", 72000),
+    ] {
+        fs::write(home.join("品牌设计").join(name), vec![0u8; bytes])?;
+    }
+    let mut profile = profile::Profile::default();
+    profile.preferences.mode = "light".into();
+    profile.windows.push(crate::one_window(home.clone()));
+    profile.favorites.push(profile::Favorite {
+        name: "工作资料".into(),
+        path: home,
+    });
+    profile.save(folder.path()).map_err(std::io::Error::other)?;
+    Ok(folder)
+}
+
+async fn wait_until(
+    cx: &mut gpui::AsyncApp,
+    view: &Entity<Files>,
+    ready: impl Fn(&Files) -> bool,
+    condition: &str,
+) {
+    for _ in 0..400 {
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+        if view.read_with(cx, |v, _| ready(v)) {
+            return;
+        }
+    }
+    panic!("Timed out waiting for {condition}");
+}
+
+macro_rules! wait_for {
+    ($cx:expr,$view:expr,$test:expr) => {
+        wait_until($cx, $view, $test, stringify!($test)).await
+    };
+}
+
+fn draw(window: &mut Window, cx: &mut App) {
+    window.simulate_next_frame(cx);
+    window.draw(cx).clear(cx);
+}
+
+fn key(key: &'static str, window: &mut Window, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        cx,
+    );
+}
+
+fn capture(file: &str, window: &mut Window, cx: &mut App) {
+    draw(window, cx);
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::var("FILEPACE_SMOKE_CAPTURE").is_ok_and(|filter| !file.contains(&filter)) {
+            return;
+        }
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/smoke");
+        std::fs::create_dir_all(&root).unwrap();
+        window
+            .render_to_image()
+            .expect("render Metal frame")
+            .save(root.join(file))
+            .unwrap();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = file;
+}
+
+mod appearance;
+mod comparison;
+mod failures;
+mod navigation;
+mod organize;
+mod previews;
+mod sidebar_menu;
+mod visuals;
+mod windows;
+mod workspace;
+
+pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)>>, cx: &App) {
+    cx.spawn(async move |cx| {
+        let (handle, view) = task.await.expect("open a GPUI window");
+        wait_for!(cx, &view, |v| !v.browser.tab(0).loading);
+        let root = view.read_with(cx, |v, _| v.shared.borrow().dir.clone());
+        workspace::check(handle, &view, cx).await;
+        previews::check(handle, &view, cx).await;
+        comparison::check(&root, handle, &view, cx).await;
+        organize::check(&root, handle, &view, cx).await;
+        navigation::check(&root, handle, &view, cx).await;
+        failures::check(&root, handle, &view, cx).await;
+        windows::check(&root, handle, &view, cx).await;
+        visuals::check(&root, handle, &view, cx).await;
+        eprintln!("Filepace UI smoke OK");
+        cx.update(|app| app.quit());
+    })
+    .detach();
+}

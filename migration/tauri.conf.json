@@ -1,0 +1,14 @@
+{
+  "productName": "Filepace Settings Export",
+  "identifier": "app.filepace.desktop",
+  "build": { "frontendDist": "page" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "label": "main", "title": "Filepace 旧版设置导出", "width": 480, "height": 300 }],
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../icons/icon.png", "../icons/icon.ico"]
+  }
+}

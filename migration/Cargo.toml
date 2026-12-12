@@ -1,0 +1,22 @@
+[package]
+name = "filepace-export"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# The exporter must run in the previous app's origin. Keep its runtime and
+# dependencies entirely outside the native application's workspace.
+[workspace]
+
+[build-dependencies]
+tauri-build = "=2.7.4"
+
+[dependencies]
+tauri = { version = "=2.12.5", features = ["custom-protocol"] }
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+opt-level = 0
+strip = true

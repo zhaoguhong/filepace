@@ -1,0 +1,562 @@
+//! Assistant preferences and explicit, window-local diagnostics.
+use super::*;
+use crate::profile::AssistantPrefs;
+use std::collections::HashMap;
+
+mod view;
+
+#[derive(Default)]
+pub(super) struct Management {
+    editor: Option<Editor>,
+    checks: HashMap<&'static str, Check>,
+    testing: Option<Testing>,
+    confirm: Option<Provider>,
+}
+
+struct Testing {
+    provider: Provider,
+    live: bool,
+    run: Running,
+    reply: String,
+    models: Vec<String>,
+}
+
+struct Check {
+    provider: Provider,
+    probe: Option<String>,
+    models: Vec<String>,
+    replied: bool,
+    error: Option<String>,
+}
+
+impl Check {
+    fn status(&self) -> &'static str {
+        match self.error.as_deref() {
+            Some(e) if e.starts_with("请先登录") => "需登录",
+            Some(_) => "连接失败",
+            None if self.replied => "已回复",
+            None if self.probe.is_some() => "已验证程序",
+            None => "已检测到",
+        }
+    }
+}
+
+impl Management {
+    fn checked(&self, provider: &Provider) -> Option<&Check> {
+        self.checks
+            .get(provider.method)
+            .filter(|s| s.provider == *provider)
+    }
+
+    pub(super) fn status(&self, provider: &Provider) -> &'static str {
+        if self
+            .testing
+            .as_ref()
+            .is_some_and(|t| t.provider == *provider)
+        {
+            return "检测中";
+        }
+        self.checked(provider).map_or("已检测到", Check::status)
+    }
+
+    fn update_check(&mut self, provider: &Provider) -> &mut Check {
+        let result = self.checks.entry(provider.method).or_insert_with(|| Check {
+            provider: provider.clone(),
+            probe: None,
+            models: vec![],
+            replied: false,
+            error: None,
+        });
+        if result.provider != *provider {
+            if result.provider.executable != provider.executable {
+                result.models.clear();
+                result.probe = None;
+            }
+            result.provider = provider.clone();
+            result.replied = false;
+            result.error = None;
+        }
+        result
+    }
+
+    pub(super) fn record(&mut self, provider: &Provider, error: Option<&str>) {
+        let result = self.update_check(provider);
+        result.replied = error.is_none();
+        result.error = error.map(str::to_owned);
+    }
+
+    pub(super) fn poll(&mut self) -> bool {
+        let Some(test) = self.testing.as_mut() else {
+            return false;
+        };
+        for _ in 0..128 {
+            let error = match test.run.events.try_recv() {
+                Ok(Event::Models(models)) => {
+                    test.models = models;
+                    continue;
+                }
+                Ok(Event::Delta(chunk)) => {
+                    if test.reply.len() < 512 {
+                        test.reply.extend(chunk.chars().take(256));
+                    }
+                    continue;
+                }
+                Ok(Event::Finished(result)) => result.err(),
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => Some("连接中断".into()),
+            };
+            let test = self.testing.take().unwrap();
+            let result = self.update_check(&test.provider);
+            if test.live {
+                result.error = error.or_else(|| {
+                    test.reply
+                        .trim()
+                        .is_empty()
+                        .then(|| "助手没有返回内容".to_owned())
+                });
+                result.replied = result.error.is_none();
+            } else {
+                result.models = test.models;
+                result.probe = error.is_none().then_some(test.reply);
+                if error.is_some() {
+                    result.replied = false;
+                }
+                result.error = error;
+            }
+            return true;
+        }
+        false
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Options {
+    path: String,
+    model: String,
+    effort: String,
+}
+
+impl Options {
+    fn load(prefs: &AssistantPrefs, method: &str) -> Self {
+        Self {
+            path: prefs.paths.get(method).cloned().unwrap_or_default(),
+            model: prefs.models.get(method).cloned().unwrap_or_default(),
+            effort: prefs.efforts.get(method).cloned().unwrap_or_default(),
+        }
+    }
+
+    fn save(self, prefs: &mut AssistantPrefs, method: &str) {
+        for (map, value) in [
+            (&mut prefs.paths, self.path),
+            (&mut prefs.models, self.model),
+            (&mut prefs.efforts, self.effort),
+        ] {
+            if value.is_empty() {
+                map.remove(method);
+            } else {
+                map.insert(method.to_owned(), value);
+            }
+        }
+    }
+}
+
+struct Editor {
+    product: usize,
+    method: &'static str,
+    original_method: &'static str,
+    saved_method: Option<String>,
+    initial: Options,
+    path: Entity<InputState>,
+    model: Entity<InputState>,
+    effort: String,
+    choosing_model: bool,
+    busy: bool,
+    error: Option<String>,
+}
+
+impl Editor {
+    fn read(&self, cx: &App) -> Options {
+        Options {
+            path: self.path.read(cx).value().trim().to_string(),
+            model: self.model.read(cx).value().trim().to_string(),
+            effort: self.effort.clone(),
+        }
+    }
+}
+
+fn preferred(index: usize, prefs: &AssistantPrefs, found: &[Provider]) -> &'static str {
+    let product = assistant::CATALOG[index];
+    let id = product.id;
+    let Some(acp) = product.adapter() else {
+        return id;
+    };
+    match prefs.methods.get(id) {
+        Some(method) if method == acp => acp,
+        Some(_) => id,
+        None => found.iter().find(|p| p.id == id).map_or(id, |p| p.method),
+    }
+}
+
+impl Files {
+    #[cfg(feature = "ui-smoke")]
+    pub(in crate::ui) fn demo_assistant_settings(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut program = assistant::fixture();
+        program.id = "codex";
+        program.method = "codex";
+        program.label = "Codex";
+        program.executable = PathBuf::from(if cfg!(windows) {
+            r"C:\FilepaceTests\codex.exe"
+        } else {
+            "/opt/homebrew/bin/codex"
+        });
+        self.chat.scanning = false;
+        self.chat.all_providers = vec![program.clone()];
+        self.select_assistant(0, Some("codex"), w, cx);
+        self.check_assistant(program.clone(), false, cx);
+        assert!(self.chat.management.poll());
+        self.chat.management.update_check(&program).models =
+            vec!["example-small".into(), "example-large".into()];
+        assert_eq!(self.chat.management.status(&program), "已验证程序");
+        self.check_assistant(program.clone(), true, cx);
+        assert!(self.chat.management.testing.is_none());
+        self.check_assistant(program.clone(), true, cx);
+        assert!(self.chat.management.poll());
+        assert_eq!(self.chat.management.status(&program), "已回复");
+        program.model = "changed-model".into();
+        assert_eq!(self.chat.management.status(&program), "已检测到");
+    }
+
+    pub(in crate::ui) fn open_assistants(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let active = self.chat.providers.get(self.chat.active);
+        let preferred = self
+            .shared
+            .borrow()
+            .profile
+            .preferences
+            .assistants
+            .default
+            .clone();
+        let id = active.map_or(preferred.as_str(), |p| p.id);
+        let index = assistant::CATALOG
+            .iter()
+            .position(|item| item.id == id)
+            .unwrap_or(0);
+        self.panel = Panel::Settings(SettingsPage::Assistants);
+        self.select_assistant(index, None, w, cx);
+        self.refresh_assistants(cx);
+    }
+
+    fn select_assistant(
+        &mut self,
+        product: usize,
+        method: Option<&'static str>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (method, original_method, saved_method, initial) = {
+            let app = self.shared.borrow();
+            let prefs = &app.profile.preferences.assistants;
+            let original = preferred(product, prefs, &self.chat.all_providers);
+            let method = method.unwrap_or(original);
+            let saved = prefs.methods.get(assistant::CATALOG[product].id).cloned();
+            (method, original, saved, Options::load(prefs, method))
+        };
+        let mut field = |hint: &'static str, value: &str| {
+            let input = cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(hint)
+                    .default_value(value.to_owned())
+            });
+            cx.subscribe_in(&input, w, |this, _, event: &InputEvent, w, cx| {
+                if !matches!(this.panel, Panel::Settings(SettingsPage::Assistants)) {
+                    return;
+                }
+                match event {
+                    InputEvent::PressEnter { .. } => this.save_assistant(false, w, cx),
+                    InputEvent::Change => {
+                        if let Some(edit) = &mut this.chat.management.editor {
+                            edit.error = None;
+                        }
+                        this.chat.management.confirm = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            })
+            .detach();
+            input
+        };
+        self.chat.management.confirm = None;
+        self.chat.management.editor = Some(Editor {
+            product,
+            method,
+            original_method,
+            saved_method,
+            path: field("留空自动检测，或填入程序的绝对路径", &initial.path),
+            model: field("留空使用默认模型，或填写模型 ID", &initial.model),
+            effort: initial.effort.clone(),
+            initial,
+            choosing_model: false,
+            busy: false,
+            error: None,
+        });
+        self.dialog_focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn apply_assistant_settings(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut AssistantPrefs),
+    ) {
+        {
+            let mut app = self.shared.borrow_mut();
+            change(&mut app.profile.preferences.assistants);
+            app.writer.schedule();
+        }
+        self.chat.management.confirm = None;
+        self.refresh_assistants(cx);
+        cx.refresh_windows();
+    }
+
+    fn browse_assistant(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.chat.management.editor.as_ref() else {
+            return;
+        };
+        let field = editor.path.clone();
+        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择助手的命令行程序".into()),
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let selected = match picker.await {
+                Ok(Ok(Some(files))) => files
+                    .into_iter()
+                    .next()
+                    .and_then(|p| p.into_os_string().into_string().ok())
+                    .ok_or_else(|| "请选择路径为有效文字的程序".to_string()),
+                Ok(Err(error)) => Err(error.to_string()),
+                _ => return,
+            };
+            let _ = this.update_in(cx, |this, w, cx| {
+                if matches!(this.panel, Panel::Settings(SettingsPage::Assistants))
+                    && let Some(edit) = &mut this.chat.management.editor
+                    && edit.path == field
+                {
+                    match selected {
+                        Ok(path) => field.update(cx, |state, cx| state.set_value(path, w, cx)),
+                        Err(e) => edit.error = Some(e),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::ui) fn save_assistant(
+        &mut self,
+        close: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(edit) = self.chat.management.editor.as_mut() else {
+            return;
+        };
+        if edit.busy {
+            return;
+        }
+        let options = edit.read(cx);
+        if options == edit.initial && edit.method == edit.original_method {
+            if close {
+                self.dismiss(w, cx);
+            }
+            return;
+        }
+        if let Err(e) = assistant::validate_model(&options.model) {
+            edit.error = Some(e);
+            cx.notify();
+            return;
+        }
+        if edit.method != edit.original_method
+            && options.path.is_empty()
+            && !self
+                .chat
+                .all_providers
+                .iter()
+                .any(|a| a.method == edit.method)
+        {
+            edit.error = Some("未找到这个程序，请指定路径或放弃更改。".into());
+            cx.notify();
+            return;
+        }
+        let field = edit.path.clone();
+        let method = edit.method;
+        let product = edit.product;
+        let validate = !options.path.is_empty() && options.path != edit.initial.path;
+        edit.busy = true;
+        cx.notify();
+        let path = options.path.clone();
+        let checked = cx.background_executor().spawn(async move {
+            if validate {
+                assistant::validate_path(&path)?;
+            }
+            Ok::<(), String>(())
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = checked.await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                let Some(edit) = this.chat.management.editor.as_mut() else {
+                    return;
+                };
+                if edit.path != field
+                    || !matches!(this.panel, Panel::Settings(SettingsPage::Assistants))
+                {
+                    return;
+                }
+                edit.busy = false;
+                if edit.read(cx) != options {
+                    cx.notify();
+                    return;
+                }
+                if let Err(error) = result {
+                    edit.error = Some(error);
+                    cx.notify();
+                    return;
+                }
+                let id = assistant::CATALOG[product].id;
+                let stale = {
+                    let desktop = this.shared.borrow();
+                    let prefs = &desktop.profile.preferences.assistants;
+                    edit.initial != Options::load(prefs, method)
+                        || edit.saved_method.as_ref() != prefs.methods.get(id)
+                };
+                if stale {
+                    edit.error = Some("其他窗口已更新设置，请重新选择助手。".into());
+                    cx.notify();
+                    return;
+                }
+                this.apply_assistant_settings(cx, |prefs| {
+                    if assistant::CATALOG[product].adapter().is_some() {
+                        prefs.methods.insert(id.into(), method.into());
+                    }
+                    options.save(prefs, method);
+                });
+                if close {
+                    this.dismiss(w, cx)
+                } else {
+                    this.select_assistant(product, Some(method), w, cx)
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Files {
+    fn check_assistant(&mut self, provider: Provider, live: bool, cx: &mut Context<Self>) {
+        if self.chat.scanning
+            || self.chat.prefs != self.shared.borrow().profile.preferences.assistants
+        {
+            return;
+        }
+        let manager = &mut self.chat.management;
+        if manager.testing.is_some() {
+            return;
+        }
+        if live && manager.confirm.as_ref() != Some(&provider) {
+            manager.confirm = Some(provider);
+        } else {
+            manager.confirm = None;
+            let run = if live {
+                assistant::ask(
+                    provider.clone(),
+                    json!({"question":"连接测试，请只回答 OK。"}),
+                    vec![],
+                )
+            } else {
+                assistant::probe(provider.clone())
+            };
+            manager.testing = Some(Testing {
+                provider,
+                live,
+                run,
+                reply: String::new(),
+                models: vec![],
+            });
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn programs() -> Vec<Provider> {
+        // Discovery only checks metadata. The test binary is never launched.
+        let executable = std::env::current_exe()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let paths = ["codex", "claude", "codex-acp"]
+            .into_iter()
+            .map(|m| (m.to_string(), executable.clone()))
+            .collect();
+        assistant::discover_with(&paths)
+            .into_iter()
+            .filter(|p| paths.contains_key(p.method))
+            .collect()
+    }
+
+    #[test]
+    fn native_and_acp_choices_have_separate_settings_and_no_silent_fallback() {
+        let all = programs();
+        let mut prefs = AssistantPrefs::default();
+        let shown = prefs.visible(&all);
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0].method, "codex");
+        prefs.methods.insert("codex".into(), "codex-acp".into());
+        let options = Options {
+            path: "/bin/tool".to_owned(),
+            model: "custom-model".to_owned(),
+            effort: "high".to_owned(),
+        };
+        options.save(&mut prefs, "codex-acp");
+        prefs.default = "claude".to_owned();
+        let shown = prefs.visible(&all);
+        assert_eq!(shown[0].id, "claude");
+        assert_eq!(shown[1].method, "codex-acp");
+        assert_eq!(shown[1].model, "custom-model");
+        assert_eq!(shown[1].effort, "high");
+        assert!(Options::load(&prefs, "codex").model.is_empty());
+        prefs.set_hidden("claude", true);
+        let mut gone = all;
+        gone.retain(|p| p.method != "codex-acp");
+        assert!(prefs.visible(&gone).is_empty());
+        Options::default().save(&mut prefs, "codex-acp");
+        assert!(prefs.paths.is_empty() && prefs.models.is_empty() && prefs.efforts.is_empty());
+    }
+
+    #[test]
+    fn login_diagnosis_requires_an_explicit_authentication_error() {
+        let mut manager = Management::default();
+        let mut provider = programs().remove(0);
+        assert_eq!(manager.status(&provider), "已检测到");
+        manager.record(&provider, Some("请检查登录状态和可用额度"));
+        assert_eq!(manager.status(&provider), "连接失败");
+        manager.record(&provider, Some("请先登录 Codex"));
+        assert_eq!(manager.status(&provider), "需登录");
+        manager.record(&provider, None);
+        assert_eq!(manager.status(&provider), "已回复");
+        provider.executable = PathBuf::from("/another/program");
+        assert_eq!(manager.status(&provider), "已检测到");
+    }
+}
