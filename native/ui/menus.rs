@@ -13,6 +13,9 @@ gpui::actions!(
         RenameSelection,
         DuplicateSelection,
         PreviewSelection,
+        ItemInfo,
+        OpenWithApp,
+        GroupInFolder,
         FileTags,
         MoveToTrash,
         OpenLocation,
@@ -37,6 +40,8 @@ gpui::actions!(
         Analysis,
         FindDuplicates,
         Assistant,
+        ToggleTerminal,
+        ExternalTerminal,
     ]
 );
 
@@ -62,12 +67,22 @@ pub(crate) fn install(cx: &mut App) {
             Item::action("新建文件…", NewFile),
             Item::separator(),
             Item::action("打开所选项目", OpenSelection),
+            Item::action("打开方式…", OpenWithApp),
             Item::action("快速预览", PreviewSelection),
+            Item::action(properties::INFO, ItemInfo),
+            Item::action("用所选项目新建文件夹", GroupInFolder),
             Item::action("重命名…", RenameSelection),
             Item::action("创建副本", DuplicateSelection),
             Item::action("文件标签…", FileTags),
             Item::separator(),
-            Item::action("移到回收站…", MoveToTrash),
+            Item::action(
+                if cfg!(windows) {
+                    "移到回收站…"
+                } else {
+                    "移到废纸篓…"
+                },
+                MoveToTrash,
+            ),
         ]),
         Menu::new("编辑").items([
             Item::os_action("撤销", input::Undo, OsAction::Undo),
@@ -104,6 +119,8 @@ pub(crate) fn install(cx: &mut App) {
             Item::action("切换焦点栏", crate::NextPane),
             Item::action("文件任务", FileTasks),
             Item::action("AI 助手", Assistant),
+            Item::action("显示或收起内置终端", ToggleTerminal),
+            Item::action("在外部终端打开", ExternalTerminal),
             Item::separator(),
             Item::action("对比目录", Compare),
             Item::action("目录分析", Analysis),
@@ -122,6 +139,12 @@ impl Files {
         if !matches!(self.panel, Panel::None) || self.chat.has_focus(window, cx) {
             return root;
         }
+        root = root.on_action(cx.listener(|this, _: &ToggleTerminal, w, cx| {
+            this.act(Action::ToggleTerminal, w, cx);
+        }));
+        if self.terminals.maximized() || self.terminals.has_focus(window) {
+            return self.terminal_menu_actions(root, cx);
+        }
         let side = self.browser.active_pane;
         macro_rules! listen {
             ($($ty:ty => $action:expr),+ $(,)?) => {
@@ -133,6 +156,8 @@ impl Files {
                             if matches!(this.panel, Panel::None)
                                 && this.sidebar_popup_target(w, cx).is_none()
                                 && !this.chat.has_focus(w, cx)
+                                && !this.terminals.maximized()
+                                && !this.terminals.has_focus(w)
                                 && this.can_run(&action)
                             {
                                 this.act(action.clone(), w, cx);
@@ -144,11 +169,15 @@ impl Files {
         }
         listen! {
             Preferences => Action::Settings,
+            ExternalTerminal => Action::Terminal(None),
             NewFolder => Action::Edit(Edit::Folder),
             NewFile => Action::Edit(Edit::File),
             OpenSelection => Action::Open,
             RenameSelection => Action::Rename,
             PreviewSelection => Action::Preview,
+            ItemInfo=>Action::Info,
+            OpenWithApp=>Action::OpenWith,
+            GroupInFolder=>Action::GroupSelection,
             DuplicateSelection => Action::Duplicate,
             FileTags => Action::Tags,
             MoveToTrash => Action::Trash,

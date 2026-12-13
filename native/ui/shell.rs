@@ -15,7 +15,7 @@ impl Render for Resize {
 
 /// Keep the nearest differing folder visible when both panes end in the
 /// same name. The arrow becomes an ellipsis for skipped components.
-fn distinguishing_parent<'a>(path: &'a Path, peer: &Path) -> Option<&'a Path> {
+pub(super) fn distinguishing_parent<'a>(path: &'a Path, peer: &Path) -> Option<&'a Path> {
     if path == peer || path.file_name() != peer.file_name() {
         return None;
     }
@@ -37,7 +37,7 @@ impl Files {
         }
     }
 
-    fn dock_width(&self, window: &Window) -> f32 {
+    pub(super) fn dock_width(&self, window: &Window) -> f32 {
         if self.chat.visible
             && f32::from(window.viewport_size().width) - self.sidebar_width() >= 940.
         {
@@ -125,8 +125,8 @@ impl Files {
         let p = colors(cx);
         let side = self.browser.active_pane;
         let width = self.workspace_width(window);
-        let wide = width >= 780.;
-        let narrow = width < 635.;
+        let wide = width >= 830.;
+        let narrow = width < 690.;
         let tool = |key: &'static str, tip: &'static str, action: Action| {
             let enabled = self.can_run(&action);
             glyph(key, key, tip, p)
@@ -143,6 +143,12 @@ impl Files {
         };
         let pending = self.tasks.iter().filter(|task| task.active()).count();
         let desktop = self.shared.borrow();
+        let external = desktop.profile.preferences.terminal_external;
+        let (terminal_label, terminal_action) = if external {
+            ("在外部终端打开", Action::Terminal(None))
+        } else {
+            ("显示或收起内置终端 · Ctrl+`", Action::ToggleTerminal)
+        };
         let show_side = desktop.profile.preferences.show_sidebar;
         let show_tasks = show_side
             && desktop.profile.sidebar.visible("footer")
@@ -150,7 +156,7 @@ impl Files {
         row()
             .px(px(if narrow { 6. } else { 14. }))
             .gap(px(if narrow { 2. } else { 4. }))
-            .h(px(54.))
+            .h(px(TOOLBAR_HEIGHT))
             .flex_shrink_0()
             .border_b_1()
             .border_color(p.line)
@@ -163,22 +169,9 @@ impl Files {
                 Action::Edit(Edit::Folder),
             ))
             .child(tool("file-plus", "新建文件", Action::Edit(Edit::File)))
-            .child(line())
-            .when(!narrow, |el| {
-                el.child(tool("scissors", "剪切", Action::Copy(true)))
-                    .child(tool("copy", "复制", Action::Copy(false)))
+            .when(self.engine.can_undo(), |el| {
+                el.child(tool("undo-2", "撤销 · ⌘Z / Ctrl+Z", Action::Undo))
             })
-            .child(tool("clipboard-paste", "粘贴", Action::Paste))
-            .child(tool("pencil", "重命名 · F2", Action::Rename))
-            .when(wide, |el| {
-                el.child(tool("tags", "文件标签", Action::Tags)).child(tool(
-                    "trash",
-                    "移到回收站",
-                    Action::Trash,
-                ))
-            })
-            .child(tool("eye", "预览 · 空格", Action::Preview))
-            .when(!narrow, |el| el.child(tool("undo-2", "撤销", Action::Undo)))
             .child(div().flex_1())
             .child(
                 row()
@@ -220,6 +213,17 @@ impl Files {
             .when(wide && !show_tasks && pending > 0, |el| {
                 el.child(format!("{pending}"))
             })
+            .child(
+                row()
+                    .rounded(p.radius)
+                    .when(self.terminals.visible, |el| el.bg(p.selected))
+                    .child(tool("terminal", terminal_label, terminal_action))
+                    .child(
+                        tool("chevron-down", "选择终端或管理终端", Action::TerminalPicker)
+                            .min_w(px(18.))
+                            .px_0(),
+                    ),
+            )
             .child(
                 tool("sparkles", "AI 助手 · ⌘J / Ctrl+J", Action::Assistant)
                     .when(self.chat.visible, |el| {
@@ -591,12 +595,18 @@ impl Files {
                     ),
             );
         }
-        let label = if tab.select_after_load {
+        let label = if let Some(n) = self.marquee_count(side) {
+            format!("框内 {n} 项 · Esc 取消")
+        } else if tab.select_after_load {
             format!("读取后全选 · 已读取 {count} 项 · Esc 取消")
+        } else if tab.restoring_selection() {
+            tab.selection_message()
         } else if tab.loading && !tab.selected.is_empty() {
             format!("已选 {} 项 · 已读取 {count} 项", tab.selected.len())
         } else if tab.loading {
             format!("正在读取 · {count} 项")
+        } else if !tab.watching && tab.selected.is_empty() && !tab.unavailable {
+            format!("{count} 项 · 监听不可用，每 15 秒刷新")
         } else if tab.selected.is_empty() {
             format!("{count} 项")
         } else if narrow {
@@ -690,9 +700,12 @@ impl Files {
                     }
                 };
                 let enabled = !tab.selected.is_empty()
+                    && !tab.restoring_selection()
                     && !self.browser.tab(1 - side).unavailable
                     && !(same && moving);
-                let tip = if tab.select_after_load {
+                let tip = if tab.restoring_selection() {
+                    tab.selection_message()
+                } else if tab.select_after_load {
                     "读取完成后将选中全部匹配项".into()
                 } else if self.browser.tab(1 - side).unavailable {
                     "请先恢复目标目录的访问".into()
@@ -744,14 +757,16 @@ impl Files {
 impl Render for Files {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = colors(cx);
-        self.prepare_columns(window, cx);
-        let enabled = self.shared.borrow().profile.preferences.show_thumbnails;
-        self.thumbnails.get_mut().begin(enabled, cx);
-        let sidebar = self.shared.borrow().profile.preferences.show_sidebar;
-        let mut panes = row().min_h_0().flex_1().child(self.pane(0, window, cx));
-        if self.browser.split {
-            panes = panes.child(self.pane(1, window, cx));
+        if !matches!(self.panel, Panel::None) && self.terminals.has_focus(window) {
+            self.dialog_focus.focus(window, cx);
         }
+        let expanded = self.terminals.maximized();
+        for side in 0..=usize::from(self.browser.split) {
+            self.finish_reveal(side, window);
+        }
+        self.update_drag_hover(window, cx);
+        self.refresh_marquee();
+        let sidebar = self.shared.borrow().profile.preferences.show_sidebar;
         let message = self
             .shared
             .borrow()
@@ -762,8 +777,24 @@ impl Render for Files {
             .h_full()
             .flex_1()
             .overflow_hidden()
-            .child(self.toolbar(window, cx))
-            .child(panes)
+            .when(!expanded, |el| {
+                self.prepare_columns(window, cx);
+                let enabled = self.shared.borrow().profile.preferences.show_thumbnails;
+                self.thumbnails.get_mut().begin(enabled, cx);
+                let mut panes = row().min_h_0().flex_1().child(self.pane(0, window, cx));
+                if self.browser.split {
+                    panes = panes.child(self.pane(1, window, cx));
+                }
+                el.child(self.toolbar(window, cx)).child(panes)
+            })
+            .when(self.terminals.visible, |el| {
+                let width = if expanded {
+                    window.viewport_size().width.into()
+                } else {
+                    self.workspace_width(window)
+                };
+                el.child(self.terminal_dock(window, width, cx))
+            })
             .when(!message.is_empty(), |el| {
                 el.child(
                     row()
@@ -794,14 +825,14 @@ impl Render for Files {
             });
         let main = row()
             .size_full()
-            .when(sidebar, |el| {
+            .when(sidebar && !expanded, |el| {
                 el.child(
                     self.sidebar(window, cx)
                         .child(self.separator(Resize::Sidebar, cx)),
                 )
             })
             .child(work)
-            .when(self.chat.visible, |el| {
+            .when(self.chat.visible && !expanded, |el| {
                 el.child(self.chat_panel(self.dock_width(window) == 0., cx))
             });
         let mut root = col()
@@ -815,6 +846,8 @@ impl Render for Files {
             .font_weight(FontWeight::NORMAL)
             .key_context(if !matches!(self.panel, Panel::None) {
                 "FilePanel"
+            } else if expanded || self.terminals.has_focus(window) {
+                "Terminal"
             } else if self.chat.has_focus(window, cx) {
                 "AssistantInput"
             } else if self.browser.split {
@@ -827,6 +860,8 @@ impl Render for Files {
                     || this.sidebar_popup_target(w, cx).is_some()
                     || !matches!(this.panel, Panel::None)
                     || this.chat.has_focus(w, cx)
+                    || this.terminals.maximized()
+                    || this.terminals.has_focus(w)
                 {
                     return;
                 }
@@ -838,12 +873,37 @@ impl Render for Files {
             .on_action(
                 cx.listener(|this, _: &crate::CancelPanel, w, cx| this.cancel_overlay(w, cx)),
             )
-            .on_drag_move(|event: &gpui::DragMoveEvent<files::Drag>, _, cx| event.drag(cx).clear())
+            .on_drag_move(
+                cx.listener(|this, event: &gpui::DragMoveEvent<files::Drag>, _, cx| {
+                    let drag = event.drag(cx);
+                    drag.clear();
+                    this.track_drag(event.event.position, Some(drag.clone()));
+                }),
+            )
+            .on_drag_move(cx.listener(
+                |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, _| {
+                    this.track_drag(event.event.position, None)
+                },
+            ))
             .on_modifiers_changed(|_, w, cx| {
                 if cx.has_active_drag() {
                     w.refresh();
                 }
             })
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.pending_rename = None;
+                this.marquee = None;
+                this.prefix = None;
+            }))
+            .capture_key_down(cx.listener(|this, _: &KeyDownEvent, w, cx| {
+                this.pending_rename = None;
+                if let Some(m) = &mut this.marquee {
+                    m.cancel();
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .capture_key_down(cx.listener(Self::command_key))
             .capture_key_down(cx.listener(Self::dialog_key))
             .on_key_down(cx.listener(Self::key))
@@ -857,9 +917,15 @@ impl Render for Files {
             && view.is_menu()
         {
             root = root.child(self.context_menu(view, window, cx));
-        } else if !matches!(self.panel, Panel::None | Panel::Editor(Edit::Filter)) {
+        } else if !matches!(
+            self.panel,
+            Panel::None
+                | Panel::Editor(
+                    Edit::Filter | Edit::Rename(_) | Edit::Folder | Edit::File | Edit::Group(_)
+                )
+        ) {
             root = root.child(self.overlay(window, cx));
         }
-        root
+        root.child(self.marquee_layer(window, cx))
     }
 }

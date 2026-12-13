@@ -2,7 +2,7 @@
 
 [Overview](../README.en.md) · [简体中文](guide.md)
 
-[Everyday shortcuts](#everyday-shortcuts) · [Customize the sidebar and tags](#customize-the-sidebar-and-tags) · [Icons and file previews](#icons-and-file-previews) · [Organize and inspect files](#organize-and-inspect-files) · [AI assistant](#ai-assistant) · [Updates](#updates)
+[Everyday shortcuts](#everyday-shortcuts) · [Customize the sidebar and tags](#customize-the-sidebar-and-tags) · [Icons and file previews](#icons-and-file-previews) · [Organize and inspect files](#organize-and-inspect-files) · [Terminals](#terminals) · [AI assistant](#ai-assistant) · [Updates](#updates)
 
 ## Everyday shortcuts
 
@@ -11,21 +11,41 @@
 | Switch between one and two panes | F6 | F6 |
 | Switch pane focus | Tab | Tab |
 | Open a new tab or window | Command+T or Command+N | Ctrl+T or Ctrl+N |
-| Enter a folder path | Command+L | Ctrl+L |
+| Enter a folder path | Shift+Command+G or Command+L | Ctrl+L or Alt+D |
+| Go up one level | Command+↑ | Alt+↑ |
+| Create a folder | Shift+Command+N | Ctrl+Shift+N |
+| Get Info, Properties or selection summary | Command+I | Alt+Enter |
+| Copy paths | Option+Command+C | Ctrl+Shift+C |
+| Grid, List, Columns | Command+1, 2, 3 | Ctrl+Shift+2, 6, 3 |
+| Move to Trash or Recycle Bin | Command+Delete | Delete |
 | Filter the current list | / | / |
 | Search this folder and its subfolders | Command+F | Ctrl+F |
+| Show or hide the built-in terminal | Ctrl+backtick | Ctrl+backtick |
 | Toggle the AI assistant | Command+J | Ctrl+J |
 | Preview an item | Space | Space |
 | Resize grid icons or zoom an image or PDF | Command with `+`, `-` or `0` | Ctrl with `+`, `-` or `0` |
-| Rename one or more items | F2 | F2 |
+| Open the selected item | Command+O or Command+↓ | Enter |
+| Rename one or more items | Return or F2 | F2 |
 | Search actions and shortcuts (搜索操作) | Command+K | Ctrl+K |
 | Undo the last move or rename | Command+Z | Ctrl+Z |
 
 Panes showing the same folder share a listing and keep separate selections, sort orders, filters and scroll positions. If both folders have the same name, look for the differing parent in each path. A line in the theme color marks the active pane. Drag the dividers to resize the sidebar and panes. **F6** returns to one pane and retains both sets of tabs. Work Layouts (工作布局) saves the tabs and split.
 
+Click the folder icon with a plus sign to create a folder, or the file icon beside it to create a file. Type the name at the top of the list. Enter creates the item and Esc cancels. The default `.txt` extension is editable. Right-click multiple items in the same folder to move them into a new folder together. Undo restores them.
+
+Type the beginning of a name in the file area to jump to a match. Right-click a folder to open it in another tab, window or pane. During a drag, hover over a folder for about 0.7 seconds to enter it or hold near the upper or lower edge to scroll. Esc cancels the drag and restores the previous location. Going up selects the folder you just left.
+
+Get Info on macOS and Properties on Windows use the system dialog for a single item. macOS may request permission to control Finder. Multiple items share a summary of counts, locations and recursive size. Use Open With to choose an application for a file.
+
+On macOS, Command+D creates a duplicate. After Command+C, use Option+Command+V to move into the destination folder. Cut items appear dimmed on both systems. On Windows, Ctrl+1 through Ctrl+9 switch tabs and Ctrl+D has no file action.
+
+In List, Grid or the current folder in Columns, drag from empty space to select items. Hold the pointer near the top or bottom to scroll. Hold **Command** on macOS or **Ctrl** on Windows when you start to toggle the items in the rectangle. **Esc** cancels the gesture. Click empty space to clear the selection in that pane. Drag from an icon or name to move files.
+
+To rename one item in place, select it, pause, then click its name. For files, the extension is outside the initial selection. Press Return or Enter to save, or Esc to cancel. Double-click to open.
+
 Large folders load in batches. **Command+A / Ctrl+A** during a read selects all matching items once the read succeeds. Press Esc to cancel a pending selection. Press **/** to filter the current list. Enter keeps the filter. Esc restores the previous filter, selection and scroll position. You can clear a filter and a folder search separately.
 
-Right-click for actions on the current selection. Press **Command+K / Ctrl+K** to search actions by name or shortcut. For example, enter 去重 to find the duplicate checker. Disabled actions include a reason.
+Right-click for actions on the current selection. Press **Command+K / Ctrl+K** to search actions by name or shortcut. For example, enter 去重 to find the duplicate checker. Search for Finder or Explorer to reveal a selected item or open the current folder in the system file manager. Disabled actions include a reason.
 
 Dragging between columns, panes or Filepace windows moves items by default. Hold **Option** on macOS or **Ctrl** on Windows when you drop to copy. Dropping into a folder from another app copies by default. Drop a folder on a bookmark group to add a favorite, or drop items on a tag to apply it. The buttons at the bottom of each pane show the transfer direction. When both panes show the same folder, Create Duplicate (创建副本) adds a numbered copy. Cross-window dragging and exchanges with Finder or Explorer still need hands-on checks on each platform.
 
@@ -41,7 +61,7 @@ If access to the Trash is restricted on macOS, click Open System Settings (打�
 
 ## Customize the sidebar and tags
 
-Press **Command+, / Ctrl+,** to open Settings (设置). General (通用) controls appearance, spacing and thumbnails. Sidebar (侧栏) manages groups, favorites and shortcuts. AI Assistant (AI 助手) manages installed tools and model settings. Updates & About (更新与关于) shows the update controls and license. The sliders at the top of the sidebar open the Sidebar page directly.
+Press **Command+, / Ctrl+,** to open Settings (设置). General (通用) controls appearance, spacing and thumbnails. Sidebar (侧栏) manages groups, favorites and shortcuts. Terminal (终端) controls the default shell, colors and font. AI Assistant (AI 助手) manages installed tools and model settings. Updates & About (更新与关于) shows the update controls and license. The sliders at the top of the sidebar open the Sidebar page directly.
 
 Select a theme preview in General to apply it to all windows. Classic Blue (经典蓝) keeps the system folder icons. Pine (青松), Clay (陶土), Wisteria (紫藤) and Graphite (石墨) use distinct folder colors and selection styles. Dark appearance (深色外观) works with every theme. Filepace remembers both choices across launches.
 
@@ -49,7 +69,7 @@ Click a heading to collapse or expand it. Filepace remembers the state across la
 
 ### Personal Favorites and Locations
 
-Installed builds sync Personal Favorites (个人收藏) with visible Finder favorite folders or folders pinned to Quick Access in Windows Explorer. Click the star beside the path, press **Command+D / Ctrl+D** or drop a folder onto Personal Favorites to update the system list. Filepace asks before the first change to system favorites.
+Installed builds sync Personal Favorites (个人收藏) with visible Finder favorite folders or folders pinned to Quick Access in Windows Explorer. Click the star beside the path or drop a folder onto Personal Favorites to update the system list. Filepace asks before the first change to system favorites.
 
 Right-click a favorite to open it in a new tab or the other pane, copy its path, move it to a group or remove the shortcut. Removing a local favorite leaves the folder intact. Removing a Finder favorite or unpinning a Quick Access folder also changes the system list. Choose Hide Only in Filepace (仅在 Filepace 中隐藏) to keep the system pin.
 
@@ -94,9 +114,24 @@ Select a file and press **Space** to preview it. Press Space again or Esc to ret
 - Select up to 10,000 items in one folder and press **F2**. Use a numbered template, find and replace text, or add a prefix and suffix. The pattern `{n}-{name}` adds a three-digit number before the name and preserves the extension. Jump to a conflict and review the list before applying or undoing a batch rename.
 - Compare Folders (对比目录) checks names, types, sizes and modification times at the current level. Choose 核对内容 for a byte comparison of same-name regular files. Matching folders are marked as uninspected. Select differences and a copy direction, then review and confirm the copy. Copying a folder includes its contents. Items unique to the destination stay in place.
 - Directory Analysis (目录分析) shows folders, large files and categories by logical size and supports saved baselines. Check Duplicate Files (检查重复文件) groups candidates by size and SHA-256. Search groups, preview files, reveal their locations or verify bytes. Estimated savings use logical size and may overstate the space you could recover. Analysis leaves files unchanged.
-- In the treemap, select a folder to drill down or a file to reveal it in the system file manager. Smart Diagnosis (智能诊断) uses local metadata to prioritize items for review. You decide which files to keep.
+- In the treemap, select a folder to drill down or a file to select it in Filepace. The duplicate checker uses the same behavior. Filepace opens a new tab if the file is in another folder or the current tab has a search or filter. Smart Diagnosis (智能诊断) uses local metadata to prioritize items for review. You decide which files to keep.
 - Combine name, category, modification date range and minimum size. Name searches try Spotlight or Windows Search and fall back to scanning when the index yields no usable matches. Choose Full Scan (完整扫描) to walk the same volume directly if an index misses files. Results are limited to 10,000 items. Rename, update or remove saved searches and layouts in Work Layouts.
-- On Windows, choose PowerShell, Command Prompt, Windows Terminal, Git Bash or a custom executable in Settings. Check the program path and working directory before confirming a custom launch.
+
+## Terminals
+
+Right-click a single folder and choose 在外部终端打开 to open it in an external terminal or 在内置终端打开 for a new built-in tab. Right-click empty space in the file list to use the pane’s current folder. The arrow next to the terminal button lets you choose an installed app for one launch without changing your default.
+
+Press <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> to show or hide the bottom panel. The shell starts on first use. Click **+** to start another tab in the active pane’s folder. Each session keeps its own working directory. Drag the top edge to resize the panel or use the maximize button to fill the window. Commands keep running while the panel is hidden. Filepace asks before closing a live tab, closing its window or quitting with active sessions.
+
+In Settings → Terminal (设置 → 终端), choose what the toolbar button opens, the shell for new tabs and the default external app. The 终端设置 shortcut in the toolbar menu opens this tab directly.
+
+The built-in terminal follows the Filepace theme by default. Click a swatch to preview and apply a separate color scheme. Changes to colors, font and size apply without restarting your shell. On macOS, plain `ls` distinguishes folders by color. Filepace colors the default system zsh prompt and preserves custom prompts. Your shell controls command syntax highlighting.
+
+- **macOS** supports Terminal, iTerm2, Ghostty, WezTerm, Alacritty and Warp. Built-in tabs use your default shell or your choice of zsh or bash.
+- **Windows** supports Windows Terminal, PowerShell, Command Prompt, Git Bash, WezTerm and Alacritty. Built-in tabs prefer PowerShell 7 and fall back to Windows PowerShell. You can also choose CMD. Use PowerShell for network shares.
+- **Custom apps** can be local `.app` bundles or `.exe` files. Review the app and folder before confirming. The app determines whether it honors the starting folder.
+
+Ctrl+C interrupts a command. Copy and paste with Command+C and Command+V on macOS or Ctrl+Shift+C and Ctrl+Shift+V on Windows. Filepace cannot undo file changes made by shell commands. Filepace does not save terminal sessions. Your shell controls its own command history.
 
 ## AI assistant
 

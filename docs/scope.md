@@ -1,5 +1,82 @@
 # Native desktop verification
 
+## Release candidate 0.20.0-rc.2 · 2026-12-13
+
+On Apple Silicon, 242 locked workspace tests passed and five opt-in tests were skipped. Formatting checks, the release build and all-target Clippy with `ui-smoke` passed. The graphical run completed with temporary files and a disposable profile, including the terminal, split view, marquee selection and file operations. The [desktop workflow](https://github.com/zhaoguhong/filepace/actions/workflows/desktop.yml) records the separate installer checks for each commit. See [remaining coverage](#remaining-coverage-and-feature-limits) for interactions that still need hands-on testing.
+
+## Directory selection and copy performance · 2026-12-13
+
+On Apple Silicon, the locked workspace run passed 242 tests and skipped five opt-in tests. Formatting, the release build and Clippy for all targets with `ui-smoke` passed on macOS. Windows GNU passed cross-target Clippy only. Tests covered folder-first name reversal with a Shift anchor, filter cancellation, history after a move out and back, mixed and non-Unicode paths, and replacement or removal of the tag catalog. Copy tests rejected a changed source and a modified staging file, then published the unaffected item. A separate test cancelled a partially committed batch and checked its recovery record.
+
+Release probes used temporary directories and profiles. With both panes showing 100,000 entries and all rows selected in one pane, the median time to reverse name order fell from 73.01 ms to 0.018 ms. Handling a rename in an unrelated directory fell from 239.22 ms to 0.013 ms. These timings exclude rendering. Five saved selections retained all 500,000 names, using 8 MB of name data instead of 44 MB of full paths. Both figures exclude container overhead. With 50,000 local tag records, the median for nine successive batches of 96 rows fell from 30.05 ms to 2.94 ms. The visible-row worker releases its decoded catalog after two idle seconds.
+
+In a separate hidden GPUI window, the median over three refreshes with the same selection fell from 391 ms to 337 ms end to end. The main thread spent 43 ms applying the result, down from 130 ms. The small-copy benchmark checked every source and destination byte. A single run with 1,000 selected files took 3.43 s compared with 6.29 s previously. Copying the entire folder took 3.14 s compared with 5.71 s. macOS still syncs every payload before publication, with at most four concurrent flushes. Measurements depend on filesystem caches and system load.
+
+The graphical smoke run completed with 137 captured frames. The previous macOS bundle passed signature and extracted-backup checks. The mounted DMG and the installed app passed verification. Filepace quit normally before the bundle exchange. The restarted process matched the packaged binary, held the original profile lock and populated both panes. The profile hash was unchanged before quit, after quit and after relaunch.
+
+## File operations and platform shortcuts · 2026-12-13
+
+On Apple Silicon, 237 workspace tests passed and five were ignored. Formatting, the release build, macOS Clippy and Windows GNU cross-target Clippy passed. Both macOS scripts compiled. Interactive Finder authorization, the system application picker and Windows shell dialogs were outside the graphical run. Windows still needs a live desktop check.
+
+The native harness used a temporary profile and files. It located P03.txt by typing, cancelled an extension change, checked the inline folder shortcut and the filename stem selection, and verified that the new text file was selected after refresh. The context menu opened one summary for two files and a folder containing another file, with 13 bytes in total. During a file drag the list scrolled down and back up, opened a folder after hovering and restored the previous path on Esc. The source contents were intact and the destination remained empty of the dragged file.
+
+Engine tests verified the actual output path for a numbered copy and a multi-archive extraction. Grouping rejected an existing directory, moved two files into an exclusive new folder, and restored both on one undo. A browser test verified the saved scroll offset and child selection on returning to a parent.
+
+The previous application was archived, extracted and compared. The mounted image and installed signature passed verification. The restarted executable matched the packaged build, opened a visible window at its previous size and acquired the original profile lock. The saved profile was byte-identical across restart.
+
+## Marquee selection · 2026-12-13
+
+On Apple Silicon, 235 workspace tests passed and five were ignored. The release build, formatting and Clippy with the desktop harness passed. Windows GNU passed cross-target Clippy. Windows gestures and drag exchanges with external apps still need hands-on checks.
+
+The macOS graphical harness dispatched mouse events in List, Grid and the current folder in Columns. It verified the live rectangle count, reverse Command toggling, Esc, clearing on a blank click and cancelling across a sort. Crossing the pane divider left the other pane's selection intact and started no file task. The next drag from a name still reached the intended destination and the conflict check preserved both files. A stationary pointer scrolled a 640-image grid in both directions and the selection retained offscreen items.
+
+The mounted disk image and local signature passed verification. The prior app was archived and checked before replacement. The installed executable matched the packaged app, opened a visible window at the saved size and acquired the original workspace lock. The profile was byte-identical across restart.
+
+## Separate creation icons · 2026-12-13
+
+The macOS desktop test opened the folder and file editors directly from their respective toolbar icons and verified the default file name `新建文件.txt`. The toolbar capture showed both icons side by side without text or a dropdown. The workspace tests passed on macOS with 233 passed and five ignored.
+
+## Compact toolbar and inline rename · 2026-12-13
+
+On Apple Silicon, 233 workspace tests passed and five were ignored. Formatting, release build, macOS Clippy and Windows GNU cross-target Clippy passed. Windows gestures still need a live desktop check.
+
+The macOS graphical run used temporary files. It opened the folder editor from New and the file editor from its dropdown, checked that Undo was initially hidden, and verified that double-clicking a selected folder cancelled a pending rename and opened the folder. In column view, two spaced clicks on a name started inline editing. Return and F2 also started editing. The name selection excluded the extension. Esc left the original bytes intact. In icon view, the test replaced a Chinese file stem, committed with Enter, and used the toolbar to undo. The test checked the extension, names and file contents after both operations. The list view test renamed a folder with a child open in another window.
+
+The mounted disk image, local code signature and archived previous application were verified. After installation the new executable matched the verified bundle, opened a visible window at the saved size and acquired the original profile lock. The profile was byte-identical across restart.
+
+## File transfers and workspace restoration · 2026-12-13
+
+On Apple Silicon, 233 workspace tests passed and five were ignored. The release build, formatting, and all-target Clippy checks passed. Clippy ran with and without the graphical harness on macOS and the Windows GNU cross-target. The native graphical run used a disposable profile. Windows hardware, separate physical volumes, a full disk, and a production update installer were outside this run.
+
+- Reopened a full search with 3,000 selected files. No partial list was available to a file operation while results arrived. Removing one file before the next visit left 2,999 selections after the read. A controlled first batch also covered drag payloads and manual reselection.
+- Retried a missing folder, then observed a second external write. A pending report location followed a name swap, rejected a deleted target and left an unrelated search subscription intact.
+- Replaced a queued creation or compression input and verified that the original and replacement contents survived. Undo restored nested source directory modes after a staged move and a merge. A 64 MiB sparse file with data at both ends occupied 32 KiB before and after copying on this Mac.
+- Copied 67 files across a batch boundary and skipped one conflict. A separate partial batch test checked cancellation, retained intent on simulated interruption, and startup reporting without changing either source or a committed destination.
+- Simulated a profile write failure and a failed installer handoff. Both left file operations available. A retry saved the final preference. The graphical run checked deferred appearance saves and cancellation of an update with a hidden terminal in another window. A 780 × 500 capture showed both terminal paths in full.
+- Verified the mounted disk image, signature and installed executable. The previous application was archived, extracted and compared before replacement. The installed build acquired the original workspace lock and opened a visible window at its saved size. The six-tab profile was byte-identical after launch. The installed window's accessibility tree was unavailable, so individual live tabs were not inspected.
+
+Two ignored release benchmarks ran separately with temporary fixtures. With 100,000 items selected in the other pane, the median model time to activate an empty tab was 1.084 µs across 51 switches, excluding drawing. Copying 60 selected small files took 346 ms at the median of three runs. Single runs for 500 and 1,000 files took 2.78 s and 6.26 s. Each run checked source and destination bytes. Use the optional `run_ui_smoke` workflow input only on runners with a graphical session.
+
+## macOS terminal colors · 2026-12-12
+
+On Apple Silicon, 222 workspace tests passed and four were ignored. With `TERM=dumb` and `NO_COLOR=1` inherited from the launcher, the graphical run showed blue folders for plain `ls` and a colored default login prompt in Tokyo Night. The native PTY regression test checked raw directory color escapes, plain output through `ls | cat`, loading a temporary home’s `.zshenv` and preserving a custom prompt. The signed local bundle matched the verified DMG build. Windows was cross-checked with Clippy only.
+
+## Terminal appearance and file locations · 2026-12-12
+
+On Apple Silicon, 220 workspace tests passed and four were ignored. The graphical smoke run used a temporary profile. It opened Terminal from both Settings and the launch chooser, saved a font, size and Tokyo Night palette, checked the live style against the saved preferences, and verified that the shell PID stayed the same. A Metal capture showed green ANSI output on the dark background. The file, folder and empty-space menus omitted both system location actions. Both remained in the command palette. A verified duplicate was selected in Filepace. Browser tests covered a nested result, a filtered tab, manual cancellation and independent pane focus.
+
+The release build, DMG verification and local signature checks passed. Clippy passed for all targets on macOS and the Windows GNU cross-target with and without `ui-smoke`. Windows was not run on a device.
+
+## Terminal integration · 2026-12-12
+
+On Apple Silicon, the default and `ui-smoke` builds each passed 218 workspace tests (148 app, 43 engine and 27 integration). The full graphical run completed with 125 Metal captures, including 12 terminal views. Formatting and Clippy passed, including all targets in both feature configurations on macOS and the Windows GNU cross-target.
+
+- **Folder selection and settings.** The native window checked both right-click entries on a folder and on empty space. The custom launch confirmation showed the correct program and directory. Changes to defaults and visibility in one window appeared in the other window. A saved single-program preference survived adding another app, switching defaults and reopening the profile. Missing custom apps stayed out of the launcher.
+- **Native terminal.** The graphical test ran real shells with isolated startup settings. It combined ordinary keys with simulated IME composition to look up a Chinese filename. It exercised panel resizing, light and dark themes, maximize and restore, hiding a running tab, normal exit, failure and retry after a directory returned. Terminal keystrokes left the file selection and pane layout intact. Two same-named folders in split view returned different file contents. A 780 × 500 window cycled through five sessions and confirmed closing a live tab or window. A quit action from another window found the hidden sessions.
+- **Process lifetime.** Tests checked zsh and bash in separate directories, a canceled startup, terminal size and exit status. A 32 KiB write while the foreground program stopped reading allowed immediate resize and shutdown. A separate release-mode probe used an isolated zsh login profile for 12 sessions. Ctrl+C interrupted a foreground task, six explicit exits returned the expected code and six partially typed commands stayed unsubmitted on close. All 12 shells exited and the sample file was unchanged.
+- **External launch.** The Mac detected Terminal, iTerm2 and Warp. A temporary receiving app verified the actual Launch Services handoff for a directory containing Chinese text, spaces and shell punctuation. Individual third-party apps, physical input methods and Windows ConPTY still need hands-on testing.
+- **Packaging.** Built the Apple Silicon disk image, verified the mounted contents and ad hoc signature, and launched the app twice with a temporary profile containing two windows. Neither launch started a shell. The DMG measured 15,397,572 bytes, up 478,123 bytes from 14,919,449 bytes for a local rebuild of `91f9a69` with the same packaging script.
+
 ## Release candidate 0.20.0-rc.1 · 2026-12-12
 
 On Apple Silicon, 210 workspace tests and both standalone exporter tests passed. The graphical smoke run used temporary files and simulated assistant replies. The app copied from the local DMG opened twice with a temporary profile. Both launches restored two windows, four tabs, the active pane and the assistant preferences. The sample files were unchanged.

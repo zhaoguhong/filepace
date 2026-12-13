@@ -32,6 +32,12 @@ fn delta(now: u64, then: u64, format: impl Fn(u64) -> String) -> String {
 }
 
 impl Files {
+    pub(super) fn locate_result(&mut self, path: &Path, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss(w, cx);
+        let side = self.browser.active_pane;
+        self.navigate(side, |b| b.reveal_result(side, path));
+    }
+
     /// A failed drill-down keeps the last complete result and its navigation.
     fn scan_folder(&mut self, target: Option<PathBuf>, cx: &mut Context<Self>) {
         let Panel::Analysis(mut current, section) = std::mem::take(&mut self.panel) else {
@@ -257,7 +263,9 @@ impl Files {
                             .rounded_md()
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.hover))
-                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| this.locate_result(&path, w, cx)),
+                            ),
                     );
                 }
             }
@@ -381,10 +389,12 @@ fn diagnosis(report: &Report, cx: &Context<Files>) -> Div {
                     .child(div().flex_1().min_w_0().truncate().child(label))
                     .child(div().text_color(p.muted).child(display_size(item.bytes)))
                     .child(
-                        button(("locate-group", i * 2 + n), "external-link", "定位", p)
+                        button(("locate-group", i * 2 + n), "folder-open", "定位", p)
                             .text_color(p.accent)
                             .h(px(24.))
-                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| this.locate_result(&path, w, cx)),
+                            ),
                     ),
             );
         }
@@ -394,6 +404,6 @@ fn diagnosis(report: &Report, cx: &Context<Files>) -> Div {
         div()
             .text_xs()
             .text_color(p.muted)
-            .child("每组列出最大的两个文件。点击定位可在系统中核对文件，分析不会改动文件。"),
+            .child("每组列出最大的两个文件。点击定位可在 Filepace 中核对文件，分析不会改动文件。"),
     )
 }

@@ -13,8 +13,18 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             window.click("folder-plus", cx);
             assert!(matches!(view.read(cx).panel, Panel::Editor(Edit::Folder)));
             key("escape", window, cx);
+            draw(window, cx);
+            assert!(window.try_find("eye").is_none());
+            assert!(window.try_find("undo-2").is_none());
+            assert!(window.try_find("pencil").is_none());
+            assert!(window.try_find("new-menu").is_none());
+            capture("toolbar-new.png", window, cx);
             window.click("file-plus", cx);
             assert!(matches!(view.read(cx).panel, Panel::Editor(Edit::File)));
+            assert_eq!(
+                view.read(cx).input.read(cx).value().as_ref(),
+                "新建文件.txt"
+            );
             key("escape", window, cx);
             key("down", window, cx);
             assert_eq!(view.read(cx).browser.tab(0).selected.len(), 1);

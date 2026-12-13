@@ -260,13 +260,23 @@ impl Files {
                                 else {
                                     return;
                                 };
-                                let result =
-                                    this.engine.extract_many(sources.to_vec(), destination);
+                                let result = this
+                                    .engine
+                                    .extract_many(sources.to_vec(), destination.clone());
                                 this.dismiss(w, cx);
                                 if result.is_ok() {
                                     this.panel = Panel::Tasks;
                                 }
-                                this.submitted(result);
+                                let active = this.browser.active_pane;
+                                let side = if this.browser.split
+                                    && this.browser.tab(active).path != destination
+                                    && this.browser.tab(1 - active).path == destination
+                                {
+                                    1 - active
+                                } else {
+                                    active
+                                };
+                                this.submitted_to(side, result);
                             }))
                             .test_support(),
                     ),

@@ -10,7 +10,6 @@ mod file_kind;
 mod preview;
 mod profile;
 mod tags;
-#[cfg(any(windows, test))]
 mod terminal;
 mod tools;
 mod ui;
@@ -31,6 +30,8 @@ actions!(filepace, [Quit, NewWindow, NextPane, CancelPanel]);
 struct Desktop {
     dir: PathBuf,
     profile: Profile,
+    // Shared, on-demand discovery results only. Each window owns its PTYs.
+    terminal_tools: Option<Vec<terminal::Terminal>>,
     system: favorites::System,
     update: Option<updates::Release>,
     sessions: BTreeMap<usize, SavedWindow>,
@@ -78,6 +79,7 @@ impl Desktop {
             pending_changes: Default::default(),
             task_windows: Default::default(),
             profile,
+            terminal_tools: None,
             system: favorites::System::new(),
             update: None,
             engine: Engine::new(dir.clone())?,
@@ -146,6 +148,10 @@ impl Desktop {
 
     fn save(&mut self) {
         self.snapshot_windows();
+        self.flush_snapshot();
+    }
+
+    fn flush_snapshot(&mut self) {
         self.flush_error = self.writer.flush(&self.dir, &self.profile).err();
         if let Some(error) = &self.flush_error {
             eprintln!("保存工作区失败：{error}");
@@ -165,17 +171,40 @@ impl Desktop {
         ui::open(shared, id, state, cx);
     }
 
-    fn close(&mut self, id: usize) -> bool {
-        if self.sessions.len() <= 1 {
-            if self.system.writing() || !self.engine.try_close() {
-                return false;
-            }
-        } else {
-            self.sessions.remove(&id);
-            self.pending_changes.remove(&id);
+    fn prepare_exit(&mut self) -> Result<(), String> {
+        if self.system.writing() {
+            return Err("正在同步收藏，请稍后重试".into());
+        }
+        if self.engine.has_active() {
+            return Err("文件任务尚未结束，请先完成或取消任务".into());
         }
         self.save();
-        true
+        self.flush_error.clone().map_or(Ok(()), Err)
+    }
+
+    fn exit(&mut self) -> Result<(), String> {
+        self.prepare_exit()?;
+        self.engine.close_with(|| Ok(()))
+    }
+
+    fn close(&mut self, id: usize) -> Result<(), String> {
+        if self.sessions.len() <= 1 {
+            return self.exit();
+        }
+        // Keep the session and all pending notifications until the reduced
+        // snapshot is durable. A failed save must leave this window usable.
+        self.snapshot_windows();
+        if let Some(index) = self.sessions.keys().position(|key| *key == id) {
+            self.profile.windows.remove(index);
+        }
+        self.flush_snapshot();
+        if let Some(error) = self.flush_error.clone() {
+            self.snapshot_windows();
+            return Err(error);
+        }
+        self.sessions.remove(&id);
+        self.pending_changes.remove(&id);
+        Ok(())
     }
 }
 
@@ -187,6 +216,17 @@ fn one_window(path: PathBuf) -> SavedWindow {
         },
         split_ratio: 0.5,
         ..Default::default()
+    }
+}
+
+fn quit_now(app: &Shared, cx: &mut App) {
+    let result = app.borrow_mut().exit();
+    match result {
+        Ok(()) => cx.quit(),
+        Err(error) => {
+            app.borrow_mut().flush_error = Some(format!("退出已取消，请重试。{error}"));
+            cx.refresh_windows();
+        }
     }
 }
 
@@ -226,14 +266,12 @@ fn main() -> Result<(), String> {
             }
             let quit = app.clone();
             cx.on_action(move |_: &Quit, cx| {
-                if !quit.borrow().system.writing() && quit.borrow().engine.try_close() {
-                    quit.borrow_mut().save();
-                    cx.quit();
-                } else {
-                    quit.borrow_mut().flush_error =
-                        Some("文件任务进行中，请先完成或取消任务".into());
-                    cx.refresh_windows();
-                }
+                let app = quit.clone();
+                cx.defer(move |cx| {
+                    if !ui::confirm_quit(cx) {
+                        quit_now(&app, cx);
+                    }
+                });
             });
             let new_window = app.clone();
             cx.on_action(move |_: &NewWindow, cx| {
@@ -278,4 +316,52 @@ fn main() -> Result<(), String> {
             cx.activate(true);
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+
+    #[test]
+    fn failed_save_keeps_windows_and_engine_open_and_retry_flushes_latest_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("data");
+        let mut app = Desktop::load(dir.clone()).unwrap();
+        let second = app.register_window(&one_window(temp.path().to_owned()));
+        let count = app.sessions.len();
+        let blocked = temp.path().join("not-a-directory");
+        std::fs::write(&blocked, b"untouched").unwrap();
+        app.dir = blocked.clone();
+        assert!(app.close(second).is_err());
+        assert_eq!(app.sessions.len(), count);
+        assert!(app.sessions.contains_key(&second));
+        assert!(app.exit().is_err());
+        assert_eq!(std::fs::read(&blocked).unwrap(), b"untouched");
+        let task = app
+            .engine
+            .create_file(temp.path().to_owned(), "still-open".into())
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.engine.has_active() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            app.engine
+                .tasks()
+                .iter()
+                .any(|t| t.id == task && t.status == "done")
+        );
+        app.dir = dir.clone();
+        app.close(second).unwrap();
+        assert_eq!(app.sessions.len(), count - 1);
+        for size in 10..20 {
+            app.profile.preferences.terminal_font_size = size;
+            app.writer.schedule();
+        }
+        app.exit().unwrap();
+        let saved = Profile::load(&dir).unwrap();
+        assert_eq!(saved.windows.len(), count - 1);
+        assert_eq!(saved.preferences.terminal_font_size, 19);
+    }
 }

@@ -241,7 +241,61 @@ fn commit_with_recovery_using_trash(
     Ok(())
 }
 
+// Only the flushes overlap. Staging, checkpoints, conflict handling and
+// publication stay on the task thread. Join every flush before any commit.
+#[cfg(target_os = "macos")]
+pub(crate) const FLUSH_GROUP: usize = 4;
+
+#[cfg(target_os = "macos")]
+fn flush_group(files: Vec<Result<fs::File, String>>) -> Vec<Result<Snapshot, String>> {
+    debug_assert!(files.len() <= FLUSH_GROUP);
+    std::thread::scope(|scope| {
+        let workers = files
+            .into_iter()
+            .map(|file| {
+                let file = file?;
+                let snapshot = file
+                    .metadata()
+                    .and_then(|meta| Snapshot::from_file(&file, &meta))
+                    .map_err(|err| err.to_string())?;
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        file.sync_all()
+                            .map(|()| snapshot)
+                            .map_err(|err| err.to_string())
+                    })
+                    .map_err(|err| err.to_string())
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .map(|worker| worker?.join().map_err(|_| "暂存文件同步失败".to_owned())?)
+            .collect()
+    })
+}
+
+// Only plain, small, non-replacing copies may share an intent. The durable
+// manifest lists every possible destination before the first exclusive rename.
+struct CopyBatch {
+    #[cfg(target_os = "macos")]
+    prepared: std::collections::HashMap<usize, Result<Snapshot, String>>,
+    temporary: tempfile::TempDir,
+    stage: Directory,
+    _protected: crate::fs_safety::ProtectedPath,
+    recovery: crate::recovery::Guard,
+    parent: Directory,
+}
+
+impl Drop for CopyBatch {
+    fn drop(&mut self) {
+        if self.stage.check().is_err() {
+            self.temporary.disable_cleanup(true);
+        }
+    }
+}
+
 pub(crate) struct Transfer<'a> {
+    batch: Option<CopyBatch>,
     shared: &'a Shared,
     id: &'a str,
     moving: bool,
@@ -260,6 +314,7 @@ impl<'a> Transfer<'a> {
             shared,
             id,
             moving,
+            batch: None,
             #[cfg(not(windows))]
             buffer: Vec::new(),
             journal: Vec::new(),
@@ -267,6 +322,101 @@ impl<'a> Transfer<'a> {
             commit_started: false,
             checkpoint: None,
         }
+    }
+
+    pub(crate) fn begin_batch(
+        &mut self,
+        items: &[(Source, Option<PathBuf>)],
+        parent: &Directory,
+    ) -> Result<(), String> {
+        if self.moving || items.len() < 2 {
+            return Ok(());
+        }
+        let mut copies = Vec::with_capacity(items.len());
+        for (source, target) in items {
+            let Some(target) = target else {
+                return Ok(());
+            };
+            if !source.metadata.is_file()
+                || source.metadata.len() > 1024 * 1024
+                || is_link(&source.metadata)
+                || *target == source.path
+                || !crate::fs_safety::missing(target).unwrap_or(false)
+            {
+                return Ok(());
+            }
+            copies.push((source.path.clone(), target.clone()));
+        }
+        parent.check()?;
+        let temporary = tempfile::Builder::new()
+            .prefix(".filepace-stage-")
+            .tempdir_in(&parent.path)
+            .map_err(|error| error.to_string())?;
+        let protected = crate::fs_safety::protect_mutation_path(temporary.path());
+        let stage = Directory::at(temporary.path()).map_err(|error| error.to_string())?;
+        let recovery =
+            self.shared
+                .recovery
+                .begin_copies(self.id, &parent.path, temporary.path(), copies)?;
+        self.batch = Some(CopyBatch {
+            #[cfg(target_os = "macos")]
+            prepared: Default::default(),
+            temporary,
+            stage,
+            _protected: protected,
+            recovery,
+            parent: parent.clone(),
+        });
+        Ok(())
+    }
+
+    // Only pre-stage items covered by the existing durable copy manifest.
+    // run() still revalidates each source and resolves any new conflict.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn prepare_copies(&mut self, items: &[(Source, Option<PathBuf>)]) {
+        let Some(batch) = &self.batch else { return };
+        let stage = batch.stage.clone();
+        let parent = batch.parent.clone();
+        let mut indices = Vec::new();
+        let mut files = Vec::new();
+        for (source, target) in items.iter().take(FLUSH_GROUP) {
+            let Some(target) = target else { break };
+            let Some(index) = self
+                .batch
+                .as_ref()
+                .unwrap()
+                .recovery
+                .copy_index(&source.path, target)
+            else {
+                break;
+            };
+            if self.checkpoint().is_err()
+                || parent.check().is_err()
+                || stage.check().is_err()
+                || source.check_transferable().is_err()
+                || crate::fs_safety::ensure_mutation_path(&source.path).is_err()
+                || crate::fs_safety::ensure_mutation_path(target).is_err()
+                || !crate::fs_safety::missing(target).unwrap_or(false)
+            {
+                break;
+            }
+            indices.push(index);
+            files.push(self.write_payload(source, &stage.path.join(index.to_string())));
+        }
+        self.batch
+            .as_mut()
+            .unwrap()
+            .prepared
+            .extend(indices.into_iter().zip(flush_group(files)));
+    }
+
+    pub(crate) fn finish_batch(&mut self) -> Result<(), String> {
+        if let Some(mut batch) = self.batch.take() {
+            batch.parent.check()?;
+            crate::recovery::sync_directory(&batch.parent.path)?;
+            batch.recovery.finish()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn set_checkpoint(&mut self, checkpoint: &'a mut dyn FnMut() -> Result<(), String>) {
@@ -347,7 +497,17 @@ impl<'a> Transfer<'a> {
         crate::fs_safety::ensure_mutation_path(&target)?;
         // Do not merge with a folder or offer replacement if the name is
         // unexpectedly taken while the copy runs.
-        self.stage(source, &target, parent, None)
+        self.stage(source, &target, parent, None)?;
+        self.record_copy(&target);
+        Ok(())
+    }
+
+    fn record_copy(&self, target: &Path) {
+        if !self.moving {
+            update(self.shared, self.id, |t| {
+                t.output.get_or_insert_with(|| target.to_owned());
+            });
+        }
     }
 
     pub(crate) fn retryable_file(&self, source: &Source) -> bool {
@@ -428,6 +588,7 @@ impl<'a> Transfer<'a> {
             }
         }
         self.stage(source, &target, parent, replace.as_ref())?;
+        self.record_copy(&target);
         Ok(true)
     }
 
@@ -455,6 +616,7 @@ impl<'a> Transfer<'a> {
         if self.moving && all {
             source.remove()?;
             self.journal.push(Change::RemovedDirectory {
+                permissions: source.metadata.permissions(),
                 from: source.path.clone(),
                 to: target.path.clone(),
             });
@@ -472,6 +634,41 @@ impl<'a> Transfer<'a> {
         self.checkpoint()?;
         source.check_transferable()?;
         parent.check()?;
+        if let Some((batch, index)) =
+            self.batch
+                .as_ref()
+                .filter(|_| replace.is_none())
+                .and_then(|batch| {
+                    batch
+                        .recovery
+                        .copy_index(&source.path, target)
+                        .map(|index| (batch, index))
+                })
+        {
+            let stage = batch.stage.clone();
+            stage.check()?;
+            let payload = stage.path.join(index.to_string());
+            #[cfg(target_os = "macos")]
+            let prepared = self.batch.as_mut().unwrap().prepared.remove(&index);
+            #[cfg(not(target_os = "macos"))]
+            let prepared: Option<Result<Snapshot, String>> = None;
+            if let Some(snapshot) = prepared {
+                if !snapshot?.matches(&payload) {
+                    return Err("暂存文件已变更，保留源项目".into());
+                }
+            } else {
+                self.copy_file(source, &payload)?;
+            }
+            source.check()?;
+            stage.check()?;
+            parent.check()?;
+            self.check_cancelled()?;
+            self.commit_started = true;
+            rename_exclusive(&payload, target).map_err(|error| error.to_string())?;
+            self.batch.as_mut().unwrap().recovery.retain();
+            update(self.shared, self.id, |task| task.completed += 1);
+            return Ok(());
+        }
         let temporary = tempfile::Builder::new()
             .prefix(".filepace-stage-")
             .tempdir_in(&parent.path)
@@ -536,6 +733,8 @@ impl<'a> Transfer<'a> {
         }
         source.check()?;
         fs::create_dir(&payload).map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        let mut pending = Vec::new();
         for (child, relative) in &children {
             self.checkpoint()?;
             update(self.shared, self.id, |task| {
@@ -549,8 +748,22 @@ impl<'a> Transfer<'a> {
             if child.metadata.is_dir() {
                 fs::create_dir(staged).map_err(|error| error.to_string())?;
             } else {
+                #[cfg(target_os = "macos")]
+                if !self.moving && child.metadata.len() <= 1024 * 1024 {
+                    pending.push(Ok(self.write_payload(child, &staged)?));
+                    if pending.len() == FLUSH_GROUP {
+                        for result in flush_group(std::mem::take(&mut pending)) {
+                            result?;
+                        }
+                    }
+                    continue;
+                }
                 self.copy_file(child, &staged)?;
             }
+        }
+        #[cfg(target_os = "macos")]
+        for result in flush_group(pending) {
+            result?;
         }
         for (child, relative) in children.iter().rev() {
             self.check_cancelled()?;
@@ -609,6 +822,7 @@ impl<'a> Transfer<'a> {
             child.remove()?;
             self.journal.push(if child.metadata.is_dir() {
                 Change::RemovedDirectory {
+                    permissions: child.metadata.permissions(),
                     from: child.path,
                     to,
                 }
@@ -622,6 +836,7 @@ impl<'a> Transfer<'a> {
         }
         source.remove()?;
         self.journal.push(Change::RemovedDirectory {
+            permissions: source.metadata.permissions(),
             from: source.path.clone(),
             to: target.to_owned(),
         });
@@ -761,11 +976,37 @@ impl<'a> Transfer<'a> {
 
     #[cfg(not(windows))]
     fn copy_file(&mut self, source: &Source, path: &Path) -> Result<(), String> {
+        self.write_payload(source, path)?
+            .sync_all()
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(not(windows))]
+    fn write_payload(&mut self, source: &Source, path: &Path) -> Result<fs::File, String> {
         let mut input = open_regular_file(&source.path, false)?;
         let metadata = input.metadata().map_err(|error| error.to_string())?;
         let opened = Snapshot::from_file(&input, &metadata).map_err(|error| error.to_string())?;
         if opened != source.snapshot {
             return Err(format!("源项目已变更：{}", source.path.display()));
+        }
+        #[cfg(target_os = "macos")]
+        if try_clone_sparse(&input, &metadata, path)? {
+            let cloned = snapshot_at(path)?;
+            update(self.shared, self.id, |task| {
+                task.begin_transfer(&source.path, metadata.len());
+                task.advance_transfer(metadata.len());
+            });
+            self.checkpoint()?;
+            source.check()?;
+            if !cloned.matches(path) {
+                return Err("暂存文件已变更，保留源项目".into());
+            }
+            let output = open_regular_file(path, false)?;
+            if output.metadata().map_err(|e| e.to_string())?.len() != metadata.len() {
+                return Err("克隆文件长度不符，保留源项目".into());
+            }
+            preserve_metadata(source, path)?;
+            return Ok(output);
         }
         let mut output = fs::File::create_new(path).map_err(|error| error.to_string())?;
         let output_identity = Identity::at(path).map_err(|error| error.to_string())?;
@@ -795,7 +1036,7 @@ impl<'a> Transfer<'a> {
         }
         source.check()?;
         preserve_metadata(source, path)?;
-        output.sync_all().map_err(|error| error.to_string())
+        Ok(output)
     }
 }
 
@@ -807,6 +1048,33 @@ impl<'a> Transfer<'a> {
 fn clear_readonly(path: &Path, mut permissions: fs::Permissions) -> std::io::Result<()> {
     permissions.set_readonly(false);
     fs::set_permissions(path, permissions)
+}
+
+#[cfg(target_os = "macos")]
+fn try_clone_sparse(input: &fs::File, metadata: &Metadata, path: &Path) -> Result<bool, String> {
+    use std::{
+        ffi::CString,
+        os::{
+            fd::AsRawFd,
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        },
+    };
+    if metadata.blocks().saturating_mul(512) >= metadata.len() {
+        return Ok(false);
+    }
+    // Darwin <sys/clonefile.h>. Clone the already verified descriptor. The
+    // kernel requires a new destination, as does create_new on fallback.
+    const CLONE_NOOWNERCOPY: u32 = 0x0002;
+    const CLONE_ACL: u32 = 0x0004;
+    let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    Ok(unsafe {
+        libc::fclonefileat(
+            input.as_raw_fd(),
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            CLONE_NOOWNERCOPY | CLONE_ACL,
+        )
+    } == 0)
 }
 
 fn snapshot_at(path: &Path) -> Result<Snapshot, String> {
@@ -950,6 +1218,13 @@ mod tests {
             let to = root.join("target");
             fs::create_dir_all(from.join("nested/empty")).unwrap();
             fs::write(from.join("nested/data"), b"moved contents").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&from, fs::Permissions::from_mode(0o700)).unwrap();
+                fs::set_permissions(from.join("nested"), fs::Permissions::from_mode(0o750))
+                    .unwrap();
+            }
             let mut operation = Transfer::new(&state, "task", true);
             let source = Source::at(from.clone()).unwrap();
             if merge {
@@ -975,6 +1250,7 @@ mod tests {
             let mut record = crate::undo::UndoRecord {
                 label: "撤销移动",
                 changes: operation.journal,
+                pending_modes: Vec::new(),
             };
             state
                 .tasks
@@ -986,6 +1262,15 @@ mod tests {
                 .clear();
             crate::undo::reverse(&mut record, &state, "task").unwrap();
             assert!(from.join("nested/empty").is_dir());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(from.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+                assert_eq!(
+                    from.join("nested").metadata().unwrap().permissions().mode() & 0o777,
+                    0o750
+                );
+            }
             assert_eq!(
                 fs::read(from.join("nested/data")).unwrap(),
                 b"moved contents"
@@ -1005,6 +1290,90 @@ mod tests {
             } else {
                 assert!(!to.exists());
             }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn prepared_copies_recheck_source_and_payload_before_publication() {
+        let (fixture, state) = setup();
+        let root = fixture.path().canonicalize().unwrap();
+        state.recovery.initialize(root.join("log"), &state).unwrap();
+        let out = root.join("out");
+        fs::create_dir(&out).unwrap();
+        let parent = Directory::at(&out).unwrap();
+        let items = ["changed", "tampered", "valid"].map(|name| {
+            let path = root.join(name);
+            fs::write(&path, name).unwrap();
+            (Source::at(path).unwrap(), Some(out.join(name)))
+        });
+        let mut transfer = Transfer::new(&state, "task", false);
+        transfer.begin_batch(&items, &parent).unwrap();
+        transfer.prepare_copies(&items);
+        let batch = transfer.batch.as_ref().unwrap();
+        assert_eq!(batch.prepared.len(), 3);
+        assert!(batch.prepared.values().all(Result::is_ok));
+        fs::write(root.join("changed"), b"new source").unwrap();
+        fs::write(batch.stage.path.join("1"), b"changed payload").unwrap();
+        for (i, (source, target)) in items.iter().enumerate() {
+            let result = transfer.run(source, target.as_ref().unwrap(), &parent);
+            assert_eq!(result.is_ok(), i == 2);
+        }
+        transfer.finish_batch().unwrap();
+        assert_eq!(fs::read(root.join("changed")).unwrap(), b"new source");
+        assert_eq!(fs::read(root.join("tampered")).unwrap(), b"tampered");
+        assert_eq!(fs::read(root.join("valid")).unwrap(), b"valid");
+        assert_eq!(fs::read(out.join("valid")).unwrap(), b"valid");
+        assert_eq!(fs::read_dir(out).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn partial_batch_preserves_sources_and_only_reports_interrupted_intent() {
+        for interrupted in [false, true] {
+            let (fixture, state) = setup();
+            let root = fixture.path().canonicalize().unwrap();
+            let log = root.join("log");
+            state.recovery.initialize(log.clone(), &state).unwrap();
+            let out = root.join("out");
+            fs::create_dir(&out).unwrap();
+            let parent = Directory::at(&out).unwrap();
+            let items = ["first", "second"].map(|name| {
+                let path = root.join(name);
+                fs::write(&path, name).unwrap();
+                (Source::at(path).unwrap(), Some(out.join(name)))
+            });
+            let mut transfer = Transfer::new(&state, "task", false);
+            transfer.begin_batch(&items, &parent).unwrap();
+            #[cfg(target_os = "macos")]
+            transfer.prepare_copies(&items);
+            assert_eq!(fs::read_dir(&log).unwrap().count(), 1);
+            transfer
+                .run(&items[0].0, &out.join("first"), &parent)
+                .unwrap();
+            if !interrupted {
+                update(&state, "task", |t| t.cancelled = true);
+                assert!(transfer
+                    .run(&items[1].0, &out.join("second"), &parent)
+                    .is_err());
+                transfer.finish_batch().unwrap();
+            }
+            drop(transfer);
+            let restart = Shared::default();
+            restart.recovery.initialize(log.clone(), &restart).unwrap();
+            let notices = restart.tasks.lock().unwrap();
+            assert_eq!(notices.len(), usize::from(interrupted));
+            if interrupted {
+                let notice = notices.values().next().unwrap();
+                assert_eq!(notice.kind, "copy");
+                for name in ["first", "second"] {
+                    assert!(notice.errors.iter().any(|text| text.contains(name)));
+                }
+            }
+            assert_eq!(fs::read(root.join("first")).unwrap(), b"first");
+            assert_eq!(fs::read(root.join("second")).unwrap(), b"second");
+            assert_eq!(fs::read(out.join("first")).unwrap(), b"first");
+            assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
+            assert!(!out.join("second").exists());
         }
     }
 

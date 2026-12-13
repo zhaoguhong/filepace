@@ -1,6 +1,6 @@
 # Filepace
 
-[简体中文](README.md) · [Downloads](https://github.com/zhaoguhong/filepace/releases) · [User guide](docs/guide.en.md) · [Run from source](#run-from-source)
+[简体中文](README.md) · [Downloads](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2) · [User guide](docs/guide.en.md) · [Run from source](#run-from-source)
 
 Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the left, open the archive folder on the right, press Space to preview a photo and copy your picks across. Each pane keeps its own tabs, selection and filters.
 
@@ -11,25 +11,34 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 
 ## Install or upgrade
 
-This branch contains the **0.20.0-rc.1 native release candidate**. The Rust and GPUI desktop app runs without a WebView. Check the version and SHA-256 digest on [GitHub Releases](https://github.com/zhaoguhong/filepace/releases). If your platform has no native installer yet, [run from source](#run-from-source). The current interface is in Simplified Chinese.
+[**0.20.0-rc.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2) is a release candidate for the native Rust and GPUI app. It runs without a WebView and has a Simplified Chinese interface. Install it manually. [0.14.0](https://github.com/zhaoguhong/filepace/releases/tag/v0.14.0) remains the stable release.
 
-| Platform | Installation |
+| Download | Installation |
 | --- | --- |
-| macOS · Apple Silicon | Open the file ending in `_aarch64.dmg` and drag Filepace into Applications. Preview builds use an ad hoc signature and lack Apple notarization. |
-| Windows · x64 | Run the file ending in `_x64-setup.exe` to install for the current user. Direct3D 11 is required. [Install and uninstall](docs/windows-installation.md) |
+| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0-rc.2/Filepace_0.20.0-rc.2_aarch64.dmg) | Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. |
+| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0-rc.2/Filepace_0.20.0-rc.2_x64-setup.exe) | Run the installer for the current user. Direct3D 11 is required. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md) |
 
-Quit [v0.14.0](https://github.com/zhaoguhong/filepace/releases/tag/v0.14.0) before upgrading. The native app uses a separate profile and does not import WebView settings. The optional [standalone exporter](migration/README.md) can save a backup of your previous settings.
+Check the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2) before installing. Finish any file tasks and quit Filepace. If you’re upgrading from 0.14.0, the native app uses a separate profile. The [standalone exporter](migration/README.md) can back up WebView settings, but the native app cannot import them.
+
+## New in this candidate
+
+- **Select and organize files.** Drag from empty space to select several items. Right-click to move them into a new folder in one step. To rename one file, select it, pause and click its name again.
+- **Work in a [terminal](docs/guide.en.md#terminals).** Press <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> to start a shell in the active folder. Each tab keeps its own session. Commands keep running when you hide the panel.
+- **Browse large folders.** Changing the sort order with many items selected is faster. Filepace also batches small file copies.
 
 ## Everyday shortcuts
 
 | Action | macOS | Windows |
 | --- | --- | --- |
-| Toggle split view, switch panes | F6, Tab | F6, Tab |
+| Toggle split view | F6 | F6 |
+| Switch panes | Tab | Tab |
 | Preview files | Space | Space |
 | Filter the current list | `/` | `/` |
 | Search this folder and its subfolders | Command+F | Ctrl+F |
-| Rename one or more items | F2 | F2 |
+| Open the selected item | Command+O or Command+↓ | Enter |
+| Rename one or more items | Return or F2 | F2 |
 | Find a command or shortcut | Command+K | Ctrl+K |
+| [Show or hide the built-in terminal](docs/guide.en.md#terminals) | <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> | <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> |
 | Open the file assistant | Command+J | Ctrl+J |
 
 **Dragging between Filepace columns, panes and windows moves items by default.** To copy, hold Option on macOS or Ctrl on Windows as you drop. Dropping files into a folder from another application copies them by default.
@@ -47,7 +56,7 @@ All file management features work without an AI account. Filepace can detect [12
 
 For example, press **Command+J / Ctrl+J** and ask for “videos larger than 100 MiB modified last month”. Review the dates, type and size filters before running the search. You can also preview a rename or group files by topic. Filepace asks for confirmation before renaming or moving files.
 
-Review the outgoing list and history under 发送范围. Each attached selection includes names and attributes for up to the first 20 items. Filepace omits file contents and full paths. External tools may go online, keep logs and use account quota. [Review what gets shared](docs/guide.en.md#ai-assistant).
+Review the outgoing list and history under 发送范围. Each attached selection includes names and attributes for up to the first 20 items. Filepace omits file contents and full paths. External tools may go online, keep logs and use account quota. ACP agents retain their own system permissions. Choose tools you trust. [Review what gets shared](docs/guide.en.md#ai-assistant).
 
 ## Run from source
 

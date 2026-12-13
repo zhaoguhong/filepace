@@ -114,6 +114,45 @@ impl Files {
         }
     }
 
+    fn type_select(&mut self, key: &str, w: &Window, cx: &mut Context<Self>) {
+        let side = self.browser.active_pane;
+        let version = self.browser.row_version(side);
+        let now = std::time::Instant::now();
+        let mut prefix = match self.prefix.take() {
+            Some((s, v, t, text))
+                if side == s
+                    && v == version
+                    && now.duration_since(t) < Duration::from_millis(850) =>
+            {
+                text
+            }
+            _ => String::new(),
+        };
+        let letter = key.to_lowercase();
+        let entries = self.browser.entries(side);
+        if entries.is_empty() {
+            return;
+        }
+        let start = self.browser.lead(side).unwrap_or(0);
+        let find = |text: &str, skip: usize| {
+            (skip..entries.len() + skip)
+                .map(|i| (start + i) % entries.len())
+                .find(|&i| entries[i].starts_with(text))
+        };
+        prefix.push_str(&letter);
+        let hit = find(&prefix, 0).or_else(|| {
+            prefix = letter;
+            find(&prefix, 1)
+        });
+        if let Some(index) = hit {
+            self.browser.select(side, index, false, false);
+            self.restore_offsets[side] = None;
+            self.scroll[side].scroll_to_item(index / self.grid_columns(w), ScrollStrategy::Nearest);
+            self.prefix = Some((side, version, now, prefix));
+            cx.notify();
+        }
+    }
+
     pub(super) fn key(
         &mut self,
         event: &KeyDownEvent,
@@ -130,6 +169,11 @@ impl Files {
             return;
         }
         if k == "escape" && cx.stop_active_drag(window) {
+            self.update_drag_hover(window, cx);
+            cx.notify();
+            return;
+        }
+        if self.hover_drag.is_some() && cx.has_active_drag() {
             return;
         }
         let m = event.keystroke.modifiers;
@@ -138,9 +182,65 @@ impl Files {
             self.panel_key(k, m, window, cx);
             return;
         }
+        if !event.is_held
+            && m.control
+            && !m.alt
+            && !m.shift
+            && !m.platform
+            && k == "`"
+            && !self.chat.has_focus(window, cx)
+        {
+            self.act(ToggleTerminal, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.terminals.maximized() || self.terminals.has_focus(window) {
+            // TerminalView handles PTY input before GPUI key bindings. Even
+            // unmapped keys and keys after shell exit stay out of the files.
+            if cfg!(target_os = "macos")
+                && m.platform
+                && !m.alt
+                && !m.control
+                && !m.shift
+                && !event.is_held
+            {
+                match k {
+                    "w" => self.close_active_terminal(window, cx),
+                    "t" => self.act(EmbeddedTerminal(None), window, cx),
+                    _ => {}
+                }
+            }
+            cx.stop_propagation();
+            return;
+        }
         if event.prefer_character_input {
             return;
         }
+        if self.focus.is_focused(window) && !event.is_held && !m.function {
+            if let Some(action) = platform_chord(k, m) {
+                cx.stop_propagation();
+                self.act(action, window, cx);
+                return;
+            }
+            #[cfg(windows)]
+            if m.shift && !m.alt && !m.control && !m.platform && k == "f10" {
+                let b = self.scroll[s].0.borrow().base_handle.bounds();
+                self.open_commands(Some(b.center()), window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if !m.platform
+                && !m.control
+                && !m.alt
+                && k.chars().count() == 1
+                && k.chars().all(char::is_alphanumeric)
+            {
+                self.type_select(k, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+        }
+        self.prefix = None;
         use Shortcut::{Alt, Plain, Primary};
         let Some(shortcut) = shortcut_mode(k, m, event.is_held) else {
             return;
@@ -177,18 +277,43 @@ impl Files {
             (Primary, "v") => Paste,
             (Primary, "z") => Undo,
             (Primary, "r") | (Plain, "f5") => Refresh,
-            (Primary, "d") => Favorite,
-            (Primary, "1") => View(super::View::List),
-            (Primary, "2") => View(super::View::Columns),
-            (Primary, "3") => View(super::View::Grid),
+            #[cfg(target_os = "macos")]
+            (Primary, "d") => Duplicate,
+            #[cfg(target_os = "macos")]
+            (Primary, "i") => Info,
+            #[cfg(target_os = "macos")]
+            (Primary, "1") => View(super::View::Grid),
+            #[cfg(target_os = "macos")]
+            (Primary, "2") => View(super::View::List),
+            #[cfg(target_os = "macos")]
+            (Primary, "3") => View(super::View::Columns),
+            #[cfg(windows)]
+            (Primary, digit) if digit.len() == 1 && matches!(digit.as_bytes()[0], b'1'..=b'9') => {
+                Activate(usize::from(digit.as_bytes()[0] - b'1'))
+            }
+            #[cfg(windows)]
+            (Primary, "e") | (Plain, "f3") => Edit(super::Edit::Search),
+            #[cfg(windows)]
+            (Plain, "f4") => Edit(super::Edit::Address),
             (Primary, ".") => Hidden,
-            (Primary, "backspace") | (Plain, "delete") => Trash,
+            #[cfg(target_os = "macos")]
+            (Primary, "backspace") => Trash,
+            #[cfg(windows)]
+            (Plain, "delete") => Trash,
             (Primary, "[") => Back,
             (Primary, "]") => Forward,
             (Primary, "up") => Up,
+            #[cfg(windows)]
+            (Plain, "backspace") => Back,
+            #[cfg(target_os = "macos")]
             (Plain, "backspace") => Up,
             (Alt, "left") => Back,
             (Alt, "right") => Forward,
+            #[cfg(target_os = "macos")]
+            (Primary, "o" | "down") => Open,
+            #[cfg(target_os = "macos")]
+            (Plain, "enter") => Rename,
+            #[cfg(not(target_os = "macos"))]
             (Plain, "enter") => Open,
             (Plain, "f2") => Rename,
             (Plain, "space") => Preview,
@@ -245,6 +370,48 @@ impl Files {
         cx.stop_propagation();
         self.act(action, window, cx);
     }
+}
+
+// Only these exact chords override the general modifier guard. In
+// particular Ctrl+Alt on Windows can be AltGr input.
+fn platform_chord(key: &str, m: gpui::Modifiers) -> Option<Action> {
+    use Action::*;
+    if primary_modifier(m) && m.shift && !m.alt {
+        return match key {
+            "n" => Some(Edit(super::Edit::Folder)),
+            #[cfg(target_os = "macos")]
+            "g" => Some(Edit(super::Edit::Address)),
+            #[cfg(windows)]
+            "c" => Some(CopyPath),
+            #[cfg(windows)]
+            "2" => Some(View(super::View::Grid)),
+            #[cfg(windows)]
+            "3" => Some(View(super::View::Columns)),
+            #[cfg(windows)]
+            "6" => Some(View(super::View::List)),
+            _ => None,
+        };
+    }
+    if m.alt && !m.shift && !m.control {
+        #[cfg(target_os = "macos")]
+        if m.platform {
+            return match key {
+                "v" => Some(MovePaste),
+                "c" => Some(CopyPath),
+                _ => None,
+            };
+        }
+        #[cfg(windows)]
+        if !m.platform {
+            return match key {
+                "enter" => Some(Info),
+                "up" => Some(Up),
+                "d" => Some(Edit(super::Edit::Address)),
+                _ => None,
+            };
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -106,7 +106,15 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
                 cx.notify();
             });
             draw(window, cx);
-            key("delete", window, cx);
+            key(
+                if cfg!(windows) {
+                    "delete"
+                } else {
+                    "cmd-backspace"
+                },
+                window,
+                cx,
+            );
         })
         .unwrap();
     wait_for!(cx, view, |v| !matches!(v.panel, Panel::Loading(..)));

@@ -4,12 +4,27 @@ use super::*;
 use crate::browser::Entry;
 use gpui::{
     Div, ExternalDragPayload, ExternalPaths, FileDragPaths, Role, Stateful, TestSupportExt,
-    uniform_list,
+    component::Sizable, uniform_list,
 };
 use std::{
     cell::{OnceCell, RefCell},
     rc::Rc,
 };
+
+// A second click on a selected name may still be the start of a double
+// click. Defer editing for the system interval so opening always wins.
+pub(super) fn rename_delay() -> Duration {
+    #[cfg(target_os = "macos")]
+    {
+        Duration::from_secs_f64(objc2_app_kit::NSEvent::doubleClickInterval())
+    }
+    #[cfg(windows)]
+    {
+        Duration::from_millis(
+            unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() }.into(),
+        )
+    }
+}
 
 type Items = Vec<(PathBuf, bool)>;
 #[derive(Default)]
@@ -239,11 +254,34 @@ impl Files {
         }
     }
 
+    pub(super) fn finish_reveal(&mut self, side: usize, window: &Window) {
+        if let Some(result) = self.browser.finish_reveal(side) {
+            match result {
+                Ok(index) => {
+                    if let Some(y) = self.restore_offsets[side].take() {
+                        self.scroll[side]
+                            .0
+                            .borrow()
+                            .base_handle
+                            .set_offset(point(px(0.), px(y)));
+                    }
+                    self.scroll[side].scroll_to_item(
+                        index / self.columns(side, window),
+                        ScrollStrategy::Nearest,
+                    );
+                }
+                Err(path) => {
+                    self.message = format!("未找到「{}」，文件可能已移动或被隐藏。", name(&path))
+                }
+            }
+        }
+    }
+
     pub(super) fn grid_columns(&self, window: &Window) -> usize {
         self.columns(self.browser.active_pane, window)
     }
 
-    fn columns(&self, side: usize, window: &Window) -> usize {
+    pub(super) fn columns(&self, side: usize, window: &Window) -> usize {
         if self.view(side) != View::Grid {
             return 1;
         }
@@ -294,14 +332,27 @@ impl Files {
         if paths.is_empty() || !matches!(self.panel, Panel::None) {
             return;
         }
+        if self
+            .hover_drag
+            .take()
+            .is_some_and(|d| d.original.iter().any(Option::is_some))
+        {
+            self.save();
+        }
         if !copy && paths.iter().any(|p| p.parent() == Some(&target)) {
             self.message = "文件已在该目录中".into();
         } else {
-            self.submitted(if copy {
-                self.engine.copy(paths, target)
-            } else {
-                self.engine.move_items(paths, target)
-            });
+            let side = (0..=usize::from(self.browser.split))
+                .find(|&s| self.browser.tab(s).path == target)
+                .unwrap_or(self.browser.active_pane);
+            self.submitted_to(
+                side,
+                if copy {
+                    self.engine.copy(paths, target)
+                } else {
+                    self.engine.move_items(paths, target)
+                },
+            );
         }
         cx.stop_propagation();
         cx.notify();
@@ -374,6 +425,25 @@ impl Files {
             })
     }
 
+    fn defer_rename(&mut self, side: usize, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(rename_delay());
+        self.pending_rename = Some(cx.spawn_in(w, async move |this, cx| {
+            timer.await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                if this.focus.is_focused(w)
+                    && matches!(this.panel, Panel::None)
+                    && this.browser.active_pane == side
+                    && this
+                        .browser
+                        .single_entry(side)
+                        .is_some_and(|entry| entry.path == path)
+                {
+                    this.act(Action::Rename, w, cx);
+                }
+            });
+        }));
+    }
+
     fn file(
         &self,
         side: usize,
@@ -383,7 +453,7 @@ impl Files {
     ) -> Stateful<Div> {
         let p = colors(cx);
         let tab = self.browser.tab(side);
-        let selected = tab.selected.contains(&item.path);
+        let selected = self.marquee_selected(side, index, tab.selected.contains(&item.path));
         let grid = self.view(side) == View::Grid;
         let detailed = self.view(side) == View::List;
         use super::thumbnails::ArtSize;
@@ -404,15 +474,93 @@ impl Files {
             .flatten()
             .filter_map(|i| entries.get(i))
             .map(|e| e.name.as_str());
-        let label = names::display_name(&item.name, neighbors, grid);
+        let active = side == self.browser.active_pane;
+        let editing = active
+            && matches!(&self.panel, Panel::Editor(Edit::Rename(file)) if *file == item.path);
+        let label_area = row()
+            .min_w_0()
+            .when(!grid, |el| el.flex_1())
+            .when(grid, |el| el.w_full().justify_center());
+        let label_area = if editing {
+            label_area
+                .id("inline-rename")
+                .bg(p.surface)
+                .rounded(p.radius)
+                .text_color(p.text)
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down_out(cx.listener(|this, ev: &gpui::MouseDownEvent, w, cx| {
+                    if ev.button == MouseButton::Left
+                        && let Panel::Editor(edit @ Edit::Rename(_)) = &this.panel
+                    {
+                        let value = this.input.read(cx).value().to_string();
+                        if value.is_empty() {
+                            this.dismiss(w, cx);
+                        } else {
+                            this.submit(edit.clone(), value, w, cx);
+                        }
+                    }
+                }))
+                .child(
+                    Input::new(&self.input)
+                        .small()
+                        .h(px(24.))
+                        .aria_label("重命名"),
+                )
+                .test_support()
+                .into_any_element()
+        } else {
+            let label = names::display_name(&item.name, neighbors, grid);
+            let editable =
+                selected && active && tab.selected.len() == 1 && matches!(self.panel, Panel::None);
+            let text = div()
+                .id((
+                    if side == 0 {
+                        "left-label"
+                    } else {
+                        "right-label"
+                    },
+                    index,
+                ))
+                .min_w_0()
+                .max_w_full()
+                .truncate()
+                .text_ellipsis_middle()
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                .when(grid, |el| el.text_center())
+                .when(editable, |el| {
+                    let name_path = item.path.clone();
+                    el.on_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
+                        if matches!(ev, ClickEvent::Mouse(_))
+                            && ev.standard_click()
+                            && ev.click_count() == 1
+                            && ev.modifiers() == gpui::Modifiers::default()
+                            && this.focus.is_focused(w)
+                            && this
+                                .browser
+                                .single_entry(side)
+                                .is_some_and(|entry| entry.path == name_path)
+                        {
+                            this.defer_rename(side, name_path.clone(), w, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                })
+                .child(label)
+                .test_support();
+            label_area.child(text).into_any_element()
+        };
         let element = div()
             .relative()
             .id(gpui::ElementId::Path(item.path.as_path().into()))
             .role(Role::ListItem)
             .aria_label(item.name.clone())
             .aria_selected(selected)
-            .tooltip(move |w, cx| {
-                gpui::component::tooltip::Tooltip::new(full_name.clone()).build(w, cx)
+            .when(crate::clipboard::dimmed(&item.path), |el| el.opacity(0.48))
+            .when(!editing, |el| {
+                el.tooltip(move |w, cx| {
+                    gpui::component::tooltip::Tooltip::new(full_name.clone()).build(w, cx)
+                })
             })
             .flex()
             .items_center()
@@ -445,6 +593,15 @@ impl Files {
                 this.focus.focus(w, cx);
                 this.focus_pane(side);
                 let m = ev.modifiers();
+                if ev.click_count() == 2
+                    && is_dir
+                    && (if cfg!(windows) { m.control } else { m.platform })
+                {
+                    this.navigate(side, |b| b.new_tab(side, click_path.clone()));
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 this.browser.select(
                     side,
                     index,
@@ -465,49 +622,39 @@ impl Files {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &gpui::MouseDownEvent, w, cx| {
-                    let Some(index) = this.resolve_row(side, index, &path) else {
-                        return;
-                    };
-                    this.focus_pane(side);
-                    if !this.browser.tab(side).selected.contains(&path) {
-                        this.browser.select(side, index, false, false);
-                    }
-                    this.open_commands(Some(ev.position), w, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(self.item_art(
-                item,
-                if grid {
-                    ArtSize::Grid(tab.grid_size)
-                } else if compact {
-                    ArtSize::Compact
-                } else {
-                    ArtSize::Row
-                },
-                cx,
-            ))
+            .on_any_mouse_down(cx.listener(move |this, ev: &gpui::MouseDownEvent, w, cx| {
+                if ev.button != MouseButton::Right
+                    && !(cfg!(target_os = "macos")
+                        && ev.button == MouseButton::Left
+                        && ev.modifiers.control)
+                {
+                    return;
+                }
+                let Some(index) = this.resolve_row(side, index, &path) else {
+                    return;
+                };
+                this.focus_pane(side);
+                if !this.browser.tab(side).selected.contains(&path) {
+                    this.browser.select(side, index, false, false);
+                }
+                this.open_commands(Some(ev.position), w, cx);
+                cx.stop_propagation();
+            }))
             .child(
-                div()
-                    .id((
-                        if side == 0 {
-                            "left-label"
-                        } else {
-                            "right-label"
-                        },
-                        index,
-                    ))
-                    .test_support()
-                    .min_w_0()
-                    .truncate()
-                    .text_ellipsis_middle()
-                    .when(!grid, |el| el.flex_1())
-                    .when(grid, |el| el.w_full().text_center())
-                    .child(label),
+                self.item_art(
+                    item,
+                    if grid {
+                        ArtSize::Grid(tab.grid_size)
+                    } else if compact {
+                        ArtSize::Compact
+                    } else {
+                        ArtSize::Row
+                    },
+                    cx,
+                )
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default()),
             )
+            .child(label_area)
             .when_some(tag_dots, |el, dots| {
                 el.child(dots.when(grid, |el| el.absolute().top_1().right_1()))
             })
@@ -553,6 +700,7 @@ impl Files {
                         p,
                     )
                     .when(grid, |el| el.absolute().top_0().left_0())
+                    .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.reveal_path(&path);
                         cx.stop_propagation();
@@ -607,6 +755,9 @@ impl Files {
             .when(is_dir && self.view(side) == View::Columns, |el| {
                 el.child(icon("chevron-right", 14., p.muted))
             });
+        if editing {
+            return element;
+        }
         let element = self.draggable(element, side, None, item, cx);
         if is_dir {
             self.drop_target(element, item.path.clone(), cx)
@@ -700,18 +851,29 @@ impl Files {
             .flex_1()
             .px(px(12.))
             .overflow_hidden()
-            .on_scroll(cx.listener(move |this, _, _, _| {
-                this.restore_offsets[side] = None;
-            }))
             .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &gpui::MouseDownEvent, w, cx| {
-                    this.focus_pane(side);
-                    this.browser.clear_selection(side);
-                    this.open_commands(Some(ev.position), w, cx);
-                    cx.stop_propagation();
+                MouseButton::Left,
+                cx.listener(move |this, ev, w, cx| {
+                    this.begin_marquee(side, ev, w, cx);
                 }),
             )
+            .on_scroll(cx.listener(move |this, _, _, _| {
+                this.pending_rename = None;
+                this.restore_offsets[side] = None;
+            }))
+            .on_any_mouse_down(cx.listener(move |this, ev: &gpui::MouseDownEvent, w, cx| {
+                if ev.button != MouseButton::Right
+                    && !(cfg!(target_os = "macos")
+                        && ev.button == MouseButton::Left
+                        && ev.modifiers.control)
+                {
+                    return;
+                }
+                this.focus_pane(side);
+                this.browser.clear_selection(side);
+                this.open_commands(Some(ev.position), w, cx);
+                cx.stop_propagation();
+            }))
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.focus_pane(side);
                 this.focus.focus(w, cx);
@@ -831,6 +993,84 @@ impl Files {
                 .h_full()
                 .flex_1()
                 .child(self.header(side, cx))
+                .when(
+                    side == self.browser.active_pane
+                        && matches!(
+                            self.panel,
+                            Panel::Editor(Edit::Folder | Edit::File | Edit::Group(_))
+                        ),
+                    |el| {
+                        let p = colors(cx);
+                        let file = matches!(self.panel, Panel::Editor(Edit::File));
+                        let mut line =
+                            row()
+                                .id("inline-create")
+                                .mx(px(12.))
+                                .h(px(36.))
+                                .px_2()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .rounded(p.radius)
+                                .bg(p.selected)
+                                .on_mouse_down_out(cx.listener(
+                                    |this, ev: &gpui::MouseDownEvent, w, cx| {
+                                        if ev.button == MouseButton::Left
+                                            && matches!(
+                                                this.panel,
+                                                Panel::Editor(
+                                                    Edit::Folder | Edit::File | Edit::Group(_)
+                                                )
+                                            )
+                                        {
+                                            this.dismiss(w, cx);
+                                        }
+                                    },
+                                ))
+                                .child(icon(
+                                    if file { "file-plus" } else { "folder-plus" },
+                                    18.,
+                                    p.accent,
+                                ))
+                                .child(div().min_w_0().flex_1().child(
+                                    Input::new(&self.input).small().h(px(26.)).aria_label(
+                                        if file {
+                                            "新建文件"
+                                        } else {
+                                            "新建文件夹"
+                                        },
+                                    ),
+                                ));
+                        if let Panel::Editor(Edit::Group(paths)) = &self.panel {
+                            line = line.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(format!("移入 {} 项", paths.len())),
+                            );
+                        }
+                        el.child(
+                            line.child(
+                                glyph("confirm-create", "check", "确定 · Enter", p).on_click(
+                                    cx.listener(|this, _, w, cx| {
+                                        if let Panel::Editor(edit) = &this.panel {
+                                            this.submit(
+                                                edit.clone(),
+                                                this.input.read(cx).value().to_string(),
+                                                w,
+                                                cx,
+                                            );
+                                        }
+                                    }),
+                                ),
+                            )
+                            .child(
+                                glyph("cancel-create", "x", "取消 · Esc", p)
+                                    .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))),
+                            )
+                            .test_support(),
+                        )
+                    },
+                )
                 .child(self.list(side, window, cx)),
         );
         if self.browser.column(2 * side + 1).path.is_some() {
@@ -839,6 +1079,114 @@ impl Files {
             area = area.child(self.file_column(side, window, cx));
         }
         area
+    }
+}
+
+// The source drag already owns a frozen list of paths. Browsing under it
+// must never replace the original selection or persist a cancelled visit.
+pub(super) struct HoverDrag {
+    pointer: gpui::Point<gpui::Pixels>,
+    source: Option<Drag>,
+    candidate: Option<(usize, PathBuf, std::time::Instant)>,
+    original: [Option<crate::browser::Tab>; 2],
+    focus: usize,
+    entered_at: Option<gpui::Point<gpui::Pixels>>,
+}
+
+impl Files {
+    pub(super) fn track_drag(&mut self, pointer: gpui::Point<gpui::Pixels>, source: Option<Drag>) {
+        let state = self.hover_drag.get_or_insert_with(|| HoverDrag {
+            pointer,
+            source,
+            candidate: None,
+            original: Default::default(),
+            focus: self.browser.active_pane,
+            entered_at: None,
+        });
+        state.pointer = pointer;
+    }
+
+    pub(super) fn update_drag_hover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut hover) = self.hover_drag.take() else {
+            return;
+        };
+        if !cx.has_active_drag() || !matches!(self.panel, Panel::None) {
+            for (side, tab) in hover.original.into_iter().enumerate() {
+                if let Some(tab) = tab {
+                    self.restore_offsets[side] = Some(tab.scroll);
+                    self.browser.restore_hover(side, tab);
+                }
+            }
+            self.browser.focus(hover.focus);
+            return;
+        }
+        let pos = hover.pointer;
+        let mut candidate = None;
+        for side in 0..=usize::from(self.browser.split) {
+            let state = self.scroll[side].0.borrow();
+            let scroll = &state.base_handle;
+            let b = scroll.bounds();
+            let entries = self.browser.entries(side);
+            if !b.contains(&pos) || entries.is_empty() || b.is_empty() {
+                continue;
+            }
+            let Some(layout) = state.last_item_size else {
+                continue;
+            };
+            let offset = scroll.offset();
+            let rate = |distance: gpui::Pixels| ((32. - f32::from(distance)) / 32.).clamp(0., 1.);
+            let speed = 14. * (rate(pos.y - b.top()) - rate(b.bottom() - pos.y));
+            let y = (offset.y + px(speed)).clamp(-scroll.max_offset().y, px(0.));
+            if y != offset.y {
+                self.restore_offsets[side] = None;
+                scroll.set_offset(point(offset.x, y));
+                window.request_animation_frame();
+                break;
+            }
+            // Don't drill down through an arbitrary chain of folders while
+            // the pointer is stationary after entering the first one.
+            if hover.entered_at.is_some_and(|p| (pos - p).magnitude() < 5.) {
+                break;
+            }
+            hover.entered_at = None;
+            let cols = self.columns(side, window);
+            let h = f32::from(layout.contents.height) / entries.len().div_ceil(cols) as f32;
+            let r = (f32::from(pos.y - b.top() - offset.y) / h) as usize;
+            let c = (f32::from(pos.x - b.left()) * cols as f32 / f32::from(b.size.width)) as usize;
+            if c < cols
+                && let Some(entry) = entries.get(r * cols + c)
+                && entry.navigable()
+                && !entry.is_link
+                && hover
+                    .source
+                    .as_ref()
+                    .is_none_or(|d| d.destination(&entry.path) != DirectoryHint::InsideSelection)
+            {
+                candidate = Some((side, entry.path.clone()));
+            }
+            break;
+        }
+        if let Some((side, path)) = candidate {
+            let since = hover
+                .candidate
+                .take()
+                .filter(|(s, p, _)| *s == side && *p == path)
+                .map_or_else(std::time::Instant::now, |(_, _, t)| t);
+            if since.elapsed() >= Duration::from_millis(700) {
+                self.browser.tab_mut(side).scroll =
+                    self.scroll[side].0.borrow().base_handle.offset().y.into();
+                hover.original[side].get_or_insert_with(|| self.browser.tab(side).clone());
+                self.browser.go(side, path);
+                self.restore_offsets[side] = Some(0.);
+                hover.entered_at = Some(pos);
+            } else {
+                hover.candidate = Some((side, path, since));
+                window.request_animation_frame();
+            }
+        } else {
+            hover.candidate = None;
+        }
+        self.hover_drag = Some(hover);
     }
 }
 

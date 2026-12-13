@@ -1,6 +1,6 @@
 # Filepace
 
-[English](README.en.md) · [下载](https://github.com/zhaoguhong/filepace/releases) · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
+[English](README.en.md) · [下载](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2) · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
 
 Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可以在左栏挑照片，在右栏打开归档目录，按空格预览，再把选中的照片复制过去。两栏各自保留标签页、选区和筛选条件。
 
@@ -11,25 +11,34 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 ## 安装与升级
 
-当前分支为 **0.20.0-rc.1 原生候选版**，用 Rust 和 GPUI 构建，运行时无需 WebView。请在 [GitHub Releases](https://github.com/zhaoguhong/filepace/releases) 核对版本和 SHA-256 校验值。若尚无对应平台的原生安装包，可[从源码运行](#从源码运行)。
+[**0.20.0-rc.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2) 是原生候选版，需手动安装。它用 Rust 和 GPUI 构建，运行时无需 WebView。稳定版仍是 [0.14.0](https://github.com/zhaoguhong/filepace/releases/tag/v0.14.0)。
 
-| 平台 | 安装方式 |
+| 下载安装包 | 安装方式 |
 | --- | --- |
-| macOS · Apple Silicon | 打开 `_aarch64.dmg`，将 Filepace 拖入「应用程序」。预览包使用本地签名，未经 Apple 公证。 |
-| Windows · x64 | 运行 `_x64-setup.exe`，安装到当前用户目录。需要 Direct3D 11。[安装与卸载](docs/windows-installation.md) |
+| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0-rc.2/Filepace_0.20.0-rc.2_aarch64.dmg) | 打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。 |
+| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0-rc.2/Filepace_0.20.0-rc.2_x64-setup.exe) | 运行安装程序，安装到当前用户目录。需要 Direct3D 11。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md) |
 
-从 [v0.14.0](https://github.com/zhaoguhong/filepace/releases/tag/v0.14.0) 升级时，请先退出旧版。原生版使用独立配置，不会自动导入旧版 WebView 的设置。要保留旧设置的副本，可使用[独立备份工具](migration/README.md)。
+安装前请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2)，等文件任务完成后退出旧版。从 0.14.0 升级时，原生版会使用独立配置。你可以用[独立备份工具](migration/README.md)保存旧版 WebView 设置，原生版暂不支持导入。
+
+## 这个候选版有哪些变化
+
+- **框选和整理文件**　从空白处拖动框选多个项目，右键选「用所选项目新建文件夹」，就能把它们一起移入新目录。要给单个文件改名，选中后稍等一下，再点文件名即可。
+- **[内置终端](docs/guide.md#终端)**　按 <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> 在当前目录打开终端。每个标签页有独立会话，收起面板后命令继续运行。
+- **大目录和小文件复制**　选中大量文件后切换名称排序更快。复制许多小文件时，Filepace 会分批处理，减少等待时间。
 
 ## 常用操作
 
 | 操作 | macOS | Windows |
 | --- | --- | --- |
-| 切换双栏，切换焦点 | F6，Tab | F6，Tab |
+| 切换单栏和双栏 | F6 | F6 |
+| 在两栏间切换焦点 | Tab | Tab |
 | 预览文件 | 空格 | 空格 |
 | 筛选当前列表 | `/` | `/` |
 | 搜索当前目录及子目录 | ⌘F | Ctrl+F |
-| 重命名或批量改名 | F2 | F2 |
+| 打开选中项 | ⌘O 或 ⌘↓ | Enter |
+| 重命名或批量改名 | Return 或 F2 | F2 |
 | 查找操作和快捷键 | ⌘K | Ctrl+K |
+| [显示或收起内置终端](docs/guide.md#终端) | <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> | <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> |
 | 打开文件助手 | ⌘J | Ctrl+J |
 
 **在 Filepace 的目录列、分栏和窗口之间拖放默认移动。** 要复制，请在松开鼠标时按住 macOS 的 Option 或 Windows 的 Ctrl。从其他应用拖入目录默认复制。
@@ -47,7 +56,7 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 例如，按 **⌘J / Ctrl+J** 输入“找出上个月修改、超过 100 MiB 的视频”，核对日期、类型和大小后再搜索。选中文件还可以预览改名或分组建议。实际改名和移动都需要确认。
 
-发送前点「发送范围」查看清单和历史。每次附上选区时，最多列出前 20 项的名称和属性，不附文件正文或完整路径。第三方工具可能联网、保存记录并消耗额度。[了解发送范围和权限](docs/guide.md#ai-助手)
+发送前点「发送范围」查看清单和历史。每次附上选区时，最多列出前 20 项的名称和属性，不附文件正文或完整路径。第三方工具可能联网、保存记录并消耗额度。ACP 助手可以使用自身的系统权限，请只选择可信的程序。[了解发送范围和权限](docs/guide.md#ai-助手)
 
 ## 从源码运行
 

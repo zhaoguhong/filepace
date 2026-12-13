@@ -239,7 +239,16 @@ pub(super) async fn check(
             w.click("return-results", cx);
             assert!(matches!(&view.read(cx).panel,Panel::Duplicates(d) if d.verified()));
             view.update(cx, |this, cx| this.toggle_chat(w, cx));
-            key("escape", w, cx);
+            draw(w, cx);
+            w.click(("reveal-row", 0usize), cx);
+            draw(w, cx);
+            let files = view.read(cx);
+            assert!(matches!(files.panel, Panel::None));
+            let selected = files
+                .browser
+                .single_entry(files.browser.active_pane)
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(&selected.path).unwrap(), "新增说明");
         })
         .unwrap();
     handle

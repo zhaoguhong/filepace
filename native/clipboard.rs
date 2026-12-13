@@ -9,6 +9,7 @@ use std::{cell::RefCell, path::PathBuf};
 struct Intent {
     revision: Option<u64>,
     cut: Option<CutSelection>,
+    dimmed: std::collections::HashSet<PathBuf>,
 }
 
 thread_local! {
@@ -24,6 +25,20 @@ pub fn revision() -> u64 {
 pub fn revision() -> u64 {
     // SAFETY: This reads the current window station's clipboard sequence.
     unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() as u64 }
+}
+
+pub fn has_cut() -> bool {
+    INTENT.with_borrow(|i| i.cut.is_some())
+}
+pub fn expire(stamp: u64) {
+    INTENT.with_borrow_mut(|i| {
+        if i.revision != Some(stamp) {
+            *i = Intent::default()
+        }
+    });
+}
+pub fn dimmed(path: &std::path::Path) -> bool {
+    INTENT.with_borrow(|i| i.cut.is_some() && i.dimmed.contains(path))
 }
 
 impl Intent {
@@ -48,12 +63,16 @@ impl Intent {
             }
             // Consume on submission so a second window cannot race the first.
             // A failed or partially completed move requires a fresh selection.
+            self.dimmed = Default::default();
             return engine.move_cut(self.cut.take().unwrap(), destination);
         }
         *self = Self::default();
         if external_move {
-            // Explorer cuts carry no Filepace snapshot. Honour the current
-            // drop effect once, and never re-use it for a new file at that path.
+            if paths.iter().any(|p| p.parent() == Some(&destination)) {
+                return Err("文件已在该目录中，请选择其他目标文件夹".into());
+            }
+            // An Explorer cut or explicit macOS move-paste is one-use.
+            // Never move a replacement at the same path on a second paste.
             self.revision = Some(revision);
             engine.move_items(paths, destination)
         } else {
@@ -75,6 +94,7 @@ pub fn cut(selection: CutSelection, expected: u64) -> Result<(), String> {
     let stamp = publish(selection.paths(), true)?;
     INTENT.set(Intent {
         revision: Some(stamp),
+        dimmed: selection.paths().iter().cloned().collect(),
         cut: Some(selection),
     });
     Ok(())
@@ -119,7 +139,7 @@ fn publish(paths: &[PathBuf], cut: bool) -> Result<u64, String> {
     Ok(stamp)
 }
 
-pub fn paste(engine: &Engine, destination: PathBuf) -> Result<String, String> {
+pub fn paste(engine: &Engine, destination: PathBuf, force_move: bool) -> Result<String, String> {
     let clipboard = ClipboardContext::new().map_err(|e| e.to_string())?;
     let stamp = revision();
     let files = clipboard.get_files().map_err(|_| "剪贴板中没有文件")?;
@@ -127,9 +147,10 @@ pub fn paste(engine: &Engine, destination: PathBuf) -> Result<String, String> {
         return Err("剪贴板中没有文件".into());
     }
     #[cfg(target_os = "macos")]
-    let external_move = false;
+    let external_move = force_move;
     #[cfg(windows)]
     let external_move = {
+        debug_assert!(!force_move);
         if stamp == 0 {
             return Err("无法确认剪贴板状态，请重试".into());
         }
@@ -176,6 +197,7 @@ mod tests {
             } else {
                 Intent {
                     revision: Some(4),
+                    dimmed: Default::default(),
                     cut: Some(CutSelection::capture(paths.clone(), &false.into()).unwrap()),
                 }
             };

@@ -170,21 +170,26 @@ impl Comparison {
         if roots[0].path == roots[1].path {
             return Err("两栏指向同一目录，请在其中一栏打开另一个文件夹".into());
         }
-        let mut entries = BTreeMap::<OsString, [Option<Item>; 2]>::new();
+        // Keep only the name and presence bits until we emit each result.
+        // Snapshots and metadata then live solely in the final row buffer.
+        let mut entries = BTreeMap::<OsString, [bool; 2]>::new();
         for (side, root) in roots.iter().enumerate() {
             for entry in fs::read_dir(&root.path)
                 .map_err(|e| format!("无法读取 {}：{e}", root.path.display()))?
             {
                 check(cancel)?;
                 let entry = entry.map_err(|e| e.to_string())?;
-                entries.entry(entry.file_name()).or_default()[side] = Some(inspect(&entry.path()));
+                entries.entry(entry.file_name()).or_default()[side] = true;
             }
         }
         let mut rows = Vec::with_capacity(entries.len());
         let mut scratch = vec![0; if content { 256 * 1024 } else { 0 }];
         use DifferenceKind::*;
-        for (name, sides) in entries {
+        for (name, present) in entries {
             check(cancel)?;
+            let sides = std::array::from_fn(|side| {
+                present[side].then(|| inspect(&roots[side].path.join(&name)))
+            });
             let kind = match &sides {
                 _ if sides.iter().flatten().any(|item| item.snapshot.is_none())
                     || name.to_str().is_none() =>

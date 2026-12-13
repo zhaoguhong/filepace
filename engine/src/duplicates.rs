@@ -133,7 +133,9 @@ impl DuplicateGroups {
             }
             for mut files in hashes.into_values().filter(|v| v.len() > 1) {
                 let count = files.len();
-                if by_content {
+                // hash_file already opened each empty file and verified its
+                // length. Recheck its snapshot below without reopening pairs.
+                if by_content && size != 0 {
                     verify(&mut files, size, cancel, &mut buffer)?;
                 } else {
                     files.retain(|file| file.snapshot.matches(&file.path));

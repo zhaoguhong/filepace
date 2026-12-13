@@ -575,7 +575,7 @@ impl Files {
         let list = sections(&app, &self.tag_names);
         let target = self.sidebar_popup_target(window, cx);
         let heading = row()
-            .h(px(54.))
+            .h(px(TOOLBAR_HEIGHT))
             .pl(px(1.))
             .pr_1()
             .gap(px(3.))
@@ -622,7 +622,7 @@ impl Files {
         let add = shortcut("footer:new-group");
         // Reserve room for the standard colors even when a long list of
         // bookmarks would push the tag section below the fold.
-        let mut height = 54. + 9. + 8.;
+        let mut height = TOOLBAR_HEIGHT + 9. + 8.;
         if add.is_some() {
             height += 34.;
         }

@@ -102,7 +102,7 @@ fn moved_file_changes(journal: &[Change]) -> Vec<FileChange> {
     journal
         .iter()
         .filter_map(|change| match change {
-            Change::Moved { from, to, .. } | Change::RemovedDirectory { from, to } => {
+            Change::Moved { from, to, .. } | Change::RemovedDirectory { from, to, .. } => {
                 Some(FileChange {
                     from: strpath(from),
                     to: Some(strpath(to)),
@@ -122,6 +122,8 @@ pub struct Task {
     pub kind: String,
     pub status: String,
     pub current: String,
+    /// First committed top-level result, never a staging path.
+    pub output: Option<PathBuf>,
     pub phase: String,
     pub completed: u64,
     pub skipped: u64,
@@ -162,6 +164,7 @@ struct TaskState {
     kind: String,
     status: String,
     current: String,
+    output: Option<PathBuf>,
     phase: String,
     completed: u64,
     skipped: u64,
@@ -192,6 +195,7 @@ impl TaskState {
             kind: self.kind.clone(),
             status: self.status.clone(),
             current: self.current.clone(),
+            output: self.output.clone(),
             phase: self.phase.clone(),
             completed: self.completed,
             skipped: self.skipped,
@@ -538,6 +542,7 @@ struct Retry {
 }
 
 struct TransferPlan {
+    new_folder: Option<Change>,
     folder: Option<Directory>,
     items: Vec<(Source, Option<PathBuf>)>,
     reviewed: Option<HashMap<PathBuf, Option<Snapshot>>>,
@@ -645,6 +650,7 @@ fn plan_transfer(
         }
     }
     Ok(TransferPlan {
+        new_folder: None,
         folder,
         items,
         reviewed: None,
@@ -659,6 +665,7 @@ fn execute_transfer_plan(
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
     let TransferPlan {
+        new_folder,
         items,
         folder,
         reviewed,
@@ -675,10 +682,23 @@ fn execute_transfer_plan(
         });
     }
     let mut operation = Transfer::new(state, id, kind == "move");
+    operation.journal.extend(new_folder);
     operation.set_checkpoint(checkpoint);
-    for (source, target) in items {
+    const BATCH_SIZE: usize = 64;
+    for (index, (source, target)) in items.iter().enumerate() {
         if operation.checkpoint().is_err() {
             break;
+        }
+        if index % BATCH_SIZE == 0 && kind == "copy" && reviewed.is_none() {
+            if let Some(parent) = &folder {
+                operation.finish_batch()?;
+                operation
+                    .begin_batch(&items[index..items.len().min(index + BATCH_SIZE)], parent)?;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if index % transfer::FLUSH_GROUP == 0 {
+            operation.prepare_copies(&items[index..]);
         }
         let path = strpath(&source.path);
         update(state, id, |task| task.current = path.clone());
@@ -688,17 +708,17 @@ fn execute_transfer_plan(
             (Some(target), Some(folder)) if reviewed.is_some() => {
                 let expected = reviewed
                     .as_ref()
-                    .and_then(|map| map.get(&target))
+                    .and_then(|map| map.get(target))
                     .ok_or("未核对的复制目标")?;
-                operation.copy_reviewed(&source, &target, folder, expected.as_ref())
+                operation.copy_reviewed(source, target, folder, expected.as_ref())
             }
-            (Some(target), Some(folder)) if kind == "copy" && target == source.path => {
-                operation.duplicate(&source, folder)
+            (Some(target), Some(folder)) if kind == "copy" && target == &source.path => {
+                operation.duplicate(source, folder)
             }
-            (Some(target), Some(folder)) => operation.run(&source, &target, folder).map(|_| ()),
+            (Some(target), Some(folder)) => operation.run(source, target, folder).map(|_| ()),
             (None, None) if kind == "copy" => Directory::parent(&source.path)
                 .map_err(|e| e.to_string())
-                .and_then(|parent| operation.duplicate(&source, &parent)),
+                .and_then(|parent| operation.duplicate(source, &parent)),
             (None, None) if kind == "trash" => fs_safety::ensure_mutation_path(&source.path)
                 .and_then(|_| source.check())
                 .and_then(|_| trash_item(state, &source.path, &source.path))
@@ -718,10 +738,10 @@ fn execute_transfer_plan(
             let retry = folder
                 .as_ref()
                 .filter(|_| {
-                    regular_transfer && !cancelled(state, id) && operation.retryable_file(&source)
+                    regular_transfer && !cancelled(state, id) && operation.retryable_file(source)
                 })
                 .map(|destination| Retry {
-                    source,
+                    source: source.clone(),
                     destination: destination.clone(),
                 });
             update(state, id, |task| {
@@ -732,6 +752,7 @@ fn execute_transfer_plan(
             });
         }
     }
+    operation.finish_batch()?;
     operation.flush_changes();
     undo::record(state, "撤销移动", operation.journal);
     Ok(())
@@ -958,8 +979,20 @@ impl Engine {
         if tasks.values().any(|task| is_active(&task.status)) {
             return false;
         }
-        self.0.closing.store(true, Ordering::Relaxed);
-        true
+        !self.0.closing.swap(true, Ordering::Relaxed)
+    }
+
+    /// Reserve shutdown while handing control to an external installer.
+    /// A failed handoff must leave the current workspace usable.
+    pub fn close_with(&self, handoff: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        if !self.try_close() {
+            return Err("文件任务尚未结束，请先完成或取消任务".into());
+        }
+        let result = handoff();
+        if result.is_err() {
+            self.0.closing.store(false, Ordering::Relaxed);
+        }
+        result
     }
 
     fn register(&self, kind: &str, current: String) -> Result<String, String> {
@@ -1303,22 +1336,83 @@ impl Engine {
 
     fn create(&self, parent: PathBuf, name: String, directory: bool) -> Result<String, String> {
         valid_name(&name)?;
-        self.submit(
+        self.prepare(
             if directory { "mkdir" } else { "create" },
             strpath(&parent.join(&name)),
-            Box::new(move |state, id, _| {
-                let target = canonical(&parent)?.join(name);
+            move |_, _| {
+                let folder = Directory::at(&canonical(&parent)?).map_err(|e| e.to_string())?;
+                let target = folder.path.join(name);
                 fs_safety::ensure_mutation_path(&target)?;
-                check_cancelled(state, id)?;
-                if directory {
-                    fs::create_dir(target).map_err(name_error)?;
-                } else {
-                    fs::File::create_new(target).map_err(name_error)?;
-                }
-                update(state, id, |task| task.completed = 1);
-                Ok(())
-            }),
+                Ok(Box::new(move |state, id, _| {
+                    folder.check()?;
+                    fs_safety::check_ancestors(&target).map_err(|e| e.to_string())?;
+                    fs_safety::ensure_mutation_path(&target)?;
+                    check_cancelled(state, id)?;
+                    if directory {
+                        fs::create_dir(&target).map_err(name_error)?;
+                    } else {
+                        fs::File::create_new(&target).map_err(name_error)?;
+                    }
+                    update(state, id, |task| {
+                        task.completed = 1;
+                        task.output = Some(target);
+                    });
+                    Ok(())
+                }))
+            },
         )
+    }
+
+    /// Create an exclusive sibling folder, then reuse the move journal so
+    /// undo restores the sources before attempting to remove the empty folder.
+    pub fn group_in_folder(
+        &self,
+        parent: PathBuf,
+        sources: Vec<PathBuf>,
+        name: String,
+    ) -> Result<String, String> {
+        valid_name(&name)?;
+        if sources.len() < 2 {
+            return Err("请至少选择两项".into());
+        }
+        self.prepare("move", strpath(&parent.join(&name)), move |state, id| {
+            let base = Directory::at(&canonical(&parent)?).map_err(|e| e.to_string())?;
+            let folder = base.path.join(name);
+            fs_safety::ensure_mutation_path(&folder)?;
+            let mut plan = plan_transfer(&sources, None, false, &|| check_cancelled(state, id))?;
+            if plan.items.len() < 2 {
+                return Err("请至少选择两项".into());
+            }
+            for (src, to) in &mut plan.items {
+                if src.path.parent() != Some(base.path.as_path()) {
+                    return Err("请在同一目录内选择项目".into());
+                }
+                let target = folder.join(src.path.file_name().ok_or("无效文件名")?);
+                fs_safety::ensure_mutation_path(&target)?;
+                *to = Some(target);
+            }
+            Ok(Box::new(move |state, id, execution| {
+                for (source, _) in &plan.items {
+                    execution.checkpoint(id)?;
+                    source.check_transferable()?;
+                }
+                base.check()?;
+                fs_safety::check_ancestors(&folder).map_err(|e| e.to_string())?;
+                fs_safety::ensure_mutation_path(&folder)?;
+                execution.checkpoint(id)?;
+                fs::create_dir(&folder).map_err(name_error)?;
+                let dest = Directory::at(&folder).map_err(|e| e.to_string())?;
+                let identity = fs_safety::Identity::at(&folder).map_err(|e| e.to_string())?;
+                dest.check()?;
+                plan.new_folder = Some(Change::MadeDirectory {
+                    path: folder.clone(),
+                    identity,
+                });
+                plan.folder = Some(dest);
+                update(state, id, |t| t.output = Some(folder));
+                execute_transfer_plan(state, id, "move", plan, &mut || execution.checkpoint(id))
+            }))
+        })
     }
 
     pub fn create_directory(&self, parent: PathBuf, name: String) -> Result<String, String> {
@@ -1331,11 +1425,9 @@ impl Engine {
 
     pub fn compress(&self, sources: Vec<PathBuf>) -> Result<String, String> {
         let first = sources.first().ok_or("请选择文件或文件夹")?;
-        self.submit(
-            "zip",
-            strpath(first),
-            Box::new(move |state, id, _| archives::compress_selected(sources, state, id)),
-        )
+        self.prepare("zip", strpath(first), move |state, id| {
+            archives::prepare_compress(sources, state, id)
+        })
     }
 
     pub fn extract(&self, archive: PathBuf, destination: PathBuf) -> Result<String, String> {
@@ -1377,8 +1469,13 @@ impl Engine {
                     }
                     history.pop().ok_or("没有可撤销的操作")?
                 };
+                update(state, id, |task| task.phase = record.label.into());
                 let result = undo::reverse(&mut record, state, id);
-                undo::record(state, record.label, record.changes);
+                if result.is_err() {
+                    // A retry also owns any directory modes yet to be restored.
+                    state.undo.lock().unwrap().push(record);
+                    state.touch();
+                }
                 result
             }),
         )

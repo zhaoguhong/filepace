@@ -53,18 +53,28 @@ struct Record {
 const DATABASE: &str = "file-tags.json";
 
 impl Catalog {
-    fn load(dir: &Path) -> Result<Self> {
+    fn bytes(dir: &Path) -> Result<Option<Vec<u8>>> {
         let db = dir.join(DATABASE);
         match db.symlink_metadata() {
             Ok(meta) if !meta.is_file() || meta.is_symlink() => {
                 return Err("标签数据库必须是普通文件".into());
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.to_string()),
             _ => {}
         }
-        let bytes = fs::read(db).map_err(|e| e.to_string())?;
-        serde_json::from_slice(&bytes).map_err(|e| format!("标签数据库无法解析，已保留原文件。{e}"))
+        fs::read(db).map(Some).map_err(|e| e.to_string())
+    }
+
+    fn load(dir: &Path) -> Result<Self> {
+        Self::decode(Self::bytes(dir)?.as_deref())
+    }
+
+    fn decode(bytes: Option<&[u8]>) -> Result<Self> {
+        let Some(bytes) = bytes else {
+            return Ok(Self::default());
+        };
+        serde_json::from_slice(bytes).map_err(|e| format!("标签数据库无法解析，已保留原文件。{e}"))
     }
 
     fn save(&self, dir: &Path, mut temp: NamedTempFile) -> Result<()> {
@@ -143,10 +153,38 @@ pub fn read(dir: &Path, path: &Path) -> Result<Item> {
     Ok(db.item(&open(path)?))
 }
 
+// Reuse the parsed profile during scrolling. Compare the complete input, so
+// even a same-size replacement with an unchanged timestamp takes effect.
+#[derive(Default)]
+pub struct BatchReader {
+    cached: Option<(Vec<u8>, Catalog)>,
+}
+
+impl BatchReader {
+    pub fn read(&mut self, dir: &Path, paths: &[PathBuf]) -> Result<Vec<Tags>> {
+        let bytes = Catalog::bytes(dir)?;
+        if let Some((previous, db)) = &self.cached
+            && Some(previous) == bytes.as_ref()
+        {
+            return Ok(batch_tags(db, paths));
+        }
+        self.cached = None;
+        let mut db = Catalog::decode(bytes.as_deref())?;
+        let result = batch_tags(&db, paths);
+        if let Some(bytes) = bytes
+            && bytes.len() <= 8 * 1024 * 1024
+            && db.items.len() <= 50_000
+        {
+            db.items.retain(|_, record| record.local);
+            self.cached = Some((bytes, db));
+        }
+        Ok(result)
+    }
+}
+
 /// Preserve the row order, including duplicate paths and unreadable entries.
-pub fn read_batch(dir: &Path, paths: &[PathBuf]) -> Result<Vec<Tags>> {
-    let db = Catalog::load(dir)?;
-    Ok(paths
+fn batch_tags(db: &Catalog, paths: &[PathBuf]) -> Vec<Tags> {
+    paths
         .iter()
         .map(|path| {
             let Some((_, source)) = inspect(path) else {
@@ -161,7 +199,7 @@ pub fn read_batch(dir: &Path, paths: &[PathBuf]) -> Result<Vec<Tags>> {
             }
             tags
         })
-        .collect())
+        .collect()
 }
 
 fn inspect(path: &Path) -> Option<(fs::Metadata, native::Source)> {

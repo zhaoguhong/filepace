@@ -7,7 +7,7 @@ use filepace_engine::FileChange;
 #[derive(Default)]
 pub struct Changes(HashMap<PathBuf, Option<PathBuf>>);
 
-fn path_key(path: &Path) -> std::borrow::Cow<'_, Path> {
+pub(super) fn path_key(path: &Path) -> std::borrow::Cow<'_, Path> {
     // The task engine resolves parents. A macOS temporary directory can be
     // opened under /var but published under /private/var after a rename.
     #[cfg(target_os = "macos")]
@@ -82,20 +82,27 @@ impl Changes {
         }
     }
 
-    fn selection(
-        &self,
-        paths: &mut HashSet<PathBuf>,
-        anchor: &mut Option<PathBuf>,
-        lead: &mut Option<PathBuf>,
-    ) {
+    fn rewrite_paths(&self, paths: &mut HashSet<PathBuf>) {
         if !paths.is_empty() {
             *paths = paths
                 .drain()
                 .filter_map(|mut path| self.rewrite(&mut path, true).then_some(path))
                 .collect();
         }
-        for current in [anchor, lead] {
-            current.take_if(|p| !self.rewrite(p, true));
+    }
+
+    fn saved(&self, pos: &mut Position) {
+        pos.anchor.take_if(|p| !self.rewrite(p, true));
+        pos.lead.take_if(|p| !self.rewrite(p, true));
+        match &mut pos.selected {
+            SavedSelection::Empty => {}
+            SavedSelection::Paths(paths) => self.rewrite_paths(paths),
+            SavedSelection::Names { parent, .. } if !self.touches_contents(parent, false) => {}
+            SavedSelection::Names { .. } => {
+                let mut paths = std::mem::take(&mut pos.selected).restore();
+                self.rewrite_paths(&mut paths);
+                pos.selected = paths.into();
+            }
         }
     }
 
@@ -113,29 +120,82 @@ impl Browser {
         if batches.is_empty() {
             return;
         }
+        let mut dirty = [false; 2];
         for change in batches {
-            for pane in &mut self.panes {
-                for tab in &mut pane.tabs {
+            for (side, pane) in self.panes.iter_mut().enumerate() {
+                for (index, tab) in pane.tabs.iter_mut().enumerate() {
+                    // A move can leave a selection outside its original folder
+                    // until a later scan or undo. Only skip known direct children.
+                    let rewrite = !tab.selected.is_empty()
+                        && tab
+                            .selection_parent
+                            .as_ref()
+                            .is_none_or(|parent| change.touches_contents(parent, false));
+                    if index == pane.active {
+                        dirty[side] |= rewrite
+                            || tab.pending_reveal.is_some()
+                            || tab.search.tag_filter().is_some()
+                            || change.touches_contents(&tab.path, !tab.search.is_empty())
+                            || self.columns[side * 2..side * 2 + 2].iter().any(|column| {
+                                column
+                                    .path
+                                    .as_ref()
+                                    .is_some_and(|path| change.touches_contents(path, false))
+                            });
+                    }
                     change.location(&mut tab.path, &mut tab.history);
-                    change.selection(&mut tab.selected, &mut tab.anchor, &mut tab.lead);
+                    if let Some(Ok(path)) = &mut tab.pending_reveal
+                        && (!change.rewrite(path, true) || path.parent() != Some(&tab.path))
+                    {
+                        tab.pending_reveal = Some(Err(path.clone()));
+                    }
+                    if rewrite {
+                        tab.selection_parent = None;
+                        change.rewrite_paths(&mut tab.selected);
+                    }
+                    tab.anchor.take_if(|p| !change.rewrite(p, true));
+                    tab.lead.take_if(|p| !change.rewrite(p, true));
                     for pos in tab.positions.values_mut() {
-                        change.selection(&mut pos.selected, &mut pos.anchor, &mut pos.lead);
+                        change.saved(pos);
                     }
                 }
             }
             if let Some((_, pos)) = &mut self.filter_start {
-                change.selection(&mut pos.selected, &mut pos.anchor, &mut pos.lead);
+                change.saved(pos);
             }
         }
         // Re-subscribe before pruning selection, including swaps where the
         // two path strings are unchanged but the contents have traded places.
         self.directories.invalidate_paths(batches);
-        self.directories.refresh();
-        self.sync();
+        match [dirty[0], self.split && dirty[1]] {
+            [true, true] => self.sync(),
+            [true, false] => self.sync_side(0),
+            [false, true] => self.sync_side(1),
+            [false, false] => {}
+        }
     }
 }
 
 impl Changes {
+    pub(super) fn touches_contents(&self, path: &Path, recursive: bool) -> bool {
+        let root = path_key(path);
+        let includes = |item: &Path| {
+            if root.starts_with(item) {
+                return true;
+            }
+            if recursive {
+                item.starts_with(root.as_ref())
+            } else {
+                item.parent() == Some(root.as_ref())
+            }
+        };
+        // A lossy or unrecognized change has no usable scope.
+        self.0.is_empty()
+            || self.0.iter().any(|(from, to)| {
+                includes(from) || to.as_deref().is_some_and(|p| includes(&path_key(p)))
+            })
+    }
+
     pub(super) fn affects(&self, path: &Path) -> bool {
         path.ancestors()
             .any(|p| self.0.contains_key(path_key(p).as_ref()))

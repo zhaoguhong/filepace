@@ -27,12 +27,14 @@ pub(crate) enum Change {
     RemovedDirectory {
         from: PathBuf,
         to: PathBuf,
+        permissions: fs::Permissions,
     },
 }
 
 pub(crate) struct UndoRecord {
     pub(crate) label: &'static str,
     pub(crate) changes: Vec<Change>,
+    pub(crate) pending_modes: Vec<(Directory, fs::Permissions)>,
 }
 
 pub(crate) fn record(shared: &Shared, label: &'static str, changes: Vec<Change>) {
@@ -43,7 +45,11 @@ pub(crate) fn record(shared: &Shared, label: &'static str, changes: Vec<Change>)
     if history.len() == 20 {
         history.remove(0);
     }
-    history.push(UndoRecord { label, changes });
+    history.push(UndoRecord {
+        label,
+        changes,
+        pending_modes: Vec::new(),
+    });
     drop(history);
     shared.touch();
 }
@@ -65,6 +71,9 @@ fn verify_original(path: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Result<(), String> {
+    for (dir, _) in &record.pending_modes {
+        dir.check()?;
+    }
     let restoring: HashSet<_> = record
         .changes
         .iter()
@@ -152,9 +161,22 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
                     Err(error) => return Err(error.to_string()),
                 }
             }
-            Change::RemovedDirectory { from, to } => {
+            Change::RemovedDirectory {
+                from,
+                to,
+                permissions,
+            } => {
                 verify_original(from)?;
-                fs::create_dir(from).map_err(|error| error.to_string())?;
+                #[cfg(unix)]
+                let created = {
+                    use std::os::unix::fs::DirBuilderExt;
+                    fs::DirBuilder::new().mode(0o700).create(from)
+                };
+                #[cfg(not(unix))]
+                let created = fs::create_dir(from);
+                created.map_err(|error| error.to_string())?;
+                let directory = Directory::at(from).map_err(|e| e.to_string())?;
+                record.pending_modes.push((directory, permissions.clone()));
                 restored.insert(to.clone(), strpath(from));
                 update(shared, id, |task| {
                     task.file_changes.push(FileChange {
@@ -166,6 +188,28 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
             }
         }
         record.changes.pop();
+    }
+    // Parents were recreated first. Restore their access modes last so a
+    // restrictive parent never blocks child restoration or a later retry.
+    while let Some((dir, permissions)) = record.pending_modes.last() {
+        dir.check()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(&dir.path)
+                .map_err(|e| e.to_string())?;
+            dir.check()?;
+            file.set_permissions(permissions.clone())
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(windows)]
+        if permissions.readonly() {
+            fs::set_permissions(&dir.path, permissions.clone()).map_err(|e| e.to_string())?;
+        }
+        record.pending_modes.pop();
     }
     Ok(())
 }
@@ -197,6 +241,7 @@ mod tests {
         let mut record = UndoRecord {
             label: "撤销移动",
             changes: Vec::new(),
+            pending_modes: Vec::new(),
         };
         assert!(!copy_entry(&source, &target, &shared, "task", true, &mut record.changes).unwrap());
         assert_eq!(record.changes.len(), 1);
@@ -258,6 +303,7 @@ mod tests {
         let mut record = UndoRecord {
             label: "撤销移动",
             changes: Vec::new(),
+            pending_modes: Vec::new(),
         };
         assert!(copy_entry(&source, &target, &shared, "task", true, &mut record.changes).unwrap());
         assert!(!source.exists());

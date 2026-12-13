@@ -67,6 +67,10 @@ impl Entry {
         self.is_dir && !self.package()
     }
 
+    pub fn starts_with(&self, prefix: &str) -> bool {
+        self.folded.starts_with(prefix)
+    }
+
     pub(super) fn matches(&self, needle: &str) -> bool {
         needle.is_empty() || self.folded.contains(needle)
     }
@@ -228,7 +232,7 @@ fn indexed_entry(root: &Path, query: &Query, path: &Path) -> Option<Entry> {
 type Rows = Vec<Arc<Entry>>;
 enum Update {
     Partial(Rows),
-    Complete(Rows, Option<String>, bool),
+    Complete(Rows, Option<String>, bool, bool),
     Failed(String),
 }
 
@@ -422,6 +426,7 @@ pub(super) struct Listing {
     pub error: Option<String>,
     pub failed: bool,
     pub used_index: bool,
+    pub watching: bool,
     loading: bool,
     complete: bool,
     cancelled: Arc<AtomicBool>,
@@ -484,6 +489,7 @@ impl Listing {
             error: None,
             failed: false,
             used_index: false,
+            watching: true,
             refresh_after: None,
             complete: cached.is_some(),
             rows: cached.unwrap_or_default(),
@@ -496,10 +502,15 @@ impl Listing {
                 if cancelled.load(Relaxed) {
                     return;
                 }
-                let _watch = watch_directory(&query.path, changed);
+                let mut watch = None;
                 while let Ok(publish) = commands.recv() {
                     if cancelled.load(Relaxed) {
                         return;
+                    }
+                    // Retry the subscription as well as the read after a failed
+                    // mount. Subscribe before listing so no changes are missed.
+                    if watch.is_none() {
+                        watch = watch_directory(&query.path, changed.clone()).ok();
                     }
                     let mut scan = Scan {
                         used_index: false,
@@ -522,9 +533,10 @@ impl Listing {
                     let update = match status {
                         Ok(warning) => {
                             scan.rows.sort_by(Entry::order);
-                            Update::Complete(scan.rows, warning, scan.used_index)
+                            Update::Complete(scan.rows, warning, scan.used_index, watch.is_some())
                         }
                         Err(error) => {
+                            watch = None;
                             Update::Failed(format!("无法读取 {}，{error}", query.path.display()))
                         }
                     };
@@ -580,7 +592,11 @@ impl Listing {
         while self.loading {
             match self.results.try_recv() {
                 Ok(Update::Partial(rows)) => self.rows = rows,
-                Ok(Update::Complete(rows, warning, used_index)) => {
+                Ok(Update::Complete(rows, warning, used_index, watching)) => {
+                    self.watching = watching;
+                    if !watching && self.refresh_after.is_none() {
+                        self.refresh_after = Some(Instant::now() + Duration::from_secs(15));
+                    }
                     self.used_index = used_index;
                     self.rows = rows;
                     self.error = warning;
@@ -627,10 +643,30 @@ impl DirectoryCache {
         }
     }
     pub fn invalidate_paths(&mut self, changes: &[Arc<super::Changes>]) {
-        self.idle.clear();
-        self.active
-            .retain(|query, _| !changes.iter().any(|c| c.affects(&query.path)));
+        self.idle.retain(|(path, _)| {
+            !changes
+                .iter()
+                .any(|c| c.affects(path) || c.touches_contents(path, false))
+        });
+        self.active.retain(|query, listing| {
+            if changes.iter().any(|c| c.affects(&query.path)) {
+                return false;
+            }
+            if query.search.tag_filter().is_some()
+                || changes
+                    .iter()
+                    .any(|c| c.touches_contents(&query.path, !query.search.is_empty()))
+            {
+                listing.refresh();
+            }
+            true
+        });
     }
+    #[cfg(test)]
+    pub(super) fn limit_rows(&mut self, query: &Query, count: usize) {
+        self.active.get_mut(query).unwrap().rows.truncate(count);
+    }
+
     pub fn get(&self, query: &Query) -> Option<&Listing> {
         self.active.get(query)
     }

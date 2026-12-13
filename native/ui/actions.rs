@@ -7,6 +7,7 @@ pub(super) enum Edit {
     Search,
     Folder,
     File,
+    Group(Vec<PathBuf>),
     Rename(PathBuf),
     Tag(Vec<PathBuf>),
     SidebarGroup(Option<String>, GroupOrigin),
@@ -27,6 +28,7 @@ impl Edit {
             Self::Search => "搜索当前文件夹和子文件夹",
             Self::Folder => "新建文件夹",
             Self::File => "新建文件",
+            Self::Group(_) => "用所选项目新建文件夹",
             Self::Rename(_) => "重命名",
             Self::Tag(_) => "新增标签",
             Self::SidebarGroup(None, GroupOrigin::Move(_)) => "将收藏移到新分组",
@@ -57,6 +59,15 @@ pub(super) enum Action {
     NewWindow,
     Edit(Edit),
     Open,
+    Info,
+    OpenWith,
+    FolderTab,
+    FolderWindow,
+    FolderOther,
+    PasteInto,
+    GroupSelection,
+    #[cfg(target_os = "macos")]
+    MovePaste,
     Copy(bool),
     CopyPath,
     Duplicate,
@@ -91,7 +102,11 @@ pub(super) enum Action {
     ClearSearch,
     FullScan,
     Reveal,
-    Terminal,
+    Terminal(Option<PathBuf>),
+    EmbeddedTerminal(Option<PathBuf>),
+    ToggleTerminal,
+    TerminalPicker,
+    ManageTerminals,
     SelectAll,
     Rename,
 }
@@ -100,9 +115,26 @@ impl Files {
     pub(super) fn can_run(&self, action: &Action) -> bool {
         let side = self.browser.active_pane;
         let tab = self.browser.tab(side);
-        let selected = !tab.selected.is_empty() && !tab.select_after_load;
+        let selected =
+            !tab.selected.is_empty() && !tab.select_after_load && !tab.restoring_selection();
         match action {
-            Action::Copy(_)
+            Action::GroupSelection => {
+                selected && tab.selected.len() > 1 && tab.search.is_empty() && !tab.unavailable
+            }
+            Action::FolderTab | Action::FolderWindow | Action::FolderOther | Action::PasteInto => {
+                selected
+                    && self
+                        .browser
+                        .single_entry(side)
+                        .is_some_and(|e| e.navigable())
+            }
+            Action::OpenWith => {
+                selected && self.browser.single_entry(side).is_some_and(|e| !e.is_dir)
+            }
+            #[cfg(target_os = "macos")]
+            Action::MovePaste => !tab.unavailable,
+            Action::Info
+            | Action::Copy(_)
             | Action::Open
             | Action::Rename
             | Action::Trash
@@ -124,7 +156,12 @@ impl Files {
                             .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
                     })
             }
-            Action::Paste | Action::Edit(Edit::Folder | Edit::File) => !tab.unavailable,
+            Action::Paste
+            | Action::Edit(Edit::Folder | Edit::File)
+            | Action::Terminal(_)
+            | Action::EmbeddedTerminal(_)
+            | Action::TerminalPicker => !tab.unavailable,
+            Action::ToggleTerminal => self.terminals.has_tabs() || !tab.unavailable,
             Action::CopyToOther(_) => {
                 selected
                     && self.browser.split
@@ -185,7 +222,7 @@ impl Files {
             }
             _ => unreachable!(),
         }
-        app.save();
+        app.writer.schedule();
         cx.refresh_windows();
     }
 
@@ -193,6 +230,7 @@ impl Files {
         use Action::*;
         let side = self.browser.active_pane;
         let path = self.browser.tab(side).path.clone();
+        self.prefix = None;
         self.commit_inline_filter();
         self.dismiss(window, cx);
         self.message.clear();
@@ -206,6 +244,29 @@ impl Files {
                 && self.browser.tab(1 - side).unavailable)
         {
             self.message = "目标目录无法读取，请先重试或选择其他目录".into();
+            cx.notify();
+            return;
+        }
+        let tab = self.browser.tab(side);
+        if tab.restoring_selection()
+            && matches!(
+                action,
+                Rename
+                    | Tags
+                    | Copy(_)
+                    | CopyToOther(_)
+                    | CopyPath
+                    | Duplicate
+                    | Trash
+                    | Zip
+                    | Unzip
+                    | Open
+                    | Locate
+                    | Preview
+                    | Ask(chat::Idea::Rename | chat::Idea::Organize | chat::Idea::Explain)
+            )
+        {
+            self.message = tab.selection_message();
             cx.notify();
             return;
         }
@@ -276,12 +337,50 @@ impl Files {
                     }
                     self.browser.close_tab(side, index);
                     self.save();
-                } else if self.allow_close(cx) {
+                } else if self.request_close(window, cx) {
                     window.remove_window();
                 }
             }
             Edit(edit) => self.edit(edit, window, cx),
-            Paste => self.submitted(crate::clipboard::paste(&engine, path)),
+            Paste => {
+                self.submitted_to(side, crate::clipboard::paste(&engine, path, false));
+                cx.refresh_windows();
+            }
+            #[cfg(target_os = "macos")]
+            MovePaste if !self.browser.tab(side).unavailable => {
+                self.submitted_to(side, crate::clipboard::paste(&engine, path, true));
+                cx.refresh_windows();
+            }
+            FolderTab | FolderOther | FolderWindow | PasteInto => {
+                let Some(folder) = self
+                    .browser
+                    .single_entry(side)
+                    .filter(|e| e.navigable())
+                    .map(|e| e.path.clone())
+                else {
+                    return;
+                };
+                match action {
+                    FolderTab => self.navigate(side, |b| b.new_tab(side, folder)),
+                    FolderOther => {
+                        if !self.browser.split {
+                            self.act(Split, window, cx);
+                        }
+                        self.navigate(1 - side, |b| b.go(1 - side, folder));
+                        self.focus_pane(1 - side);
+                    }
+                    FolderWindow => {
+                        Desktop::open(self.shared.clone(), crate::one_window(folder), cx)
+                    }
+                    PasteInto => {
+                        self.submitted(crate::clipboard::paste(&engine, folder, false));
+                        cx.refresh_windows();
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            #[cfg(target_os = "macos")]
+            MovePaste => self.message = "目标目录不可用".into(),
             Undo => {
                 if let Some(preview) = engine.preview_undo_rename() {
                     self.panel = Panel::UndoBatch(preview, Default::default());
@@ -354,33 +453,11 @@ impl Files {
                     self.message = e.to_string();
                 }
             }
-            Terminal => {
-                #[cfg(target_os = "macos")]
-                let result = std::process::Command::new("open")
-                    .args(["-a", "Terminal"])
-                    .arg(path)
-                    .spawn();
-                #[cfg(windows)]
-                {
-                    let choice = crate::terminal::Terminal::read(
-                        &self.shared.borrow().profile.preferences.terminal,
-                    );
-                    match choice {
-                        Ok(crate::terminal::Terminal::Custom(program)) => {
-                            self.panel = Panel::CustomTerminal {
-                                program,
-                                directory: path,
-                            }
-                        }
-                        Ok(choice) => self.launch_terminal(choice, path, cx),
-                        Err(e) => self.message = e,
-                    }
-                }
-                #[cfg(target_os = "macos")]
-                if let Err(e) = result {
-                    self.message = e.to_string();
-                }
-            }
+            Terminal(folder) => self.external_terminal(folder.unwrap_or(path), window, cx),
+            EmbeddedTerminal(folder) => self.new_terminal(folder.unwrap_or(path), window, cx),
+            ToggleTerminal => self.toggle_terminal(window, cx),
+            TerminalPicker => self.show_terminals(path, window, cx),
+            ManageTerminals => self.show_settings(SettingsPage::Terminal, window, cx),
             _ => {
                 let selected = self.browser.selected_paths(side);
                 let Some(first) = selected.first().cloned() else {
@@ -393,6 +470,28 @@ impl Files {
                     return;
                 };
                 match action {
+                    GroupSelection => {
+                        if selected.len() > 1 && self.browser.tab(side).search.is_empty() {
+                            self.edit(super::Edit::Group(selected), window, cx);
+                        }
+                    }
+                    Info if selected.len() > 1 => self.prepare_cancellable(
+                        "正在统计项目…",
+                        cx,
+                        move |cancel| properties::summary(selected, cancel),
+                        Panel::Summary,
+                    ),
+                    Info | OpenWith => {
+                        let with = matches!(action, OpenWith);
+                        if selected.len() == 1 && self.can_run(&action) {
+                            self.run_job(
+                                "正在打开系统窗口…",
+                                cx,
+                                move |_| properties::native(&first, with),
+                                |_, _, _| {},
+                            );
+                        }
+                    }
                     Tags => {
                         let dir = self.shared.borrow().dir.clone();
                         self.prepare_cancellable(
@@ -400,11 +499,12 @@ impl Files {
                             cx,
                             move |cancel| {
                                 let mut names = crate::tags::sidebar(&dir)?;
+                                let mut reader = crate::tags::BatchReader::default();
                                 for chunk in selected[1..].chunks(128) {
                                     if cancel.load(Ordering::Relaxed) {
                                         return Err("已取消".into());
                                     }
-                                    for tags in crate::tags::read_batch(&dir, chunk)? {
+                                    for tags in reader.read(&dir, chunk)? {
                                         for (name, color) in tags {
                                             names.entry(name).or_insert(color);
                                         }
@@ -427,7 +527,7 @@ impl Files {
                             self.message = e.to_string();
                         }
                     }
-                    Duplicate => self.submitted(engine.duplicate(selected)),
+                    Duplicate => self.submitted_to(side, engine.duplicate(selected)),
                     Locate => cx.reveal_path(&first),
                     CopyPath => {
                         if let Some(paths) = selected
@@ -446,7 +546,8 @@ impl Files {
                     Copy(false) => {
                         self.message = crate::clipboard::copy(&selected)
                             .map(|_| "已复制到剪贴板".to_owned())
-                            .unwrap_or_else(|e| e)
+                            .unwrap_or_else(|e| e);
+                        cx.refresh_windows();
                     }
                     Copy(true) => {
                         let stamp = crate::clipboard::revision();
@@ -454,10 +555,11 @@ impl Files {
                             "正在核对剪切项目…",
                             cx,
                             move |cancel| filepace_engine::CutSelection::capture(selected, cancel),
-                            move |this, selection, _| {
+                            move |this, selection, cx| {
                                 this.message = crate::clipboard::cut(selection, stamp)
                                     .map(|_| "已剪切，粘贴后移动".to_owned())
                                     .unwrap_or_else(|e| e);
+                                cx.refresh_windows();
                             },
                         );
                     }
@@ -467,11 +569,14 @@ impl Files {
                             return;
                         }
                         let dest = self.browser.tab(1 - side).path.clone();
-                        self.submitted(if moving {
-                            engine.move_items(selected, dest)
-                        } else {
-                            engine.copy(selected, dest)
-                        });
+                        self.submitted_to(
+                            1 - side,
+                            if moving {
+                                engine.move_items(selected, dest)
+                            } else {
+                                engine.copy(selected, dest)
+                            },
+                        );
                     }
                     Trash => self.prepare(
                         "正在核对所选项目…",
@@ -479,7 +584,7 @@ impl Files {
                         move || engine.preview_trash(selected),
                         Panel::ConfirmTrash,
                     ),
-                    Zip => self.submitted(engine.compress(selected)),
+                    Zip => self.submitted_to(side, engine.compress(selected)),
                     Unzip if self.can_run(&Action::Unzip) => {
                         self.panel = Panel::Extract {
                             sources: selected.into(),
@@ -525,7 +630,7 @@ impl Files {
                 self.tag_color = 0;
                 String::new()
             }
-            Edit::Folder => "新建文件夹".into(),
+            Edit::Folder | Edit::Group(_) => "新建文件夹".into(),
             Edit::File => "新建文件.txt".into(),
             Edit::SidebarGroup(id, _) => self
                 .shared
@@ -538,11 +643,50 @@ impl Files {
                 .map(|g| g.name.clone())
                 .unwrap_or_default(),
         };
+        let mut value = value;
+        if matches!(edit, Edit::File | Edit::Folder | Edit::Group(_)) {
+            let names = self
+                .browser
+                .entries(self.browser.active_pane)
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<std::collections::HashSet<_>>();
+            let mut n = 2;
+            while names.contains(value.as_str()) {
+                value = if matches!(edit, Edit::File) {
+                    format!("新建文件 {n}.txt")
+                } else {
+                    format!("新建文件夹 {n}")
+                };
+                n += 1;
+            }
+        }
+        let mut selection_end = if matches!(edit, Edit::File) {
+            value.len() - 4
+        } else {
+            value.len()
+        };
+        if let Edit::Rename(file) = &edit {
+            let side = self.browser.active_pane;
+            let Some(entry) = self.browser.single_entry(side).filter(|e| e.path == *file) else {
+                return;
+            };
+            if !entry.is_dir
+                && let Some(stem) = Path::new(&value).file_stem()
+            {
+                selection_end = stem.len();
+            }
+            if let Some(i) = self.browser.lead(side) {
+                self.restore_offsets[side] = None;
+                self.scroll[side]
+                    .scroll_to_item(i / self.grid_columns(window), ScrollStrategy::Nearest);
+            }
+        }
         self.panel = Panel::Editor(edit);
         self.input.update(cx, |state, cx| {
             state.set_value(value, window, cx);
             state.focus(window, cx);
-            state.select_all(window, cx);
+            state.set_selected_range(0..selection_end, cx);
         });
     }
 
@@ -575,8 +719,11 @@ impl Files {
             Edit::Address => self.navigate(side, |b| b.go(side, value.into())),
             Edit::Filter => self.browser.set_filter(side, value),
             Edit::Search => self.browser.search(side, value),
-            Edit::Folder => self.submitted(self.engine.create_directory(path, value)),
-            Edit::File => self.submitted(self.engine.create_file(path, value)),
+            Edit::Group(selected) => {
+                self.submitted_to(side, self.engine.group_in_folder(path, selected, value))
+            }
+            Edit::Folder => self.submitted_to(side, self.engine.create_directory(path, value)),
+            Edit::File => self.submitted_to(side, self.engine.create_file(path, value)),
             Edit::Tag(paths) => {
                 let dir = self.shared.borrow().dir.clone();
                 self.submitted(crate::tags::edit(
@@ -587,7 +734,24 @@ impl Files {
                     vec![],
                 ));
             }
-            Edit::Rename(file) => self.submitted(self.engine.rename(file, value)),
+            Edit::Rename(file) => {
+                if value != name(&file)
+                    && self
+                        .browser
+                        .single_entry(side)
+                        .is_some_and(|entry| entry.path == file)
+                {
+                    if !self.browser.single_entry(side).unwrap().is_dir
+                        && file.extension().is_some()
+                        && file.extension() != Path::new(&value).extension()
+                    {
+                        self.panel = Panel::Extension(file, value);
+                        self.dialog_focus.focus(window, cx);
+                    } else {
+                        self.submitted(self.engine.rename(file, value));
+                    }
+                }
+            }
         }
     }
 }

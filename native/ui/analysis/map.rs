@@ -38,7 +38,7 @@ pub(super) fn treemap(report: &Report, cx: &Context<Files>) -> Div {
         let action = match item {
             None => "查看当前目录列表",
             Some(_) if is_dir => "分析此文件夹",
-            Some(_) => "在系统中定位",
+            Some(_) => "在 Filepace 中定位",
         };
         let hint = format!("{label} · {value} · {ratio}　{action}");
         let color = item.map(|_| palette[n % palette.len()]).unwrap_or(0x53637a);
@@ -54,12 +54,12 @@ pub(super) fn treemap(report: &Report, cx: &Context<Files>) -> Div {
             .cursor_pointer()
             .hover(|s| s.opacity(0.86))
             .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, w, cx| {
                 if let Some(path) = &path {
                     if is_dir {
                         this.scan_folder(Some(path.clone()), cx);
                     } else {
-                        cx.reveal_path(path);
+                        this.locate_result(path, w, cx);
                     }
                 } else if let Panel::Analysis(_, section) = &mut this.panel {
                     *section = Section::Children;

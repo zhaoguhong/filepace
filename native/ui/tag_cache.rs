@@ -1,7 +1,7 @@
 //! Visible rows enqueue metadata reads during rendering. Only the background
 //! worker opens files, and at most one bounded batch is in flight per window.
 use super::{Palette, row, tag_picker::tag_dot};
-use crate::tags::{Tags, read_batch};
+use crate::tags::{BatchReader, Tags};
 use gpui::{Div, component::tooltip::Tooltip, div, prelude::*, px};
 use std::{
     cell::RefCell,
@@ -165,16 +165,26 @@ impl TagCache {
         let _ = std::thread::Builder::new()
             .name("filepace-visible-tags".into())
             .spawn(move || {
-                for batch in jobs {
-                    let badges = read_batch(&dir, &batch.paths)
-                        .ok()
-                        .filter(|items| items.len() == batch.paths.len())
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(Badge::summarize)
-                        .collect();
-                    if done.send((batch, badges)).is_err() {
-                        break;
+                while let Ok(mut batch) = jobs.recv() {
+                    // Drop the decoded catalog when scrolling stops. Stay asleep
+                    // until the next request instead of polling an idle window.
+                    let mut reader = BatchReader::default();
+                    loop {
+                        let badges = reader
+                            .read(&dir, &batch.paths)
+                            .ok()
+                            .filter(|items| items.len() == batch.paths.len())
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(Badge::summarize)
+                            .collect();
+                        if done.send((batch, badges)).is_err() {
+                            return;
+                        }
+                        match jobs.recv_timeout(std::time::Duration::from_secs(2)) {
+                            Ok(next) => batch = next,
+                            Err(_) => break,
+                        }
                     }
                 }
             });

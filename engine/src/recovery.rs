@@ -16,7 +16,7 @@ pub(crate) struct RecoveryLog {
     notices: Mutex<HashMap<String, Source>>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Record {
     id: String,
     task: String,
@@ -28,6 +28,8 @@ struct Record {
     phase: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     renames: Vec<(PathBuf, PathBuf)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copies: Vec<(PathBuf, PathBuf)>,
 }
 
 pub(crate) struct Guard {
@@ -92,6 +94,16 @@ impl RecoveryLog {
                             backup.display()
                         ));
                     }
+                    if !record.copies.is_empty() {
+                        errors.push(format!(
+                            "{} 个待核对的复制项目，记录位于 {}",
+                            record.copies.len(),
+                            path.display()
+                        ));
+                        for (source, target) in &record.copies {
+                            errors.push(format!("{} → {}", source.display(), target.display()));
+                        }
+                    }
                     if !record.renames.is_empty() {
                         errors.push(format!(
                             "{} 个项目的原名与新名记录在 {}",
@@ -146,6 +158,35 @@ impl RecoveryLog {
         moving: bool,
         phase: &str,
     ) -> Result<Guard, String> {
+        self.start(Record {
+            task: task.into(),
+            source: source.map(Path::to_owned),
+            target: target.into(),
+            stage: stage.map(Path::to_owned),
+            moving,
+            phase: phase.into(),
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn begin_copies(
+        &self,
+        task: &str,
+        target: &Path,
+        stage: &Path,
+        copies: Vec<(PathBuf, PathBuf)>,
+    ) -> Result<Guard, String> {
+        self.start(Record {
+            task: task.into(),
+            target: target.into(),
+            stage: Some(stage.into()),
+            phase: "分批复制，源文件保留，部分目标可能已提交".into(),
+            copies,
+            ..Default::default()
+        })
+    }
+
+    fn start(&self, mut record: Record) -> Result<Guard, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let file = self
             .directory
@@ -153,19 +194,10 @@ impl RecoveryLog {
             .unwrap()
             .as_ref()
             .map(|directory| directory.join(format!("{id}.json")));
+        record.id = id;
         let guard = Guard {
             file,
-            record: Record {
-                id,
-                task: task.into(),
-                source: source.map(Path::to_owned),
-                target: target.into(),
-                stage: stage.map(Path::to_owned),
-                backup: None,
-                moving,
-                phase: phase.into(),
-                renames: Vec::new(),
-            },
+            record,
             retain: false,
         };
         guard.persist()?;
@@ -187,6 +219,13 @@ impl RecoveryLog {
 }
 
 impl Guard {
+    pub(crate) fn copy_index(&self, source: &Path, target: &Path) -> Option<usize> {
+        self.record
+            .copies
+            .iter()
+            .position(|(from, to)| source == from && target == to)
+    }
+
     fn persist(&self) -> Result<(), String> {
         let Some(path) = &self.file else {
             return Ok(());

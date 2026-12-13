@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      run_ui_smoke:
+        description: Run the native GUI tests (requires a graphical session)
+        type: boolean
+        default: false
       upload_installers:
         description: Upload native preview installers and matching source
         type: boolean
@@ -46,6 +50,10 @@ jobs:
           cargo fmt --all --check
           cargo fmt --manifest-path migration/Cargo.toml --check
           cargo clippy --workspace --locked --all-targets --features ui-smoke -- -D warnings
+      - name: Exercise the native desktop with a temporary profile
+        if: github.event_name == 'workflow_dispatch' && inputs.run_ui_smoke
+        timeout-minutes: 25
+        run: cargo run --locked --features ui-smoke
       - name: Test the standalone settings exporter
         run: cargo test --locked --manifest-path migration/Cargo.toml
       - name: Prepare a clean build from the committed source archive

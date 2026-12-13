@@ -377,6 +377,21 @@ pub struct Installer {
 }
 
 impl Installer {
+    #[cfg(feature = "ui-smoke")]
+    pub(crate) fn smoke_fixture() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("placeholder");
+        let file = File::create_new(&path).unwrap();
+        Self {
+            #[cfg(target_os = "macos")]
+            stamp: file_stamp(file.metadata().unwrap()),
+            version: "test".into(),
+            path,
+            _verified: file,
+            dir,
+        }
+    }
+
     pub fn version(&self) -> &str {
         &self.version
     }
@@ -384,6 +399,10 @@ impl Installer {
     /// Only after user confirmation and a successful task/quit check. Leave
     /// the image or interactive setup in OS temp for the native launcher.
     pub fn launch(self) -> Result<(), String> {
+        #[cfg(feature = "ui-smoke")]
+        if self.version == "test" {
+            return Err("模拟安装器未启动".into());
+        }
         #[cfg(target_os = "macos")]
         if file_stamp(fs::symlink_metadata(&self.path).map_err(io_error)?) != self.stamp {
             return Err("安装包在校验后发生变化，请重新下载".into());

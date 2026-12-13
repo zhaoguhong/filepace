@@ -18,14 +18,17 @@ use crate::{
 
 const MAX_ENTRIES: usize = 250_000;
 
-pub(crate) fn compress_selected(
+pub(crate) fn prepare_compress(
     sources: Vec<PathBuf>,
     state: &Shared,
     id: &str,
-) -> Result<(), String> {
+) -> Result<crate::TaskWork, String> {
     let paths = sources
         .iter()
-        .map(|path| entry_path(Path::new(path)))
+        .map(|path| {
+            check_cancelled(state, id)?;
+            entry_path(path)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let parent = paths
         .first()
@@ -60,19 +63,18 @@ pub(crate) fn compress_selected(
     {
         return Err("压缩包或解压目录不能与源项目重合".into());
     }
-    let originals = paths
-        .iter()
-        .cloned()
-        .map(Source::at)
-        .collect::<Result<Vec<_>, _>>()?;
     let folder = Directory::at(&parent).map_err(|error| error.to_string())?;
-    folder.check()?;
-    crate::fs_safety::ensure_mutation_path(&target)?;
-    for original in &originals {
-        crate::fs_safety::ensure_mutation_path(&original.path)?;
-        original.check()?;
-    }
-    compress(&paths, &parent, target, state, id)
+    let roots = paths
+        .iter()
+        .map(|path| {
+            check_cancelled(state, id)?;
+            crate::fs_safety::ensure_mutation_path(path)?;
+            Source::at(path.clone())
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Box::new(move |state, id, _| {
+        compress(&paths, &roots, &folder, target, state, id)
+    }))
 }
 
 /// Validate all input names, destinations and central directories before
@@ -314,17 +316,20 @@ fn archive_items(
 
 fn compress(
     paths: &[PathBuf],
-    parent: &Path,
+    roots: &[Source],
+    folder: &Directory,
     target: PathBuf,
     state: &Shared,
     id: &str,
 ) -> Result<(), String> {
-    let folder = Directory::at(parent).map_err(|error| error.to_string())?;
-    let roots = paths
-        .iter()
-        .cloned()
-        .map(Source::at)
-        .collect::<Result<Vec<_>, _>>()?;
+    let parent = &folder.path;
+    folder.check()?;
+    crate::fs_safety::ensure_mutation_path(&target)?;
+    for root in roots {
+        check_cancelled(state, id)?;
+        crate::fs_safety::ensure_mutation_path(&root.path)?;
+        root.check_transferable()?;
+    }
     let source = match paths {
         [path] => Some(path.as_path()),
         _ => None,
@@ -333,7 +338,7 @@ fn compress(
         return Ok(());
     };
     folder.check()?;
-    for root in &roots {
+    for root in roots {
         root.check()?;
     }
     check_ancestors(&target).map_err(|error| error.to_string())?;
@@ -417,7 +422,7 @@ fn compress(
     }
     check_cancelled(state, id)?;
     check_ancestors(&target).map_err(|error| error.to_string())?;
-    for original in &originals {
+    for original in roots.iter().chain(&originals) {
         original.check()?;
     }
     let size = stage
@@ -425,9 +430,10 @@ fn compress(
         .metadata()
         .map_err(|error| error.to_string())?
         .len();
-    commit_staged(stage.path(), &target, &folder, replace.as_ref(), state, id)?;
+    commit_staged(stage.path(), &target, folder, replace.as_ref(), state, id)?;
     update(state, id, |task| {
         task.completed = items.len() as u64;
+        task.output = Some(target);
         if native {
             task.bytes = size;
         }
@@ -490,7 +496,10 @@ fn extract_archive(
     check_ancestors(&target).map_err(|error| error.to_string())?;
     source.check()?;
     commit_staged(stage.path(), &target, &folder, replace.as_ref(), state, id)?;
-    update(state, id, |task| task.completed += 1);
+    update(state, id, |task| {
+        task.completed += 1;
+        task.output.get_or_insert(target);
+    });
     Ok(())
 }
 
@@ -539,7 +548,8 @@ mod tests {
             .insert("task".into(), TaskState::default());
         compress(
             std::slice::from_ref(&original),
-            &root,
+            &[Source::at(original.clone()).unwrap()],
+            &Directory::at(&root).unwrap(),
             archive.clone(),
             &state,
             "task",

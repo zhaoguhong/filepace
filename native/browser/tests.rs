@@ -272,6 +272,7 @@ fn benchmark_directory() {
     for i in 0..N {
         fs::write(root.path().join(format!("项目{i:05}.txt")), []).unwrap();
     }
+    let mut peer_switch = Vec::new();
     let mut first = Vec::new();
     let mut complete = Vec::new();
     let mut refresh = Vec::new();
@@ -323,7 +324,23 @@ fn benchmark_directory() {
         assert_eq!(b.tab(0).selected.len(), N);
         assert_eq!(b.lead(0), Some(N - 1));
         assert!(b.tab(1).selected.is_empty());
+        let empty = tempdir().unwrap();
+        b.go(1, empty.path().to_owned());
+        b.new_tab(1, empty.path().to_owned());
+        settle(&mut b);
+        for i in 0..17 {
+            let now = Instant::now();
+            b.activate_tab(1, i % 2);
+            peer_switch.push(now.elapsed());
+            assert_eq!(b.tab(0).selected.len(), N);
+            assert_eq!(b.lead(0), Some(N - 1));
+        }
     }
+    peer_switch.sort();
+    eprintln!(
+        "peer switch with {N} selected median {:?}",
+        peer_switch[peer_switch.len() / 2]
+    );
     eprintln!("select all {N} items in one pane {all:?}");
     selections.sort();
     eprintln!(
@@ -355,8 +372,8 @@ fn dragging_selected_items_preserves_order_and_never_picks_an_invisible_source()
     b.tab_mut(0)
         .selected
         .extend([file.clone(), dir.clone(), other]);
-    assert_eq!(b.selected_paths(0), std::slice::from_ref(&file));
-    assert_eq!(b.drag_items(0, &file), [(file, false)]);
+    assert!(b.selected_paths(0).is_empty());
+    assert!(b.drag_items(0, &file).is_empty());
     assert!(b.drag_items(0, &dir).is_empty());
 }
 
@@ -701,4 +718,292 @@ fn application_search_stays_outside_packages_until_explicit_navigation() {
     b.search_with(0, query("images"));
     settle(&mut b);
     assert_eq!(names(&b, 0), ["Icon.png"]);
+}
+
+#[test]
+fn reveal_waits_for_the_right_tab_and_respects_manual_selection() {
+    let root = tempdir().unwrap();
+    let folder = root.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("result");
+    fs::write(&file, "untouched").unwrap();
+    let mut b = Browser::new(root.path().to_owned());
+    b.toggle_split();
+    settle(&mut b);
+    b.select(1, 0, false, false);
+    b.reveal_result(0, &file);
+    b.focus(1);
+    assert!(b.selected_paths(0).is_empty());
+    settle(&mut b);
+    assert_eq!(b.finish_reveal(0), Some(Ok(0)));
+    assert_eq!(b.active_pane, 1);
+    assert_eq!(b.selected_paths(1), [folder]);
+    assert_eq!(b.selected_paths(0), std::slice::from_ref(&file));
+    b.reveal_result(0, &file);
+    b.clear_selection(0);
+    assert!(b.finish_reveal(0).is_none());
+    assert!(b.selected_paths(0).is_empty());
+    b.set_filter(0, "absent".into());
+    b.reveal_result(0, &file);
+    settle(&mut b);
+    assert_eq!(b.finish_reveal(0), Some(Ok(0)));
+    assert_eq!(b.panes[0].tabs[1].filter, "absent");
+    assert_eq!(fs::read(file).unwrap(), b"untouched");
+}
+
+#[test]
+fn restored_selection_must_be_complete_before_drag_or_submission() {
+    let dir = tempdir().unwrap();
+    let path = dir.path();
+    for i in 0..3 {
+        fs::write(path.join(format!("{i}.txt")), b"original").unwrap();
+    }
+    let mut b = Browser::new(path.to_owned());
+    settle(&mut b);
+    b.select_all(0);
+    // Supply the first search batch deterministically, without racing the worker.
+    let key = b.tab(0).query(false);
+    b.refresh();
+    b.directories.limit_rows(&key, 1);
+    b.update_rows(0);
+    let first = path.join("0.txt");
+    assert!(b.tab(0).restoring_selection());
+    assert_eq!(b.tab(0).selected.len(), 3);
+    assert!(b.selected_paths(0).is_empty());
+    assert!(b.selected_items(0).is_empty());
+    assert!(b.drag_items(0, &first).is_empty());
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0).len(), 3);
+    b.refresh();
+    b.directories.limit_rows(&key, 1);
+    b.update_rows(0);
+    b.select(0, 0, false, false);
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0), [first]);
+}
+
+#[test]
+fn retry_missing_directory_resubscribes_to_external_writes() {
+    let temp = tempdir().unwrap();
+    let dir = temp.path().join("offline");
+    let mut b = Browser::new(dir.clone());
+    until(&mut b, |b| b.tab(0).unavailable);
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("one"), b"1").unwrap();
+    b.refresh();
+    settle(&mut b);
+    assert!(b.tab(0).watching);
+    fs::write(dir.join("two"), b"2").unwrap();
+    until(&mut b, |b| b.entries(0).len() == 2);
+    assert_eq!(names(&b, 0), ["one", "two"]);
+}
+
+#[test]
+fn reveal_follows_swaps_and_rejects_replacements_without_refreshing_unrelated_search() {
+    let root = tempdir().unwrap();
+    let left = root.path().join("left");
+    let right = root.path().join("right");
+    fs::create_dir(&left).unwrap();
+    fs::create_dir(&right).unwrap();
+    fs::write(left.join("one"), b"two").unwrap();
+    fs::write(left.join("two"), b"one").unwrap();
+    fs::write(right.join("keep.txt"), b"other").unwrap();
+    let mut b = Browser::new(left.clone());
+    b.toggle_split();
+    b.go(1, right);
+    b.search_with(
+        1,
+        Search::new(SearchFields {
+            query: ".txt".into(),
+            exhaustive: true,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    settle(&mut b);
+    let shared = b.entries(1)[0].clone();
+    let change = |a: &str, to: Option<&str>| filepace_engine::FileChange {
+        from: left.join(a).to_string_lossy().into_owned(),
+        to: to.map(|b| left.join(b).to_string_lossy().into_owned()),
+        kind: "rename".into(),
+    };
+    b.reveal_result(0, &left.join("one"));
+    b.reconcile(&[Arc::new(Changes::new(vec![
+        change("one", Some("two")),
+        change("two", Some("one")),
+    ]))]);
+    assert!(!b.tab(1).loading);
+    settle(&mut b);
+    assert!(b.finish_reveal(0).unwrap().is_ok());
+    assert_eq!(fs::read(&b.selected_paths(0)[0]).unwrap(), b"one");
+    assert!(Arc::ptr_eq(&shared, &b.entries(1)[0]));
+    b.reveal_result(0, &left.join("one"));
+    b.reconcile(&[Arc::new(Changes::new(vec![change("one", None)]))]);
+    settle(&mut b);
+    assert!(b.finish_reveal(0).unwrap().is_err());
+    assert!(b.selected_paths(0).is_empty());
+}
+
+#[test]
+fn reactivated_search_never_publishes_a_partial_selection() {
+    let root = tempdir().unwrap();
+    let peer = tempdir().unwrap();
+    for i in 0..3000 {
+        fs::write(root.path().join(format!("file-{i:04}.txt")), []).unwrap();
+    }
+    let mut b = Browser::new(root.path().to_owned());
+    b.search_with(
+        0,
+        Search::new(SearchFields {
+            query: ".txt".into(),
+            exhaustive: true,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    settle(&mut b);
+    b.select_all(0);
+    let expected = b.selected_paths(0);
+    assert_eq!(expected.len(), 3000);
+    b.new_tab(0, peer.path().to_owned());
+    b.activate_tab(0, 0);
+    assert!(b.tab(0).restoring_selection());
+    assert!(b.selected_paths(0).is_empty());
+    until(&mut b, |b| {
+        if b.tab(0).loading {
+            assert!(matches!(b.selected_paths(0).len(), 0 | 3000));
+            false
+        } else {
+            true
+        }
+    });
+    assert_eq!(b.selected_paths(0), expected);
+    b.activate_tab(0, 1);
+    fs::remove_file(&expected[0]).unwrap();
+    b.activate_tab(0, 0);
+    assert!(b.selected_paths(0).is_empty());
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0), &expected[1..]);
+}
+
+#[test]
+fn box_selection_preserves_drag_order_and_shift_anchor() {
+    let dir = tempdir().unwrap();
+    for name in ["a", "b", "c", "d", "e"] {
+        fs::write(dir.path().join(name), name).unwrap();
+    }
+    let mut browser = Browser::new(dir.path().to_owned());
+    settle(&mut browser);
+    browser.select_box(0, [4, 3, 1, 0].into_iter(), false);
+    assert_eq!(browser.lead(0), Some(0));
+    let ordered = |names: &[&str]| names.iter().map(|s| dir.path().join(s)).collect::<Vec<_>>();
+    assert_eq!(browser.selected_paths(0), ordered(&["a", "b", "d", "e"]));
+    browser.select(0, 2, true, false);
+    assert_eq!(browser.selected_paths(0), ordered(&["c", "d", "e"]));
+    browser.select_box(0, 1..4, true);
+    assert_eq!(browser.selected_paths(0), ordered(&["b", "e"]));
+    browser.select_box(0, 0..0, false);
+    assert!(browser.selected_paths(0).is_empty());
+    assert!(browser.lead(0).is_none());
+}
+
+#[test]
+fn going_up_reselects_child_and_restores_parent_offset() {
+    let dir = tempdir().unwrap();
+    let child = dir.path().join("项目");
+    fs::create_dir(&child).unwrap();
+    let mut b = Browser::new(dir.path().into());
+    settle(&mut b);
+    b.tab_mut(0).scroll = -210.;
+    b.go(0, child.clone());
+    settle(&mut b);
+    b.up(0);
+    settle(&mut b);
+    assert_eq!(b.tab(0).scroll, -210.);
+    assert_eq!(b.finish_reveal(0), Some(Ok(0)));
+    assert_eq!(b.selected_paths(0), [child]);
+}
+
+#[test]
+fn reverse_name_order_preserves_folder_groups_and_shift_anchor() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    for name in ["a", "b"] {
+        fs::create_dir(dir.join(name)).unwrap();
+    }
+    for name in ["f1", "f10", "f2"] {
+        fs::write(dir.join(name), []).unwrap();
+    }
+    let mut b = Browser::new(dir.to_owned());
+    settle(&mut b);
+    b.select(0, 1, false, false);
+    b.select(0, 3, true, false);
+    b.sort_by(0, Sort::Name);
+    assert_eq!(names(&b, 0), ["b", "a", "f10", "f2", "f1"]);
+    assert_eq!(b.lead(0), Some(3));
+    b.select(0, 2, true, false);
+    assert_eq!(b.selected_paths(0), ["b", "a", "f10"].map(|s| dir.join(s)));
+    b.sort_by(0, Sort::Name);
+    assert_eq!(b.lead(0), Some(4));
+}
+
+#[test]
+fn compact_history_follows_moves_undo_and_filter_cancel() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let data = dir.join("data");
+    let peer = dir.join("peer");
+    fs::create_dir(&data).unwrap();
+    fs::create_dir(&peer).unwrap();
+    for i in 0..150 {
+        fs::write(data.join(format!("项目{i}")), []).unwrap();
+    }
+    let mut b = Browser::new(data.clone());
+    settle(&mut b);
+    b.select_all(0);
+    b.begin_filter(0, 0.);
+    b.set_filter(0, "项目5".into());
+    b.cancel_filter();
+    assert_eq!(b.selected_paths(0).len(), 150);
+    b.go(0, peer.clone());
+    settle(&mut b);
+    assert!(matches!(
+        b.tab(0).positions[&0].selected,
+        SavedSelection::Names { .. }
+    ));
+    let original = data.join("项目1");
+    let away = peer.join("moved");
+    let restored = data.join("restored");
+    for (from, to) in [(&original, &away), (&away, &restored)] {
+        fs::rename(from, to).unwrap();
+        b.reconcile(&[Arc::new(Changes::new(vec![filepace_engine::FileChange {
+            from: from.to_string_lossy().into_owned(),
+            to: Some(to.to_string_lossy().into_owned()),
+            kind: "move".into(),
+        }]))]);
+        settle(&mut b);
+    }
+    b.back(0);
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0).len(), 150);
+    assert!(b.tab(0).selected.contains(&restored));
+    assert!(!b.tab(0).selected.contains(&original));
+}
+
+#[test]
+fn history_preserves_mixed_and_non_unicode_paths() {
+    let mut paths: HashSet<_> = (0..140)
+        .map(|i| PathBuf::from("same").join(i.to_string()))
+        .collect();
+    assert!(SavedSelection::pack(&paths).is_some());
+    paths.insert(PathBuf::from("other/file"));
+    assert!(SavedSelection::pack(&paths).is_none());
+    assert_eq!(SavedSelection::from(paths.clone()).restore(), paths);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        paths.remove(Path::new("other/file"));
+        paths.insert(Path::new("same").join(std::ffi::OsStr::from_bytes(b"x\xff")));
+        assert_eq!(SavedSelection::from(paths.clone()).restore(), paths);
+    }
 }

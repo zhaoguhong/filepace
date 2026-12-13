@@ -562,7 +562,10 @@ fn same_folder_copy_has_a_unique_name_and_never_merges_or_overwrites() {
         .engine
         .copy(vec![file.clone(), folder.clone()], f.root.clone())
         .unwrap();
-    f.wait(&id, "done");
+    assert_eq!(
+        f.wait(&id, "done").output,
+        Some(f.root.join("draft (3).txt"))
+    );
     assert_eq!(fs::read(&file).unwrap(), b"file");
     assert_eq!(fs::read(f.root.join("draft (2).txt")).unwrap(), b"other");
     assert_eq!(fs::read(f.root.join("draft (3).txt")).unwrap(), b"file");
@@ -910,7 +913,9 @@ fn extracts_all_selected_archives_only_after_preflight_and_tracks_committed_outp
         .engine
         .extract_many(vec![a.clone(), b.clone()], f.destination.clone())
         .unwrap();
-    assert_eq!(f.wait(&id, "done").completed, 2);
+    let task = f.wait(&id, "done");
+    assert_eq!(task.completed, 2);
+    assert_eq!(task.output, Some(f.destination.join("A")));
     assert_eq!(
         fs::read(f.destination.join("A/dir/a.txt")).unwrap(),
         b"alpha"
@@ -1127,5 +1132,231 @@ fn retry_one_uncommitted_file_rechecks_both_ends_and_asks_again() {
                 assert_eq!(fs::read_dir(&f.destination).unwrap().count(), 0);
             }
         }
+    }
+}
+
+#[test]
+fn queued_creation_and_compression_refuse_replaced_inputs() {
+    for replace_folder in [true, false] {
+        let f = Fixture::new();
+        let (block, token) = f.conflict();
+        let dir = f.root.join("folder");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("input.txt");
+        let other = dir.join("other");
+        fs::write(&file, b"original").unwrap();
+        fs::write(&other, b"second").unwrap();
+        let mut jobs = vec![
+            f.engine.compress(vec![file.clone()]).unwrap(),
+            f.engine
+                .compress(vec![other.clone(), file.clone()])
+                .unwrap(),
+        ];
+        if replace_folder {
+            jobs.push(f.engine.create_file(dir.clone(), "new".into()).unwrap());
+            jobs.push(
+                f.engine
+                    .create_directory(dir.clone(), "sub".into())
+                    .unwrap(),
+            );
+        }
+        for job in &jobs {
+            f.wait(job, "queued");
+        }
+        let backup = f.root.join("backup");
+        let original = if replace_folder {
+            fs::rename(&dir, &backup).unwrap();
+            fs::create_dir(&dir).unwrap();
+            fs::write(&other, b"second").unwrap();
+            backup.join("input.txt")
+        } else {
+            fs::rename(&file, &backup).unwrap();
+            backup
+        };
+        fs::write(&file, b"replaced").unwrap();
+        f.engine
+            .resolve(&block, &token, Decision::Skip, false)
+            .unwrap();
+        for job in &jobs {
+            assert_eq!(f.wait(job, "error").completed, 0);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert_eq!(fs::read(&file).unwrap(), b"replaced");
+        assert_eq!(fs::read(&other).unwrap(), b"second");
+        assert_eq!(fs::read(f.root.join("name.txt")).unwrap(), b"new");
+        assert_eq!(fs::read(f.destination.join("name.txt")).unwrap(), b"old");
+    }
+}
+
+#[test]
+#[ignore = "measures batches of small files with a durable recovery journal"]
+fn benchmark_small_copies() {
+    for count in [60, 500, 1000] {
+        let f = Fixture::new();
+        let folder = f.root.join("inputs");
+        fs::create_dir(&folder).unwrap();
+        let paths = (0..count)
+            .map(|i| {
+                let file = folder.join(format!("file-{i}.txt"));
+                fs::write(&file, format!("content-{i}")).unwrap();
+                file
+            })
+            .collect::<Vec<_>>();
+        for run in 0..if count == 60 { 3 } else { 1 } {
+            for as_folder in [run % 2 != 0, run % 2 == 0] {
+                let dest = f.destination.join(format!("out-{run}-{as_folder}"));
+                fs::create_dir(&dest).unwrap();
+                let input = if as_folder {
+                    vec![folder.clone()]
+                } else {
+                    paths.clone()
+                };
+                let start = Instant::now();
+                let task = f.engine.copy(input, dest.clone()).unwrap();
+                let deadline = start + Duration::from_secs(180);
+                while f.engine.has_active() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                eprintln!("n={count} folder={as_folder} {:?}", start.elapsed());
+                f.wait(&task, "done");
+                let out = if as_folder { dest.join("inputs") } else { dest };
+                assert_eq!(fs::read_dir(&out).unwrap().count(), count);
+                for (i, file) in paths.iter().enumerate() {
+                    let expected = format!("content-{i}");
+                    assert_eq!(fs::read(file).unwrap(), expected.as_bytes());
+                    assert_eq!(
+                        fs::read(out.join(file.file_name().unwrap())).unwrap(),
+                        expected.as_bytes()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn small_copy_batches_keep_committed_items_and_handle_a_later_conflict() {
+    let f = Fixture::new();
+    let files = (0..67)
+        .map(|i| {
+            let path = f.root.join(format!("file-{i:02}"));
+            fs::write(&path, [i]).unwrap();
+            path
+        })
+        .collect::<Vec<_>>();
+    let existing = f.destination.join("file-65");
+    fs::write(&existing, b"old").unwrap();
+    let id = f.engine.copy(files.clone(), f.destination.clone()).unwrap();
+    let conflict = f.wait(&id, "conflict").conflict.unwrap();
+    f.engine
+        .resolve(&id, &conflict.id, Decision::Skip, false)
+        .unwrap();
+    assert_eq!(f.wait(&id, "done").completed, 66);
+    for (index, path) in files.iter().enumerate() {
+        assert_eq!(fs::read(path).unwrap(), [index as u8]);
+        let dest = fs::read(f.destination.join(path.file_name().unwrap())).unwrap();
+        if index == 65 {
+            assert_eq!(dest, b"old");
+        } else {
+            assert_eq!(dest, [index as u8]);
+        }
+    }
+    assert_eq!(fs::read_dir(&f.destination).unwrap().count(), 67);
+    assert_eq!(
+        fs::read_dir(f.root.join("data/transfer-recovery"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sparse_copy_preserves_holes_and_independent_contents_on_apfs() {
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    let f = Fixture::new();
+    let source = f.root.join("sparse");
+    let dest = f.destination.join("sparse");
+    let file = fs::File::create_new(&source).unwrap();
+    let len = 64 * 1024 * 1024;
+    file.set_len(len).unwrap();
+    file.write_all_at(b"first", 0).unwrap();
+    file.write_all_at(b"last", len - 4).unwrap();
+    file.sync_all().unwrap();
+    let job = f
+        .engine
+        .copy(vec![source.clone()], f.destination.clone())
+        .unwrap();
+    f.wait(&job, "done");
+    let before = file.metadata().unwrap().blocks() * 512;
+    let after = fs::metadata(&dest).unwrap().blocks() * 512;
+    eprintln!("sparse allocated: {before} -> {after}");
+    if before < len / 2 {
+        assert!(after < len / 2);
+    }
+    for path in [&source, &dest] {
+        let bytes = fs::read(path).unwrap();
+        assert_eq!(bytes.len(), len as usize);
+        assert!(bytes.starts_with(b"first") && bytes.ends_with(b"last"));
+        assert!(bytes[5..bytes.len() - 4].iter().all(|b| *b == 0));
+    }
+    fs::write(dest, b"independent").unwrap();
+    assert_eq!(file.metadata().unwrap().len(), len);
+}
+
+#[test]
+fn failed_installer_handoff_reopens_registration() {
+    let f = Fixture::new();
+    let engine = f.engine.clone();
+    let failure = engine.close_with(|| {
+        assert!(f
+            .engine
+            .create_file(f.root.clone(), "blocked".into())
+            .is_err());
+        Err("installer failure".into())
+    });
+    assert_eq!(failure.unwrap_err(), "installer failure");
+    let id = f
+        .engine
+        .create_file(f.root.clone(), "after".into())
+        .unwrap();
+    f.wait(&id, "done");
+    assert!(!f.root.join("blocked").exists());
+    assert_eq!(fs::read(f.root.join("after")).unwrap(), b"");
+}
+
+#[test]
+fn group_is_exclusive_and_one_undo_restores_both_sources() {
+    let f = Fixture::new();
+    let files = vec![f.root.join("one"), f.root.join("two")];
+    for (i, path) in files.iter().enumerate() {
+        fs::write(path, [i as u8]).unwrap();
+    }
+    let group = |label: &str| {
+        f.engine
+            .group_in_folder(f.root.clone(), files.clone(), label.into())
+            .unwrap()
+    };
+    f.wait(&group("destination"), "error");
+    assert!(files.iter().all(|p| p.exists()));
+    assert!(f
+        .engine
+        .group_in_folder(f.root.clone(), files.clone(), "../bad".into())
+        .is_err());
+    let target = f.root.join("组");
+    assert_eq!(f.wait(&group("组"), "done").output.as_ref(), Some(&target));
+    for (i, path) in files.iter().enumerate() {
+        assert!(!path.exists());
+        assert_eq!(
+            fs::read(target.join(path.file_name().unwrap())).unwrap(),
+            [i as u8]
+        );
+    }
+    f.wait(&f.engine.undo().unwrap(), "done");
+    assert!(!target.exists());
+    for (i, path) in files.iter().enumerate() {
+        assert_eq!(fs::read(path).unwrap(), [i as u8]);
     }
 }

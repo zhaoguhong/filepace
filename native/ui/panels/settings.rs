@@ -10,6 +10,7 @@ use gpui::{
 pub(in crate::ui) enum SettingsPage {
     General,
     Sidebar,
+    Terminal,
     Assistants,
     About,
     License,
@@ -22,6 +23,9 @@ impl Files {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if page == SettingsPage::Terminal {
+            self.discover_terminals(cx);
+        }
         if page == SettingsPage::License {
             self.reset_preview_scroll();
         }
@@ -63,6 +67,12 @@ impl Files {
                         "侧栏",
                     ),
                     (
+                        SettingsPage::Terminal,
+                        "settings-terminal",
+                        "terminal",
+                        "终端",
+                    ),
+                    (
                         SettingsPage::Assistants,
                         "settings-assistants",
                         "sparkles",
@@ -99,6 +109,7 @@ impl Files {
     ) -> Div {
         let p = colors(cx);
         let content = match page {
+            SettingsPage::Terminal => self.terminal_settings(cx),
             SettingsPage::Sidebar => self.sidebar_preferences(cx),
             SettingsPage::Assistants => self.assistants_panel(cx),
             SettingsPage::General => self.general_settings(cx),
@@ -359,8 +370,6 @@ impl Files {
             .child(themes)
             .child(section_label("浏览", p))
             .child(rows);
-        #[cfg(windows)]
-        let general = general.child(self.terminal_button(cx));
         col().size_full().child(general)
     }
 
@@ -436,7 +445,7 @@ impl Files {
     }
 }
 
-fn section_label(label: &'static str, p: Palette) -> Div {
+pub(super) fn section_label(label: &'static str, p: Palette) -> Div {
     div()
         .flex_shrink_0()
         .text_sm()

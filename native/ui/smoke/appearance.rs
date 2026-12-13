@@ -44,7 +44,6 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
         .update(cx, |_, w, cx| {
             capture("drive-usage.png", w, cx);
             assert!(w.try_find("volume-tooltip").is_some());
-            let dir = view.read(cx).shared.borrow().dir.clone();
             let selection = view.read(cx).browser.tab(0).selected.clone();
             let open = |w: &mut Window, cx: &mut App| {
                 key(if cfg!(windows) { "ctrl-," } else { "cmd-," }, w, cx);
@@ -60,7 +59,7 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
                     }
                     draw(w, cx);
                     let mode = if dark { "dark" } else { "light" };
-                    let prefs = profile::Profile::load(&dir).unwrap().preferences;
+                    let prefs = view.read(cx).shared.borrow().profile.preferences.clone();
                     assert_eq!(prefs.theme, theme);
                     assert_eq!(prefs.mode, mode);
                     assert_eq!(colors(cx), theme.palette(dark));
@@ -79,6 +78,14 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
                 }
                 w.click("label-dark-mode", cx);
             }
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| profile::Profile::load(&v.shared.borrow().dir)
+        .is_ok_and(|saved| saved.preferences.theme
+            == *ColorTheme::ALL.last().unwrap()
+            && saved.preferences.mode == "light"));
+    handle
+        .update(cx, |_, w, cx| {
             w.click("theme-经典蓝", cx);
             w.click("done-settings", cx);
             draw(w, cx);

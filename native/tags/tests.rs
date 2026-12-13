@@ -359,11 +359,12 @@ fn sidebar_collapses_localized_defaults_and_batch_handles_missing_rows_in_place(
     ] {
         assert_eq!(names[name], color);
     }
-    let batch = read_batch(
-        root,
-        &[red.clone(), root.join("missing"), custom, green, red],
-    )
-    .unwrap();
+    let batch = BatchReader::default()
+        .read(
+            root,
+            &[red.clone(), root.join("missing"), custom, green, red],
+        )
+        .unwrap();
     assert_eq!(batch.len(), 5);
     assert_eq!(batch[0]["Red"], 6);
     assert!(batch[1].is_empty());
@@ -536,7 +537,7 @@ fn benchmark_batch_tags() {
             fs::metadata(dir.join(DATABASE)).unwrap().len()
         );
         assert_eq!(Catalog::load(dir).unwrap().items.len(), count);
-        let tags = read_batch(dir, &paths).unwrap();
+        let tags = BatchReader::default().read(dir, &paths).unwrap();
         assert!(tags.iter().all(|item| item.get("项目") == Some(&4)));
         for path in paths {
             assert_eq!(fs::read(path).unwrap(), b"original");
@@ -575,7 +576,8 @@ fn tag_batches_preserve_catalog_and_local_tags_across_flushes() {
         vec![],
     );
     assert!(
-        read_batch(dir, &paths)
+        BatchReader::default()
+            .read(dir, &paths)
             .unwrap()
             .iter()
             .all(|tags| tags.get("试验") == Some(&2))
@@ -583,7 +585,7 @@ fn tag_batches_preserve_catalog_and_local_tags_across_flushes() {
     assert_eq!(read(dir, &paths[65]).unwrap().tags["自用"], 3);
     assert!(open(&paths[65]).unwrap().tags.is_empty());
     apply(&engine, dir, &paths, Tags::new(), vec!["试验".into()]);
-    let current = read_batch(dir, &paths).unwrap();
+    let current = BatchReader::default().read(dir, &paths).unwrap();
     assert!(current.iter().all(|tags| !tags.contains_key("试验")));
     assert_eq!(current[65]["自用"], 3);
     assert!(
@@ -591,4 +593,24 @@ fn tag_batches_preserve_catalog_and_local_tags_across_flushes() {
             .iter()
             .all(|path| fs::read(path).unwrap() == b"unchanged")
     );
+}
+
+#[test]
+fn batch_reader_notices_replacements_corruption_and_removal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let file = dir.join("sample.txt");
+    fs::write(&file, b"original").unwrap();
+    let mut reader = BatchReader::default();
+    let paths = std::slice::from_ref(&file);
+    for color in [4, 4, 2] {
+        local_records(dir, &[(&file, "custom", color)]);
+        assert_eq!(reader.read(dir, paths).unwrap()[0]["custom"], color);
+    }
+    fs::write(dir.join(DATABASE), br#"{"names":{},"items":{}}"#).unwrap();
+    assert!(!reader.read(dir, paths).unwrap()[0].contains_key("custom"));
+    fs::write(dir.join(DATABASE), b"").unwrap();
+    assert!(reader.read(dir, paths).is_err());
+    fs::remove_file(dir.join(DATABASE)).unwrap();
+    assert!(!reader.read(dir, paths).unwrap()[0].contains_key("custom"));
 }

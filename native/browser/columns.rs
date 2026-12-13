@@ -51,17 +51,21 @@ impl Browser {
                 };
             }
         }
+        self.subscribe();
+        for (slot, changed) in changed.into_iter().enumerate() {
+            if changed {
+                self.update_column(slot);
+            }
+        }
+    }
+
+    pub(super) fn subscribe(&mut self) {
         let queries = self
             .visible()
             .map(|side| self.tab(side).query(self.show_hidden))
             .chain(self.columns.iter().filter_map(FolderColumn::query))
             .collect();
         self.directories.subscribe(queries);
-        for (slot, changed) in changed.into_iter().enumerate() {
-            if changed {
-                self.update_column(slot);
-            }
-        }
     }
 
     fn update_column(&mut self, slot: usize) {

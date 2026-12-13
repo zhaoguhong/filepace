@@ -1,5 +1,5 @@
+use gpui::TestSupportExt;
 mod layouts;
-#[cfg(windows)]
 mod terminals;
 pub(super) use layouts::SavedEdit;
 mod settings;
@@ -79,7 +79,11 @@ impl Files {
             || mods.platform
             || matches!(
                 self.panel,
-                Panel::None | Panel::Editor(Edit::Filter) | Panel::Commands(_)
+                Panel::None
+                    | Panel::Editor(
+                        Edit::Filter | Edit::Rename(_) | Edit::Folder | Edit::File | Edit::Group(_)
+                    )
+                    | Panel::Commands(_)
             )
         {
             return;
@@ -101,6 +105,20 @@ impl Files {
     }
 
     pub(super) fn cancel_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Panel::Installer {
+            confirm_terminals, ..
+        } = &mut self.panel
+            && *confirm_terminals
+        {
+            *confirm_terminals = false;
+            cx.notify();
+            return;
+        }
+        if matches!(self.panel, Panel::EndTerminals(_)) {
+            self.dismiss(window, cx);
+            self.terminals.focus(window, cx);
+            return;
+        }
         if matches!(self.panel, Panel::Tasks) && self.task_ui.cancel_confirmation() {
             self.dialog_focus.focus(window, cx);
             cx.notify();
@@ -213,14 +231,56 @@ impl Files {
         let (title, content_id) = match &self.panel {
             Panel::None => unreachable!(),
             Panel::Loading(title, _) => (*title, "panel-loading"),
-            Panel::Updates(_) | Panel::Installer(_) => {
+            Panel::Updates(_) | Panel::Installer { .. } => {
                 body = self.update_panel(cx);
-                let id = if matches!(self.panel, Panel::Installer(_)) {
+                let id = if matches!(self.panel, Panel::Installer { .. }) {
                     "panel-installer"
                 } else {
                     "panel-updates"
                 };
                 ("软件更新", id)
+            }
+            Panel::Summary(summary) => {
+                body = summary.render(cx);
+                ("所选项目汇总", "panel-summary")
+            }
+            Panel::Extension(path, value) => {
+                body = body
+                    .child(div().child("更改扩展名可能导致原来的应用无法打开文件。"))
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(format!("{}  →  {}", name(path), value)),
+                    )
+                    .child(
+                        row()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                button("cancel-extension", "", "取消", p)
+                                    .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))),
+                            )
+                            .child(
+                                button("change-extension", "check", "更改扩展名", p)
+                                    .text_color(p.danger)
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        if let Panel::Extension(file, value) =
+                                            std::mem::take(&mut this.panel)
+                                        {
+                                            this.dismiss(w, cx);
+                                            if this
+                                                .browser
+                                                .single_entry(this.browser.active_pane)
+                                                .is_some_and(|e| e.path == file)
+                                            {
+                                                this.submitted(this.engine.rename(file, value));
+                                            }
+                                        }
+                                    }))
+                                    .test_support(),
+                            ),
+                    );
+                ("确认更改扩展名", "panel-extension")
             }
             Panel::Editor(Edit::Search) => {
                 body = self.search_panel(cx);
@@ -328,12 +388,14 @@ impl Files {
                 body = self.remove_group_panel(id, cx);
                 ("删除分组", "panel-remove-group")
             }
-            #[cfg(windows)]
-            Panel::Terminals => {
-                body = self.terminal_options(cx);
-                ("Windows 终端", "panel-terminals")
+            Panel::TerminalPicker(directory) => {
+                body = self.terminal_picker(directory, cx);
+                ("在此打开终端", "panel-terminal-chooser")
             }
-            #[cfg(windows)]
+            Panel::EndTerminals(end) => {
+                body = self.confirm_end(*end, cx);
+                ("结束终端会话", "panel-end-terminals")
+            }
             Panel::CustomTerminal { directory, program } => {
                 body = self.confirm_terminal(program, directory, cx);
                 ("启动自定义终端", "panel-custom-terminal")
@@ -430,6 +492,10 @@ impl Files {
             Panel::Editor(_)
                 | Panel::SavedEdit(_)
                 | Panel::SystemFavorite { .. }
+                | Panel::EndTerminals(_)
+                | Panel::TerminalPicker(_)
+                | Panel::Summary(_)
+                | Panel::Extension(..)
                 | Panel::ConfirmTrash(_)
                 | Panel::ChooseGroup(_)
                 | Panel::RemoveGroup { .. }

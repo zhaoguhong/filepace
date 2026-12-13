@@ -74,12 +74,61 @@ pub(super) async fn check(
     wait_for!(cx, view, |v| !v.browser.tab(0).loading);
     handle
         .update(cx, |_, w, cx| {
-            view.update(cx, |this, cx| {
-                this.browser.select(0, 1, false, false);
-                this.focus.focus(w, cx);
-                cx.notify();
-            });
             draw(w, cx);
+            if view.read(cx).browser.selected_paths(0) != std::slice::from_ref(&child) {
+                w.click(("left-label", 0usize), cx);
+                draw(w, cx);
+            }
+            assert_eq!(
+                view.read(cx).browser.selected_paths(0),
+                std::slice::from_ref(&child)
+            );
+            w.click(("left-label", 0usize), cx);
+            assert!(view.read(cx).pending_rename.is_some());
+            w.double_click(("left-label", 0usize), cx);
+            assert!(view.read(cx).pending_rename.is_none());
+            assert_eq!(view.read(cx).browser.tab(0).path, child);
+            key("left", w, cx);
+            assert_eq!(view.read(cx).browser.tab(0).path, current);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| !v.browser.tab(0).loading);
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            w.click(("left-label", 1usize), cx);
+            draw(w, cx);
+            assert!(matches!(view.read(cx).panel, Panel::None));
+        })
+        .unwrap();
+    cx.background_executor().timer(files::rename_delay()).await;
+    handle
+        .update(cx, |_, w, cx| {
+            w.click(("left-label", 1usize), cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| matches!(
+        v.panel,
+        Panel::Editor(Edit::Rename(_))
+    ));
+    handle
+        .update(cx, |_, w, cx| {
+            capture("toolbar-rename.png", w, cx);
+            assert!(w.try_find("inline-rename").is_some());
+            assert_eq!(
+                view.read(cx).input.read(cx).selected_value().as_ref(),
+                "02-项目会议纪要"
+            );
+            key("escape", w, cx);
+            draw(w, cx);
+            #[cfg(target_os = "macos")]
+            {
+                key("enter", w, cx);
+                draw(w, cx);
+                assert!(w.try_find("inline-rename").is_some());
+                key("escape", w, cx);
+                draw(w, cx);
+            }
             w.dispatch_action(Box::new(menus::RenameSelection), cx);
         })
         .unwrap();
@@ -101,8 +150,13 @@ pub(super) async fn check(
             assert_eq!(view.read(cx).browser.tab(0).selected.len(), 1);
             assert_eq!(
                 view.read(cx).input.read(cx).selected_value().as_ref(),
-                "测试选择"
+                "测试选择.md"
             );
+            key("escape", w, cx);
+            draw(w, cx);
+            assert!(matches!(view.read(cx).panel, Panel::None));
+            view.update(cx, |this, cx| this.act(Action::Edit(Edit::Address), w, cx));
+            draw(w, cx);
             key("tab", w, cx);
             draw(w, cx);
             assert!(view.read(cx).dialog_focus.contains_focused(w, cx));
@@ -123,7 +177,7 @@ pub(super) async fn check(
                 std::fs::read_to_string(current.join("02-项目会议纪要.md")).unwrap(),
                 brief
             );
-            assert!(!current.join("测试选择").exists());
+            assert!(!current.join("测试选择.md").exists());
             view.update(cx, |this, cx| this.act(Action::Settings, w, cx));
             draw(w, cx);
             for _ in 0..12 {
@@ -131,6 +185,48 @@ pub(super) async fn check(
                 assert!(view.read(cx).dialog_focus.contains_focused(w, cx));
             }
             key("escape", w, cx);
+        })
+        .unwrap();
+
+    // Replace just a file's stem, verify the bytes and undo from the toolbar.
+    let original = current.join("02-项目会议纪要.md");
+    let renamed = current.join("新标题.md");
+    handle
+        .update(cx, |_, w, cx| {
+            view.update(cx, |v, cx| {
+                v.act(Action::View(View::Grid), w, cx);
+                v.browser.select(0, 1, false, false);
+                v.focus.focus(w, cx);
+            });
+            draw(w, cx);
+            key("f2", w, cx);
+            draw(w, cx);
+            assert!(w.try_find("inline-rename").is_some());
+            w.input("新标题", cx);
+            capture("toolbar-grid.png", w, cx);
+            assert_eq!(view.read(cx).input.read(cx).value().as_ref(), "新标题.md");
+        })
+        .unwrap();
+    handle.update(cx, |_, w, cx| w.press("enter", cx)).unwrap();
+    wait_for!(cx, view, |v| v.engine.can_undo()
+        && v.browser.selected_paths(0) == std::slice::from_ref(&renamed)
+        && !v.browser.tab(0).loading);
+    assert!(!original.exists());
+    assert_eq!(std::fs::read_to_string(&renamed).unwrap(), brief);
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            w.click("undo-2", cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| !v.engine.has_active()
+        && v.browser.selected_paths(0) == std::slice::from_ref(&original)
+        && !v.browser.tab(0).loading);
+    assert!(!renamed.exists());
+    assert_eq!(std::fs::read_to_string(&original).unwrap(), brief);
+    handle
+        .update(cx, |_, w, cx| {
+            view.update(cx, |v, cx| v.act(Action::View(View::Columns), w, cx));
         })
         .unwrap();
 }

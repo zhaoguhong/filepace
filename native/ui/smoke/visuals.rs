@@ -496,6 +496,7 @@ async fn scroll_and_refresh(
     handle
         .update(cx, |_, w, cx| {
             draw(w, cx);
+            super::marquee::edge(view, w, cx);
             for index in [128, 255, 490, 47, 532, 1, N - 1] {
                 view.update(cx, |v, cx| {
                     v.scroll[0].scroll_to_item(index / v.grid_columns(w), ScrollStrategy::Nearest);

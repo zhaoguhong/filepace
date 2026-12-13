@@ -1,7 +1,17 @@
-//! Windows terminal choices and executable validation.
+//! External application discovery and launch. Directory names always travel as
+//! paths or environment values, never interpolated into shell programs.
 use std::path::{Path, PathBuf};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
 #[cfg(windows)]
-use std::process::Command;
+mod windows;
+#[cfg(windows)]
+use windows as platform;
+mod pty;
+pub mod session;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +24,11 @@ pub enum Terminal {
     #[serde(rename = "windowsTerminal")]
     Wt,
     GitBash,
+    ITerm,
+    Ghostty,
+    WezTerm,
+    Alacritty,
+    Warp,
     Custom(PathBuf),
 }
 
@@ -22,10 +37,15 @@ impl Terminal {
         serde_json::from_value(value.clone()).map_err(|_| "无法识别终端设置，请重新选择".into())
     }
 
-    #[cfg(windows)]
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Auto => "自动",
+            Self::Auto if cfg!(target_os = "macos") => "系统终端",
+            Self::Auto => "自动选择 PowerShell",
+            Self::ITerm => "iTerm2",
+            Self::Ghostty => "Ghostty",
+            Self::WezTerm => "WezTerm",
+            Self::Alacritty => "Alacritty",
+            Self::Warp => "Warp",
             Self::Pwsh => "PowerShell 7",
             Self::WindowsPowerShell => "Windows PowerShell",
             Self::Cmd => "CMD",
@@ -36,9 +56,81 @@ impl Terminal {
     }
 }
 
+#[cfg(target_os = "macos")]
+const BUILTINS: &[Terminal] = &[
+    Terminal::Auto,
+    Terminal::ITerm,
+    Terminal::Ghostty,
+    Terminal::WezTerm,
+    Terminal::Alacritty,
+    Terminal::Warp,
+];
 #[cfg(windows)]
-pub use windows::launch;
+const BUILTINS: &[Terminal] = &[
+    Terminal::Auto,
+    Terminal::Wt,
+    Terminal::Pwsh,
+    Terminal::WindowsPowerShell,
+    Terminal::Cmd,
+    Terminal::GitBash,
+    Terminal::WezTerm,
+    Terminal::Alacritty,
+];
 
+pub fn installed(custom: &[PathBuf]) -> Vec<Terminal> {
+    BUILTINS
+        .iter()
+        .filter(|choice| locate((*choice).clone()).is_ok())
+        .cloned()
+        .chain(
+            custom
+                .iter()
+                .filter(|p| valid_custom(p))
+                .cloned()
+                .map(Terminal::Custom),
+        )
+        .collect()
+}
+
+pub fn valid_custom(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::valid_app(path)
+    }
+    #[cfg(windows)]
+    {
+        is_executable(path)
+    }
+}
+
+pub fn validate_directory(directory: &Path) -> Result<(), String> {
+    if directory.is_absolute() && directory.is_dir() {
+        Ok(())
+    } else {
+        Err(format!("终端起始目录不可用 · {}", directory.display()))
+    }
+}
+
+fn locate(choice: Terminal) -> Result<(Terminal, PathBuf), String> {
+    #[cfg(windows)]
+    {
+        resolve(choice, windows::find)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::find(&choice)
+            .map(|path| (choice, path))
+            .ok_or_else(|| "找不到所选的终端应用，请在设置中重新选择。".into())
+    }
+}
+
+pub fn launch(directory: &Path, choice: Terminal) -> Result<(), String> {
+    validate_directory(directory)?;
+    let (tool, path) = locate(choice)?;
+    platform::launch(directory, &tool, &path)
+}
+
+#[cfg(any(test, windows))]
 pub(super) fn is_executable(path: &Path) -> bool {
     path.is_absolute()
         && path
@@ -66,211 +158,6 @@ fn resolve(
     };
     path.map(|path| (choice, path))
         .ok_or_else(|| "找不到所选的命令行程序，请在设置中重新选择。".into())
-}
-
-#[cfg(windows)]
-mod windows {
-    use super::*;
-    use std::{
-        env,
-        os::windows::{ffi::OsStrExt, process::CommandExt},
-    };
-    use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
-
-    fn env_dir(key: &str) -> Option<PathBuf> {
-        env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-    }
-
-    fn path_dirs() -> impl Iterator<Item = PathBuf> {
-        let paths = env::var_os("PATH").unwrap_or_default();
-        env::split_paths(&paths)
-            .filter(|dir| dir.is_absolute())
-            .collect::<Vec<_>>()
-            .into_iter()
-    }
-
-    // A portable PowerShell 6 installation also has pwsh.exe.
-    fn version_seven(path: &Path) -> bool {
-        use windows_sys::Win32::Storage::FileSystem::{
-            GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
-        };
-        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        unsafe {
-            let size = GetFileVersionInfoSizeW(name.as_ptr(), std::ptr::null_mut());
-            if size == 0 {
-                return false;
-            }
-            let mut data = vec![0u8; size as usize];
-            if GetFileVersionInfoW(name.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
-                return false;
-            }
-            let mut info = std::ptr::null_mut();
-            let mut len = 0;
-            if VerQueryValueW(
-                data.as_ptr().cast(),
-                [b'\\' as u16, 0].as_ptr(),
-                &mut info,
-                &mut len,
-            ) == 0
-                || len < size_of::<VS_FIXEDFILEINFO>() as u32
-                || info.is_null()
-            {
-                return false;
-            }
-            info.cast::<VS_FIXEDFILEINFO>()
-                .read_unaligned()
-                .dwProductVersionMS
-                >> 16
-                == 7
-        }
-    }
-
-    pub(super) fn find(tool: &Terminal) -> Option<PathBuf> {
-        let program_dirs = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
-            .into_iter()
-            .filter_map(env_dir);
-        let aliases = env_dir("LOCALAPPDATA").map(|dir| dir.join("Microsoft/WindowsApps"));
-        match tool {
-            Terminal::WindowsPowerShell | Terminal::Cmd => {
-                let name = if *tool == Terminal::Cmd {
-                    "cmd.exe"
-                } else {
-                    "WindowsPowerShell/v1.0/powershell.exe"
-                };
-                filepace_engine::system_process::system_directory()
-                    .map(|dir| dir.join(name))
-                    .filter(|path| path.is_file())
-            }
-            Terminal::Pwsh => program_dirs
-                .map(|dir| dir.join("PowerShell/7/pwsh.exe"))
-                .chain(aliases.iter().flat_map(|dir| {
-                    [
-                        dir.join("Microsoft.PowerShell_8wekyb3d8bbwe/pwsh.exe"),
-                        dir.join("pwsh.exe"),
-                    ]
-                }))
-                .find(|path| path.is_file())
-                .or_else(|| {
-                    path_dirs()
-                        .chain(dirs::home_dir().map(|dir| dir.join(".dotnet/tools")))
-                        .map(|dir| dir.join("pwsh.exe"))
-                        .find(|path| {
-                            path.is_file()
-                                && (version_seven(path)
-                                    || version_seven(&path.with_extension("dll")))
-                        })
-                }),
-            Terminal::Wt => aliases
-                .into_iter()
-                .chain(path_dirs())
-                .map(|dir| dir.join("wt.exe"))
-                .find(|path| path.is_file()),
-            Terminal::GitBash => program_dirs
-                .chain(env_dir("LOCALAPPDATA").map(|dir| dir.join("Programs")))
-                .map(|dir| dir.join("Git/git-bash.exe"))
-                .chain(path_dirs().flat_map(|dir| {
-                    let launcher = dir.join("git-bash.exe");
-                    let from_git = dir
-                        .parent()
-                        .filter(|_| dir.join("git.exe").is_file())
-                        .map(|parent| parent.join("git-bash.exe"));
-                    std::iter::once(launcher).chain(from_git)
-                }))
-                .find(|path| path.is_file()),
-            _ => None,
-        }
-    }
-
-    pub fn launch(directory: &Path, choice: Terminal) -> Result<(), String> {
-        if !directory.is_absolute() || !directory.is_dir() {
-            return Err("命令行的起始位置必须是有效文件夹".into());
-        }
-        let (tool, path) = resolve(choice, find)?;
-        command_for(directory, &tool, &path)
-            .spawn()
-            .map(drop)
-            .map_err(|e| format!("无法启动 {}：{e}", path.display()))
-    }
-
-    fn command_for(directory: &Path, tool: &Terminal, path: &Path) -> Command {
-        let mut command = Command::new(path);
-        command.current_dir(directory);
-        match tool {
-            Terminal::Pwsh | Terminal::WindowsPowerShell => {
-                // Windows PowerShell can interpret brackets in its inherited cwd as wildcards.
-                command
-                    .env("FILEPACE_TERMINAL_DIRECTORY", directory)
-                    .args(["-NoLogo", "-NoProfile", "-NoExit", "-Command",
-                        "Set-Location -LiteralPath $env:FILEPACE_TERMINAL_DIRECTORY -ErrorAction Stop"])
-                    .creation_flags(CREATE_NEW_CONSOLE);
-            }
-            Terminal::Wt => {
-                command.args(["-d", "."]);
-            }
-            Terminal::GitBash => {
-                command.arg(format!("--cd={}", directory.display()));
-            }
-            Terminal::Cmd => {
-                command.arg("/D").creation_flags(CREATE_NEW_CONSOLE);
-                // cmd cannot inherit a UNC working directory. pushd maps the share
-                // for this session only. Keep the path out of the command text.
-                use std::path::{Component, Prefix};
-                if matches!(directory.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
-                {
-                    command
-                        .env("FILEPACE_TERMINAL_DIRECTORY", directory)
-                        .args(["/E:ON", "/V:OFF", "/K"])
-                        .raw_arg(r#"pushd "%FILEPACE_TERMINAL_DIRECTORY%""#);
-                }
-            }
-            Terminal::Custom(_) => {
-                command.creation_flags(CREATE_NEW_CONSOLE);
-            }
-            Terminal::Auto => unreachable!(),
-        }
-        command
-    }
-
-    #[test]
-    fn discovered_powershells_start_in_the_requested_directory() {
-        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-        let temp = tempfile::tempdir().unwrap();
-        let directory = temp.path().join("文件夹 & [1]");
-        std::fs::create_dir(&directory).unwrap();
-        let directory = std::path::absolute(directory).unwrap();
-        // TEMP can contain an 8.3 user name that PowerShell expands in $PWD.
-        // Keep the original spelling for launch and compare resolved paths.
-        let expected = directory.canonicalize().unwrap();
-        for (tool, major) in [(Terminal::WindowsPowerShell, "5"), (Terminal::Pwsh, "7")] {
-            let Some(path) = find(&tool) else {
-                assert_eq!(tool, Terminal::Pwsh);
-                continue;
-            };
-            let result = command_for(&directory, &tool, &path)
-                .creation_flags(CREATE_NO_WINDOW)
-                .arg("; [Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::WriteLine($PWD.Path); [Console]::WriteLine($PSVersionTable.PSVersion.Major); exit")
-                .output().unwrap();
-            let stdout = String::from_utf8_lossy(&result.stdout);
-            assert!(
-                result.status.success()
-                    && stdout.lines().any(|line| line == major)
-                    && stdout.lines().any(|line| {
-                        let reported = Path::new(line.trim_start_matches('\u{feff}'));
-                        reported.is_absolute()
-                            && reported
-                                .canonicalize()
-                                .is_ok_and(|actual| actual == expected)
-                    }),
-                "{} in {}: {}\n{}",
-                path.display(),
-                directory.display(),
-                stdout,
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
-    }
 }
 
 #[cfg(test)]

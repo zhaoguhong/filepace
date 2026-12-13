@@ -189,6 +189,20 @@ pub enum ColorTheme {
     Classic,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalTheme {
+    TokyoNight,
+    CatppuccinMocha,
+    OneDark,
+    Dracula,
+    GitHubLight,
+    SolarizedLight,
+    #[default]
+    #[serde(other)]
+    Follow,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -198,6 +212,13 @@ pub struct Preferences {
     pub density: String,
     pub auto_update: bool,
     pub terminal: Value,
+    pub terminal_external: bool,
+    pub terminal_shell: crate::terminal::session::Shell,
+    pub terminal_theme: TerminalTheme,
+    pub terminal_font: String,
+    pub terminal_font_size: u8,
+    pub custom_terminals: Vec<PathBuf>,
+    pub hidden_terminals: Vec<crate::terminal::Terminal>,
     pub sidebar_width: f32,
     pub show_sidebar: bool,
     pub show_thumbnails: bool,
@@ -213,6 +234,13 @@ impl Default for Preferences {
             density: "comfortable".into(),
             auto_update: true,
             terminal: Value::String("auto".into()),
+            terminal_external: false,
+            terminal_shell: Default::default(),
+            terminal_theme: TerminalTheme::Follow,
+            terminal_font: String::new(),
+            terminal_font_size: 14,
+            custom_terminals: Vec::new(),
+            hidden_terminals: Vec::new(),
             sidebar_width: 210.0,
             show_sidebar: true,
             show_thumbnails: true,

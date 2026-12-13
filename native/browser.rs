@@ -4,7 +4,9 @@ mod category;
 mod changes;
 mod columns;
 mod listing;
+mod saved_selection;
 mod search;
+use saved_selection::SavedSelection;
 #[cfg(test)]
 mod tests;
 
@@ -50,7 +52,7 @@ pub enum GridSize {
 struct Position {
     filter: String,
     search: Search,
-    selected: HashSet<PathBuf>,
+    selected: SavedSelection,
     anchor: Option<PathBuf>,
     lead: Option<PathBuf>,
     scroll: f32,
@@ -71,12 +73,20 @@ pub struct Tab {
     pub scroll: f32,
     pub loading: bool,
     pub select_after_load: bool,
+    pub output_task: Option<String>,
+    // Paths from a previous visit can arrive in later batches.
+    missing_selection: usize,
+    pending_reveal: Option<Result<PathBuf, PathBuf>>,
     pub unavailable: bool,
     pub used_index: bool,
+    pub watching: bool,
     pub error: Option<String>,
     anchor: Option<PathBuf>,
     lead: Option<PathBuf>,
+    anchor_index: Option<usize>,
     lead_index: Option<usize>,
+    // Only set for selections known to consist entirely of direct children.
+    selection_parent: Option<PathBuf>,
     positions: HashMap<usize, Position>,
 }
 
@@ -96,23 +106,32 @@ impl Tab {
             scroll: 0.0,
             loading: false,
             select_after_load: false,
+            output_task: None,
+            missing_selection: 0,
+            pending_reveal: None,
             unavailable: false,
             used_index: false,
+            watching: true,
             error: None,
             anchor: None,
             lead: None,
+            anchor_index: None,
             lead_index: None,
+            selection_parent: None,
             positions: HashMap::new(),
         }
     }
 
     fn travel(&mut self, target: usize) {
+        self.output_task = None;
+        self.pending_reveal = None;
         self.select_after_load = false;
+        self.selection_parent = None;
         let next = self.positions.remove(&target).unwrap_or_default();
         let here = Position {
             filter: std::mem::replace(&mut self.filter, next.filter),
             search: std::mem::replace(&mut self.search, next.search),
-            selected: std::mem::replace(&mut self.selected, next.selected),
+            selected: std::mem::replace(&mut self.selected, next.selected.restore()).into(),
             anchor: std::mem::replace(&mut self.anchor, next.anchor),
             lead: std::mem::replace(&mut self.lead, next.lead),
             scroll: std::mem::replace(&mut self.scroll, next.scroll),
@@ -122,16 +141,44 @@ impl Tab {
         self.path.clone_from(&self.history[target]);
     }
 
+    pub fn restoring_selection(&self) -> bool {
+        self.missing_selection != 0
+    }
+
+    pub fn selection_message(&self) -> String {
+        format!(
+            "正在恢复选区 · 已找到 {} / {} 项",
+            self.selected.len().saturating_sub(self.missing_selection),
+            self.selected.len()
+        )
+    }
+
+    fn clear_paths(&mut self) {
+        self.selection_parent = None;
+        if self.selected.capacity() > 4096 {
+            self.selected = HashSet::new();
+        } else {
+            self.selected.clear();
+        }
+    }
+
     fn clear_selection(&mut self) {
+        self.missing_selection = 0;
+        self.output_task = None;
+        self.pending_reveal = None;
         self.select_after_load = false;
-        self.selected.clear();
+        self.clear_paths();
+        self.anchor_index = None;
         self.anchor = None;
         self.lead = None;
         self.lead_index = None;
     }
 
     fn select_rows(&mut self, rows: &[Arc<Entry>]) {
+        self.missing_selection = 0;
         self.selected = rows.iter().map(|row| row.path.clone()).collect();
+        self.selection_parent = self.search.is_empty().then(|| self.path.clone());
+        self.anchor_index = (!rows.is_empty()).then_some(0);
         self.anchor = rows.first().map(|row| row.path.clone());
         self.lead = rows.last().map(|row| row.path.clone());
         self.lead_index = rows.len().checked_sub(1);
@@ -168,6 +215,7 @@ pub struct Browser {
     directories: DirectoryCache,
     columns: [columns::FolderColumn; 4],
     rows: [Vec<Arc<Entry>>; 2],
+    row_versions: [u64; 2],
     filter_start: Option<(usize, Position)>,
 }
 
@@ -198,6 +246,7 @@ impl Browser {
             directories: DirectoryCache::new(),
             columns: Default::default(),
             rows: Default::default(),
+            row_versions: [0; 2],
             filter_start: None,
         };
         browser.sync();
@@ -222,19 +271,30 @@ impl Browser {
         &self.rows[side]
     }
 
+    // A marquee is expressed in row indices. Discard it if the directory
+    // watcher, filtering or navigation rebuilt the projection mid-gesture.
+    pub fn row_version(&self, side: usize) -> u64 {
+        self.row_versions[side]
+    }
+
     fn visible(&self) -> std::ops::RangeInclusive<usize> {
         0..=usize::from(self.split)
+    }
+
+    fn sync_side(&mut self, side: usize) {
+        // Keep the peer's projections, including both auxiliary columns.
+        // The directory cache still shares subscriptions across both panes.
+        self.columns[side * 2] = Default::default();
+        self.columns[side * 2 + 1] = Default::default();
+        self.subscribe();
+        self.update_rows(side);
     }
 
     fn sync(&mut self) {
         // Re-evaluate auxiliary columns on the next frame, keeping any
         // worker promoted from a child column to a main pane.
         self.columns = Default::default();
-        let queries = self
-            .visible()
-            .map(|side| self.tab(side).query(self.show_hidden))
-            .collect();
-        self.directories.subscribe(queries);
+        self.subscribe();
         if !self.split {
             self.rows[1] = Vec::new();
         }
@@ -244,6 +304,11 @@ impl Browser {
     }
 
     fn update_rows(&mut self, side: usize) {
+        self.project(side, false);
+    }
+
+    fn project(&mut self, side: usize, snapshot_only: bool) {
+        self.row_versions[side] += 1;
         let pane = &mut self.panes[side];
         let tab = &mut pane.tabs[pane.active];
         let Some(listing) = self.directories.get(&tab.query(self.show_hidden)) else {
@@ -252,10 +317,22 @@ impl Browser {
         tab.loading = listing.loading();
         tab.unavailable = listing.failed;
         tab.used_index = listing.used_index;
+        tab.watching = listing.watching;
         tab.error.clone_from(&listing.error);
         let filter = tab.filter.trim().to_lowercase();
         let rows = &mut self.rows[side];
-        rows.clear();
+        // A watcher refresh can replace every Entry (including its metadata)
+        // without changing a single visible path. Keep the validated selection.
+        let previous = if snapshot_only
+            && !tab.restoring_selection()
+            && !tab.select_after_load
+            && !tab.selected.is_empty()
+        {
+            Some(std::mem::take(rows))
+        } else {
+            rows.clear();
+            None
+        };
         rows.extend(
             listing
                 .rows
@@ -281,8 +358,25 @@ impl Browser {
                 (!row.is_dir, if tab.descending { !value } else { value })
             }),
         }
+        if let Some(previous) = previous
+            && previous.len() == rows.len()
+            && previous
+                .iter()
+                .zip(rows.iter())
+                .all(|(a, b)| a.path.as_os_str() == b.path.as_os_str())
+        {
+            return;
+        }
         // A selection may refer to a row in a batch that has not arrived yet.
         // Prune it only after the final successful snapshot.
+        tab.missing_selection = 0;
+        if tab.loading && !tab.selected.is_empty() {
+            let visible = rows
+                .iter()
+                .filter(|row| tab.selected.contains(&row.path))
+                .count();
+            tab.missing_selection = tab.selected.len().saturating_sub(visible);
+        }
         if !tab.loading && tab.select_after_load {
             tab.select_after_load = false;
             if tab.error.is_none() {
@@ -299,15 +393,22 @@ impl Browser {
                 .map(|entry| entry.path.as_path())
                 .collect();
             tab.selected.retain(|path| found.contains(path.as_path()));
+            tab.selection_parent = tab.search.is_empty().then(|| tab.path.clone());
             tab.anchor.take_if(|path| !tab.selected.contains(path));
             tab.lead.take_if(|path| !tab.selected.contains(path));
         }
         // Resolve a path only when the projection changes. Repeated arrow
         // presses in a large folder can then advance by index in constant time.
-        tab.lead_index = tab
-            .lead
-            .as_ref()
-            .and_then(|path| rows.iter().position(|row| row.path == *path));
+        let resolve = |path: &Option<PathBuf>| {
+            path.as_ref()
+                .and_then(|path| rows.iter().position(|row| row.path == *path))
+        };
+        tab.lead_index = resolve(&tab.lead);
+        tab.anchor_index = if tab.anchor == tab.lead {
+            tab.lead_index
+        } else {
+            resolve(&tab.anchor)
+        };
     }
 
     /// Drain ready batches and directory notifications without waiting on I/O.
@@ -319,7 +420,7 @@ impl Browser {
         self.refresh_columns(Some(&changed));
         for side in self.visible() {
             if changed.contains(&self.tab(side).query(self.show_hidden)) {
-                self.update_rows(side);
+                self.project(side, true);
             }
         }
         true
@@ -329,7 +430,19 @@ impl Browser {
         self.directories.refresh();
         self.refresh_columns(None);
         for side in self.visible() {
-            self.update_rows(side);
+            let query = self.tab(side).query(self.show_hidden);
+            if self
+                .directories
+                .get(&query)
+                .is_some_and(|listing| listing.loading())
+            {
+                self.row_versions[side] += 1;
+                let tab = self.tab_mut(side);
+                tab.loading = true;
+                tab.error = None;
+            } else {
+                self.update_rows(side);
+            }
         }
     }
 
@@ -367,7 +480,7 @@ impl Browser {
         if index < self.panes[side].tabs.len() {
             self.focus(side);
             self.panes[side].active = index;
-            self.sync();
+            self.sync_side(side);
         }
     }
 
@@ -392,7 +505,7 @@ impl Browser {
         if pane.active > index || pane.active == pane.tabs.len() {
             pane.active -= 1;
         }
-        self.sync();
+        self.sync_side(side);
     }
 
     pub fn go(&mut self, side: usize, path: PathBuf) {
@@ -419,14 +532,14 @@ impl Browser {
         tab.history.truncate(tab.index + 1);
         tab.history.push(path);
         tab.travel(tab.index + 1);
-        self.sync();
+        self.sync_side(side);
     }
 
     pub fn back(&mut self, side: usize) {
         let tab = self.tab_mut(side);
         if tab.index > 0 {
             tab.travel(tab.index - 1);
-            self.sync();
+            self.sync_side(side);
         }
     }
 
@@ -434,14 +547,27 @@ impl Browser {
         let tab = self.tab_mut(side);
         if tab.index + 1 < tab.history.len() {
             tab.travel(tab.index + 1);
-            self.sync();
+            self.sync_side(side);
         }
     }
 
+    pub fn restore_hover(&mut self, side: usize, tab: Tab) {
+        *self.tab_mut(side) = tab;
+        self.sync_side(side);
+    }
+
     pub fn up(&mut self, side: usize) {
-        if let Some(parent) = self.tab(side).path.parent() {
-            self.go(side, parent.to_owned());
-        }
+        let tab = self.tab(side);
+        let child = tab.path.clone();
+        let Some(parent) = child.parent() else { return };
+        let scroll = (0..tab.index)
+            .rev()
+            .find(|&i| tab.history[i] == parent)
+            .and_then(|i| tab.positions.get(&i))
+            .map_or(0., |p| p.scroll);
+        self.go(side, parent.to_owned());
+        self.tab_mut(side).scroll = scroll;
+        self.tab_mut(side).pending_reveal = Some(Ok(child));
     }
 
     pub fn begin_filter(&mut self, side: usize, scroll: f32) {
@@ -450,7 +576,8 @@ impl Browser {
             side,
             Position {
                 filter: tab.filter.clone(),
-                selected: tab.selected.clone(),
+                selected: SavedSelection::pack(&tab.selected)
+                    .unwrap_or_else(|| SavedSelection::Paths(tab.selected.clone())),
                 anchor: tab.anchor.clone(),
                 lead: tab.lead.clone(),
                 scroll,
@@ -467,7 +594,8 @@ impl Browser {
         let (side, start) = self.filter_start.take()?;
         let tab = self.tab_mut(side);
         tab.filter = start.filter;
-        tab.selected = start.selected;
+        tab.selection_parent = None;
+        tab.selected = start.selected.restore();
         tab.anchor = start.anchor;
         tab.lead = start.lead;
         tab.scroll = start.scroll;
@@ -487,6 +615,7 @@ impl Browser {
         tab.clear_selection();
         if narrowing {
             // Reuse the already sorted subset on each additional keystroke.
+            self.row_versions[side] += 1;
             self.rows[side].retain(|row| row.matches(&needle));
         } else {
             self.update_rows(side);
@@ -529,6 +658,29 @@ impl Browser {
     }
 
     pub fn sort_by(&mut self, side: usize, sort: Sort) {
+        let tab = self.tab(side);
+        if sort == Sort::Name && tab.sort == sort && !tab.loading && !tab.restoring_selection() {
+            // Name order is total, with directories first in either direction.
+            self.row_versions[side] += 1;
+            let rows = &mut self.rows[side];
+            let folders = rows.partition_point(|row| row.is_dir);
+            let len = rows.len();
+            rows[..folders].reverse();
+            rows[folders..].reverse();
+            let reverse = |i| {
+                if i < folders {
+                    folders - 1 - i
+                } else {
+                    folders + len - 1 - i
+                }
+            };
+            let tab = self.tab_mut(side);
+            tab.descending = !tab.descending;
+            tab.scroll = 0.0;
+            tab.anchor_index = tab.anchor_index.map(reverse);
+            tab.lead_index = tab.lead_index.map(reverse);
+            return;
+        }
         let tab = self.tab_mut(side);
         tab.descending = tab.sort == sort && !tab.descending;
         tab.sort = sort;
@@ -549,36 +701,120 @@ impl Browser {
         let Some(row) = rows.get(index) else { return };
         let pane = &mut self.panes[side];
         let tab = &mut pane.tabs[pane.active];
+        if tab.restoring_selection() {
+            // An explicit new selection supersedes restoration, even with Shift.
+            tab.clear_selection();
+        }
+        tab.output_task = None;
+        tab.pending_reveal = None;
         tab.select_after_load = false;
         let path = &row.path;
-        if extend
-            && let Some(anchor) = tab
-                .anchor
-                .as_ref()
-                .and_then(|anchor| rows.iter().position(|row| row.path == *anchor))
-        {
-            if !toggle {
-                tab.selected.clear();
-            }
+        if !toggle {
+            tab.clear_paths();
+            tab.selection_parent = tab.search.is_empty().then(|| tab.path.clone());
+        }
+        if extend && let Some(anchor) = tab.anchor_index {
             tab.selected.extend(
                 rows[anchor.min(index)..=anchor.max(index)]
                     .iter()
                     .map(|row| row.path.clone()),
             );
         } else {
-            if !toggle {
-                tab.selected.clear();
-            }
             if !toggle || !tab.selected.remove(path) {
                 tab.selected.insert(path.clone());
             }
+            tab.anchor_index = Some(index);
             tab.anchor = Some(path.clone());
         }
         tab.lead = Some(path.clone());
         tab.lead_index = Some(index);
     }
 
+    // Keep the current filter or search available in its original tab. A
+    // pending location must never become an actionable, invisible selection.
+    pub fn reveal_result(&mut self, side: usize, path: &Path) {
+        let Some(parent) = path.parent() else { return };
+        let tab = self.tab(side);
+        if tab.path != parent || !tab.filter.is_empty() || !tab.search.is_empty() {
+            self.new_tab(side, parent.to_owned());
+        }
+        let tab = self.tab_mut(side);
+        tab.clear_selection();
+        tab.pending_reveal = Some(Ok(path.to_owned()));
+    }
+
+    // Resolve only within the intended tab. Workers canonicalize the parent
+    // while a pane can be displaying its /var or /tmp spelling on macOS.
+    pub fn reveal_output(&mut self, side: usize, path: &Path) {
+        let tab = self.tab_mut(side);
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+            && changes::path_key(parent) == changes::path_key(&tab.path)
+            && tab.filter.is_empty()
+            && tab.search.is_empty()
+        {
+            tab.clear_selection();
+            tab.pending_reveal = Some(Ok(tab.path.join(name)));
+        }
+    }
+
+    // Wait for final sort order before scrolling. A late read in the other
+    // pane must not take keyboard focus back from the user.
+    pub fn finish_reveal(&mut self, side: usize) -> Option<Result<usize, PathBuf>> {
+        let pane = &mut self.panes[side];
+        let tab = &mut pane.tabs[pane.active];
+        if tab.loading {
+            return None;
+        }
+        let path = match tab.pending_reveal.take()? {
+            Ok(path) => path,
+            Err(path) => return Some(Err(path)),
+        };
+        let Some(index) = self.rows[side].iter().position(|row| row.path == path) else {
+            return Some(Err(path));
+        };
+        tab.selected.insert(path.clone());
+        tab.anchor_index = Some(index);
+        tab.anchor = Some(path.clone());
+        tab.lead = Some(path);
+        tab.lead_index = Some(index);
+        Some(Ok(index))
+    }
+
+    pub fn select_box(&mut self, side: usize, indices: impl Iterator<Item = usize>, toggle: bool) {
+        let pane = &mut self.panes[side];
+        let tab = &mut pane.tabs[pane.active];
+        if !toggle || tab.restoring_selection() {
+            tab.clear_selection();
+        }
+        tab.output_task = None;
+        tab.pending_reveal = None;
+        tab.select_after_load = false;
+        if tab.selected.is_empty() && tab.search.is_empty() {
+            tab.selection_parent = Some(tab.path.clone());
+        }
+        let mut first = true;
+        for index in indices {
+            let Some(row) = self.rows[side].get(index) else {
+                continue;
+            };
+            if !toggle || !tab.selected.remove(&row.path) {
+                tab.selected.insert(row.path.clone());
+            }
+            if first {
+                tab.anchor_index = Some(index);
+                tab.anchor = Some(row.path.clone());
+                first = false;
+            }
+            tab.lead_index = Some(index);
+        }
+        if let Some(i) = tab.lead_index {
+            tab.lead = Some(self.rows[side][i].path.clone());
+        }
+    }
+
     pub fn select_all(&mut self, side: usize) {
+        self.tab_mut(side).output_task = None;
+        self.tab_mut(side).pending_reveal = None;
         let pane = &mut self.panes[side];
         let tab = &mut pane.tabs[pane.active];
         if tab.loading {
@@ -610,11 +846,10 @@ impl Browser {
         Some(index)
     }
 
-    /// Keep visual order and restrict actions to the visible selection, even
-    /// during an incremental read with a partially restored selection.
+    /// A partially restored selection cannot be submitted as a smaller job.
     fn map_selected<T>(&self, side: usize, f: impl Fn(&Entry) -> T) -> Vec<T> {
         let selected = &self.tab(side).selected;
-        if selected.is_empty() {
+        if selected.is_empty() || self.tab(side).restoring_selection() {
             return Vec::new();
         }
         if selected.len() == 1
@@ -624,11 +859,16 @@ impl Browser {
         {
             return vec![f(row)];
         }
-        self.rows[side]
+        let items: Vec<_> = self.rows[side]
             .iter()
             .filter(|row| selected.contains(&row.path))
             .map(|row| f(row))
-            .collect()
+            .collect();
+        if items.len() == selected.len() {
+            items
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn selected_items(&self, side: usize) -> Vec<(PathBuf, bool)> {

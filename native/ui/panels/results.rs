@@ -150,9 +150,29 @@ fn location(label: &'static str, path: &Path, peer: Option<&Path>, p: Palette) -
         )
 }
 
-fn file_actions(index: usize, path: PathBuf, preview: bool, cx: &Context<Files>) -> Div {
+enum ResultSource {
+    Duplicates,
+    Comparison,
+}
+
+fn file_actions(
+    index: usize,
+    path: PathBuf,
+    preview: bool,
+    source: ResultSource,
+    cx: &Context<Files>,
+) -> Div {
     let p = colors(cx);
     let file = path.clone();
+    // Keep an in-progress comparison and its copy decisions open.
+    let internal = matches!(source, ResultSource::Duplicates);
+    let (symbol, tip) = if internal {
+        ("folder-open", "在 Filepace 中定位")
+    } else if cfg!(windows) {
+        ("external-link", "在资源管理器中显示")
+    } else {
+        ("external-link", "在访达中显示")
+    };
     row()
         .gap_1()
         .when(preview, |el| {
@@ -166,12 +186,16 @@ fn file_actions(index: usize, path: PathBuf, preview: bool, cx: &Context<Files>)
             )
         })
         .child(
-            glyph(("reveal-row", index), "external-link", "在系统中定位", p).on_click(cx.listener(
-                move |_, _, _, cx| {
+            glyph(("reveal-row", index), symbol, tip, p)
+                .on_click(cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
-                    cx.reveal_path(&path);
-                },
-            )),
+                    if internal {
+                        this.locate_result(&path, w, cx);
+                    } else {
+                        cx.reveal_path(&path);
+                    }
+                }))
+                .test_support(),
         )
 }
 
@@ -426,7 +450,13 @@ impl Files {
                                     ),
                             )
                             .child(display_size(item.size))
-                            .child(file_actions(index, item.path.clone(), true, cx)),
+                            .child(file_actions(
+                                index,
+                                item.path.clone(),
+                                true,
+                                ResultSource::Duplicates,
+                                cx,
+                            )),
                     )
                 },
                 cx,
@@ -784,6 +814,7 @@ impl Files {
                         index * 2 + side,
                         path,
                         info.size.is_some(),
+                        ResultSource::Comparison,
                         cx,
                     ));
                 }

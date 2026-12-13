@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::panels::button;
 use crate::updates;
+use gpui::TestSupportExt;
 
 impl Files {
     pub(super) fn update_settings(&self, cx: &Context<Self>) -> gpui::Div {
@@ -88,7 +89,11 @@ impl Files {
                                     "正在下载并校验签名，关闭即可取消…",
                                     cx,
                                     move |cancel| download.download(cancel),
-                                    Panel::Installer,
+                                    |installer| Panel::Installer {
+                                        installer,
+                                        confirm_terminals: false,
+                                        error: None,
+                                    },
                                 );
                             })),
                     );
@@ -97,7 +102,11 @@ impl Files {
                 }
                 body = body.child(buttons);
             }
-            Panel::Installer(installer) => {
+            Panel::Installer {
+                installer,
+                confirm_terminals,
+                error,
+            } => {
                 body = body
                     .child(format!("Filepace {} 的安装包已通过签名校验。", installer.version()))
                     .child(if cfg!(windows) {
@@ -105,6 +114,16 @@ impl Files {
                     } else {
                         "Filepace 将保存工作区并退出。请在打开的磁盘映像中将 Filepace 拖到“应用程序”文件夹。"
                     });
+                if let Some(error) = error {
+                    body = body.child(div().text_color(p.danger).child(error.clone()));
+                }
+                if *confirm_terminals {
+                    body = body.child(
+                        div()
+                            .text_color(p.danger)
+                            .child("退出会结束所有窗口的内置终端，正在运行的命令可能中断。"),
+                    );
+                }
                 if self.engine.has_active() {
                     body = body.child(
                         div()
@@ -117,13 +136,32 @@ impl Files {
                             .justify_end()
                             .gap_2()
                             .child(
-                                button("later-update", "", "稍后", p)
-                                    .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))),
+                                button(
+                                    "later-update",
+                                    "",
+                                    if *confirm_terminals {
+                                        "取消"
+                                    } else {
+                                        "稍后"
+                                    },
+                                    p,
+                                )
+                                .on_click(cx.listener(|this, _, w, cx| this.cancel_overlay(w, cx))),
                             )
                             .child(
-                                button("install-update", "", "退出并打开安装包", p)
-                                    .bg(p.selected)
-                                    .on_click(cx.listener(|this, _, _, cx| this.launch_update(cx))),
+                                button(
+                                    "install-update",
+                                    "",
+                                    if *confirm_terminals {
+                                        "结束终端并安装"
+                                    } else {
+                                        "退出并打开安装包"
+                                    },
+                                    p,
+                                )
+                                .test_support()
+                                .bg(p.selected)
+                                .on_click(cx.listener(|this, _, _, cx| this.launch_update(cx))),
                             ),
                     );
                 }
@@ -134,26 +172,54 @@ impl Files {
     }
 
     fn launch_update(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.panel, Panel::Installer(_)) || self.engine.has_active() {
-            cx.notify();
-            return;
-        }
         self.save();
-        self.shared.borrow_mut().save();
-        if let Some(error) = self.shared.borrow().flush_error.clone() {
-            self.panel = update_error(error);
-            cx.notify();
-            return;
-        }
-        let Panel::Installer(installer) = std::mem::take(&mut self.panel) else {
+        // During dispatch the originating window is borrowed by GPUI. Defer
+        // to include its hidden terminals as well as those in other windows.
+        let view = cx.weak_entity();
+        let app: &mut App = cx;
+        app.defer(move |cx| {
+            let running = terminals::running_owner(cx).is_some();
+            let _ = view.update(cx, |this, cx| this.finish_update(running, cx));
+        });
+    }
+
+    fn finish_update(&mut self, running: bool, cx: &mut Context<Self>) {
+        let Panel::Installer {
+            confirm_terminals,
+            error,
+            ..
+        } = &mut self.panel
+        else {
             return;
         };
-        match installer.launch() {
-            Err(error) => self.panel = update_error(error),
-            Ok(()) if self.engine.try_close() => cx.quit(),
-            Ok(()) => self.panel = update_error("文件任务尚未完成，请先关闭安装程序。".into()),
+        if running && !*confirm_terminals {
+            *confirm_terminals = true;
+            cx.notify();
+            return;
         }
-        cx.notify();
+        *confirm_terminals = false;
+        if let Err(reason) = self.shared.borrow_mut().prepare_exit() {
+            *error = Some(reason);
+            cx.notify();
+            return;
+        }
+        let engine = self.engine.clone();
+        match engine.close_with(|| {
+            let Panel::Installer { installer, .. } = std::mem::take(&mut self.panel) else {
+                unreachable!()
+            };
+            installer.launch()
+        }) {
+            Err(reason) => {
+                if let Panel::Installer { error, .. } = &mut self.panel {
+                    *error = Some(reason);
+                } else {
+                    self.panel = update_error(reason);
+                }
+                cx.notify();
+            }
+            Ok(()) => cx.quit(),
+        }
     }
 }
 

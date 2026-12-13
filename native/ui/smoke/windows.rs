@@ -48,6 +48,7 @@ pub(super) async fn check(
         .unwrap();
     wait_for!(cx, &other, |v| !v.browser.tab(0).loading
         && !v.browser.tab(1).loading);
+    terminal::check_split(second, &other, handle, view, cx).await;
     // Shared appearance must not affect the other window's pane or selection.
     let selected = view.read_with(cx, |v, _| v.browser.tab(0).selected.clone());
     second
@@ -88,6 +89,7 @@ pub(super) async fn check(
                 v.focus_pane(0);
                 v.save();
             });
+            super::marquee::split(&other, w, cx);
             capture("second-window.png", w, cx);
             let start = w.find(("left-label", 0usize)).bounds().center();
             let end = w.find(("right-label", 1usize)).bounds().center();

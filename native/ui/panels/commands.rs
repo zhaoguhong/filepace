@@ -14,6 +14,9 @@ struct Command {
 impl Command {
     fn matches(&self, text: &str) -> bool {
         let aliases = match self.action {
+            Action::Info => "显示简介 属性 汇总 information properties",
+            Action::Locate => "在系统中定位 reveal finder explorer",
+            Action::Reveal => "在系统中查看目录 finder explorer",
             Action::Rename => "改名 rename",
             Action::Duplicate => "拷贝 副本 duplicate",
             Action::Preview => "查看 preview",
@@ -28,7 +31,9 @@ impl Command {
             Action::ManageSidebar => "管理侧栏 侧边栏 个人收藏 sidebar",
             Action::Split => "分栏 双窗 split",
             Action::Layouts => "保存布局 工作区 已存搜索 layout",
-            Action::Terminal => "命令行 shell terminal",
+            Action::Terminal(_) => "在此打开终端 命令行 shell terminal",
+            Action::EmbeddedTerminal(_) | Action::ToggleTerminal => "内嵌 命令行 shell terminal",
+            Action::TerminalPicker | Action::ManageTerminals => "终端设置 terminal",
             Action::Unzip => "解压缩 zip",
             _ => "",
         };
@@ -47,6 +52,22 @@ pub(in crate::ui) struct Commands {
 }
 
 impl Commands {
+    #[cfg(feature = "ui-smoke")]
+    pub(in crate::ui) fn index_of(&self, label: &str) -> usize {
+        self.matches
+            .iter()
+            .position(|&i| self.items[i].label == label)
+            .unwrap()
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(in crate::ui) fn system_locations(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| matches!(item.action, Action::Locate | Action::Reveal))
+            .count()
+    }
+
     pub(in crate::ui) fn is_menu(&self) -> bool {
         self.position.is_some()
     }
@@ -106,6 +127,14 @@ impl Files {
         let desktop = self.shared.borrow();
         let profile = &desktop.profile;
         let tab = self.browser.tab(self.browser.active_pane);
+        // Capture the right-clicked folder now. Delayed reads and a change of
+        // selection while the menu is open must never redirect the shell.
+        let folder = self
+            .browser
+            .single_entry(self.browser.active_pane)
+            .filter(|entry| context && entry.navigable())
+            .map(|entry| entry.path.clone());
+        let target = folder.clone().unwrap_or_else(|| tab.path.clone());
         let rename = if tab.selected.len() > 1 {
             "批量重命名"
         } else {
@@ -145,19 +174,54 @@ impl Files {
             (
                 "文件操作",
                 vec![
-                    ("folder-open", "打开所选项目", "Enter", Open),
+                    ("folder-open", "打开所选项目", key("⌘O", "Enter"), Open),
+                    ("app-window", "打开方式…", "", OpenWith),
+                    ("plus", "在新标签页打开", "", FolderTab),
+                    ("columns-2", "在另一栏打开", "", FolderOther),
+                    ("app-window", "在新窗口打开", "", FolderWindow),
                     ("eye", "快速预览", "空格", Preview),
-                    ("pencil", rename, "F2", Rename),
+                    (
+                        "file-text",
+                        if tab.selected.len() > 1 {
+                            "所选项目汇总"
+                        } else {
+                            properties::INFO
+                        },
+                        key("⌘I", "Alt+Enter"),
+                        Info,
+                    ),
+                    ("folder-plus", "用所选项目新建文件夹", "", GroupSelection),
+                    ("pencil", rename, key("Return / F2", "F2"), Rename),
                     ("sparkles", "AI 批量改名", "", Ask(chat::Idea::Rename)),
                     ("folder-tree", "AI 文件分组", "", Ask(chat::Idea::Organize)),
                     ("file-text", "AI 解释文件类型", "", Ask(chat::Idea::Explain)),
                     ("tags", "文件标签", "", Tags),
-                    ("copy", "创建副本", "", Duplicate),
-                    ("external-link", "在系统中定位", "", Locate),
-                    ("copy", "复制路径", "", CopyPath),
+                    ("copy", "创建副本", key("⌘D", ""), Duplicate),
+                    (
+                        "external-link",
+                        key("在访达中显示", "在资源管理器中显示"),
+                        "",
+                        Locate,
+                    ),
+                    (
+                        "external-link",
+                        "在外部终端打开",
+                        "",
+                        Terminal(Some(target.clone())),
+                    ),
+                    (
+                        "terminal",
+                        "在内置终端打开",
+                        "",
+                        EmbeddedTerminal(Some(target)),
+                    ),
+                    ("copy", "复制路径", key("⌥⌘C", "Ctrl+Shift+C"), CopyPath),
                     ("copy", "复制", key("⌘C", "Ctrl+C"), Copy(false)),
                     ("scissors", "剪切", key("⌘X", "Ctrl+X"), Copy(true)),
+                    ("clipboard-paste", "粘贴到此文件夹", "", PasteInto),
                     ("clipboard-paste", "粘贴", key("⌘V", "Ctrl+V"), Paste),
+                    #[cfg(target_os = "macos")]
+                    ("arrow-right", "将项目移到这里", "⌥⌘V", MovePaste),
                     ("archive", "压缩为 ZIP", "", Zip),
                     ("archive-restore", "解压 ZIP…", "", Unzip),
                     (
@@ -180,13 +244,23 @@ impl Files {
                         "",
                         CopyToOther(true),
                     ),
-                    ("trash", "移到回收站", key("⌘⌫", "Del"), Trash),
+                    (
+                        "trash",
+                        key("移到废纸篓", "移到回收站"),
+                        key("⌘⌫", "Del"),
+                        Trash,
+                    ),
                 ],
             ),
             (
                 "目录与窗口",
                 vec![
-                    ("folder-plus", "新建文件夹", "", Edit(super::Edit::Folder)),
+                    (
+                        "folder-plus",
+                        "新建文件夹",
+                        key("⇧⌘N", "Ctrl+Shift+N"),
+                        Edit(super::Edit::Folder),
+                    ),
                     ("file-plus", "新建文件", "", Edit(super::Edit::File)),
                     (
                         "search",
@@ -204,11 +278,23 @@ impl Files {
                     ("refresh-cw", "刷新", key("⌘R", "Ctrl+R"), Refresh),
                     ("plus", "新建标签页", key("⌘T", "Ctrl+T"), NewTab),
                     ("undo-2", "撤销", key("⌘Z", "Ctrl+Z"), Undo),
-                    ("star", favorite, key("⌘D", "Ctrl+D"), Favorite),
+                    ("star", favorite, "", Favorite),
                     ("columns-2", split, "F6", Split),
                     ("app-window", "在新窗口打开目录", "", NewWindow),
-                    ("external-link", "在系统中查看目录", "", Reveal),
-                    ("terminal", "在此打开终端", "", Terminal),
+                    (
+                        "external-link",
+                        key("在访达中打开当前目录", "在资源管理器中打开当前目录"),
+                        "",
+                        Reveal,
+                    ),
+                    (
+                        "panel-bottom",
+                        "显示或收起内置终端",
+                        "Ctrl+`",
+                        ToggleTerminal,
+                    ),
+                    ("terminal", "选择终端…", "", TerminalPicker),
+                    ("settings-2", "终端设置", "", ManageTerminals),
                     ("trash", "回收站", "", Bin),
                 ],
             ),
@@ -225,19 +311,19 @@ impl Files {
                     (
                         "list",
                         "列表视图",
-                        key("⌘1", "Ctrl+1"),
+                        key("⌘2", "Ctrl+Shift+6"),
                         View(crate::browser::View::List),
                     ),
                     (
                         "columns-3",
                         "列视图",
-                        key("⌘2", "Ctrl+2"),
+                        key("⌘3", "Ctrl+Shift+3"),
                         View(crate::browser::View::Columns),
                     ),
                     (
                         "layout-grid",
                         "图标视图",
-                        key("⌘3", "Ctrl+3"),
+                        key("⌘1", "Ctrl+Shift+2"),
                         View(crate::browser::View::Grid),
                     ),
                     (
@@ -286,7 +372,10 @@ impl Files {
                             Ask(chat::Idea::Organize | chat::Idea::Rename) => {
                                 tab.selected.len() > 1
                             }
-                            Open | Locate => tab.selected.len() == 1,
+                            Open => tab.selected.len() == 1,
+                            OpenWith | Info | GroupSelection | FolderTab | FolderOther
+                            | FolderWindow | PasteInto => true,
+                            Terminal(_) | EmbeddedTerminal(_) => folder.is_some(),
                             CopyToOther(_) => {
                                 self.browser.split
                                     && self.browser.tab(0).path != self.browser.tab(1).path
@@ -297,21 +386,29 @@ impl Files {
                             _ => false,
                         }
                     } else {
-                        matches!(
-                            action,
-                            Paste
-                                | Edit(
-                                    super::Edit::Folder | super::Edit::File | super::Edit::Search
-                                )
-                                | Ask(chat::Idea::Search)
-                                | Refresh
-                                | Favorite
-                                | NewTab
-                                | NewWindow
-                                | Reveal
-                                | Terminal
-                                | Usage
-                        ) || matches!(action, Compare) && self.browser.split
+                        #[cfg(target_os = "macos")]
+                        let move_here = matches!(action, MovePaste);
+                        #[cfg(windows)]
+                        let move_here = false;
+                        move_here
+                            || matches!(
+                                action,
+                                Paste
+                                    | Edit(
+                                        super::Edit::Folder
+                                            | super::Edit::File
+                                            | super::Edit::Search
+                                    )
+                                    | Ask(chat::Idea::Search)
+                                    | Refresh
+                                    | Favorite
+                                    | NewTab
+                                    | NewWindow
+                                    | Terminal(_)
+                                    | EmbeddedTerminal(_)
+                                    | Usage
+                            )
+                            || matches!(action, Compare) && self.browser.split
                     };
                     if !show || !enabled {
                         continue;
@@ -430,6 +527,7 @@ impl Files {
         let side = self.browser.active_pane;
         let tab = self.browser.tab(side);
         match action {
+            _ if tab.restoring_selection() => "正在恢复选区，请稍候或重新选择",
             Action::Ask(chat::Idea::Rename) => "请在同一文件夹选 2 至 10,000 项",
             Action::Back => "没有更早的浏览记录",
             Action::Forward => "没有后续浏览记录",
@@ -453,7 +551,13 @@ impl Files {
                 "同一目录无需移动"
             }
             Action::Unzip if !tab.unavailable => "只选择 ZIP 压缩包",
-            Action::Paste | Action::Unzip | Action::Edit(_) => "当前目录不可用",
+            Action::Paste
+            | Action::Unzip
+            | Action::Edit(_)
+            | Action::Terminal(_)
+            | Action::EmbeddedTerminal(_)
+            | Action::ToggleTerminal
+            | Action::TerminalPicker => "当前目录不可用",
             _ if tab.select_after_load => "等待读取结束后全选",
             _ => "请先选择文件或文件夹",
         }
@@ -472,7 +576,17 @@ impl Files {
         } else {
             self.command_reason(&cmd.action)
         };
-        let row = button(("cmd-row", i), cmd.icon, cmd.label, p)
+        let group_label;
+        let label = if menu && matches!(cmd.action, Action::GroupSelection) {
+            group_label = format!(
+                "用所选的 {} 项新建文件夹",
+                self.browser.tab(self.browser.active_pane).selected.len()
+            );
+            &group_label
+        } else {
+            cmd.label
+        };
+        let row = button(("cmd-row", i), cmd.icon, label, p)
             .w_full()
             .justify_start()
             .h(px(if menu { 29. } else { 36. }))
@@ -551,7 +665,7 @@ impl Files {
         let p = colors(cx);
         let size = window.viewport_size();
         let position = view.position.unwrap_or_default();
-        let width = px(236.);
+        let width = px(260.);
         let height = px(view.matches.len() as f32 * 29.).min(size.height - px(34.));
         let x = position.x.min(size.width - width - px(10.)).max(px(6.));
         let y = position.y.min(size.height - height - px(22.)).max(px(6.));

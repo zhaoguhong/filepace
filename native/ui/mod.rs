@@ -4,8 +4,10 @@ mod chat;
 mod columns;
 mod files;
 mod geometry;
+mod marquee;
 pub(crate) mod menus;
 mod panels;
+mod properties;
 mod search;
 mod shell;
 mod shortcuts;
@@ -15,6 +17,8 @@ pub(crate) mod smoke;
 mod style;
 mod tag_cache;
 mod tag_picker;
+mod terminals;
+pub(crate) use terminals::confirm_quit;
 mod thumbnails;
 mod update_panel;
 
@@ -90,14 +94,15 @@ enum Panel {
     #[default]
     None,
     Editor(Edit),
+    Extension(PathBuf, String),
+    Summary(properties::Summary),
     Commands(Box<panels::Commands>),
     Tasks,
     Settings(SettingsPage),
     ChatScope,
     GroupMove(Box<chat::GroupMove>),
-    #[cfg(windows)]
-    Terminals,
-    #[cfg(windows)]
+    TerminalPicker(PathBuf),
+    EndTerminals(terminals::End),
     CustomTerminal {
         program: PathBuf,
         directory: PathBuf,
@@ -113,7 +118,11 @@ enum Panel {
         manage: bool,
     },
     Updates(Option<crate::updates::Release>),
-    Installer(crate::updates::Installer),
+    Installer {
+        installer: crate::updates::Installer,
+        confirm_terminals: bool,
+        error: Option<String>,
+    },
     Layouts(UniformListScrollHandle),
     SavedEdit(Box<panels::SavedEdit>),
     Compare(Box<panels::CompareView>),
@@ -151,6 +160,8 @@ enum Panel {
     Loading(&'static str, Cancel),
 }
 
+const TOOLBAR_HEIGHT: f32 = 46.;
+
 struct Files {
     shared: Shared,
     id: usize,
@@ -169,7 +180,13 @@ struct Files {
     focus: FocusHandle,
     dialog_focus: FocusHandle,
     input: Entity<InputState>,
+    pending_rename: Option<gpui::Task<()>>,
+    prefix: Option<(usize, u64, std::time::Instant, String)>,
+    clipboard_stamp: u64,
+    marquee: Option<marquee::Marquee>,
+    hover_drag: Option<files::HoverDrag>,
     chat: chat::Chat,
+    terminals: terminals::Dock,
     tag_color: u8,
     tag_names: crate::tags::Tags,
     tag_load: u64,
@@ -263,6 +280,10 @@ impl Files {
                         InputEvent::PressEnter { .. } => {
                             this.submit(edit.clone(), value, window, cx)
                         }
+                        InputEvent::Blur if matches!(edit, Edit::Rename(_)) => {
+                            this.panel = Panel::None;
+                            cx.notify();
+                        }
                         InputEvent::Blur if matches!(edit, Edit::Filter) => {
                             this.commit_inline_filter();
                             cx.notify();
@@ -315,9 +336,14 @@ impl Files {
                 .focus(w, cx);
         })
         .detach();
-        cx.observe_window_activation(window, |this, window, _| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.shared.borrow_mut().system.refresh();
+            } else {
+                this.pending_rename = None;
+                if this.marquee.take().is_some() {
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -327,9 +353,9 @@ impl Files {
         })
         .detach();
         let view_handle = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |w, cx| {
             view_handle
-                .update(cx, |this, cx| this.allow_close(cx))
+                .update(cx, |this, cx| this.request_close(w, cx))
                 .unwrap_or(true)
         });
         // Low-frequency fallback for watchers, chat and file task state.
@@ -364,7 +390,13 @@ impl Files {
             focus,
             dialog_focus: cx.focus_handle(),
             input,
+            pending_rename: None,
+            prefix: None,
+            clipboard_stamp: crate::clipboard::revision(),
+            marquee: None,
+            hover_drag: None,
             chat: chat::Chat::new(window, cx),
+            terminals: Default::default(),
             tag_color: 0,
             tag_names: Default::default(),
             tag_load: 0,
@@ -414,6 +446,15 @@ impl Files {
         }
         self.sync_assistants(cx);
         let mut changed = self.chat.poll() | self.tag_cache.poll();
+        if crate::clipboard::has_cut() {
+            let stamp = crate::clipboard::revision();
+            if stamp != self.clipboard_stamp {
+                cx.refresh_windows();
+                changed = true;
+            }
+            self.clipboard_stamp = stamp;
+            crate::clipboard::expire(stamp);
+        }
         let revision = self.engine.revision();
         if revision != self.revision {
             let changes = {
@@ -460,11 +501,34 @@ impl Files {
                         .retain(|id, _| active.contains(id.as_str()));
                 }
             }
+            for side in 0..=usize::from(self.browser.split) {
+                let tab = self.browser.tab(side);
+                if let Some(id) = &tab.output_task
+                    && let Some(t) = latest.iter().find(|t| &t.id == id && !t.active())
+                {
+                    let tab = self.browser.tab_mut(side);
+                    tab.output_task = None;
+                    if t.status == "done"
+                        && let Some(output) = &t.output
+                    {
+                        self.browser.reveal_output(side, output);
+                    }
+                }
+            }
             self.tasks = latest;
             self.revision = revision;
             changed = true;
         }
         changed |= self.browser.poll();
+        if changed
+            && let Panel::Editor(Edit::Rename(path)) = &self.panel
+            && self
+                .browser
+                .single_entry(self.browser.active_pane)
+                .is_none_or(|entry| entry.path != *path)
+        {
+            self.panel = Panel::None;
+        }
         if let Some((task, conflict)) = self
             .tasks
             .iter()
@@ -531,26 +595,26 @@ impl Files {
     }
 
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let allowed = {
+        let result = {
             let mut desktop = self.shared.borrow_mut();
             desktop.sessions.insert(self.id, self.snapshot());
             desktop.close(self.id)
         };
-        if !allowed && self.shared.borrow().system.writing() {
-            self.message = "正在同步收藏，请稍后再关闭窗口".into();
-            cx.notify();
-        } else if !allowed {
+        let Err(error) = result else {
+            return true;
+        };
+        if self.engine.has_active() {
             self.release_preview(cx);
             self.preview_source = None;
             self.preview_return = None;
             if let Panel::Loading(_, cancel) = &self.panel {
                 cancel.store(true, Ordering::Relaxed);
             }
-            self.message = "文件任务尚未结束，请先完成或取消任务".into();
             self.panel = Panel::Tasks;
-            cx.notify();
         }
-        allowed
+        self.message = format!("窗口未关闭，请重试。{error}");
+        cx.notify();
+        false
     }
 
     fn navigate(&mut self, side: usize, change: impl FnOnce(&mut Browser)) {
@@ -721,6 +785,7 @@ impl Files {
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_rename = None;
         if let Panel::Loading(_, cancel) = &self.panel {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -736,6 +801,13 @@ impl Files {
         self.sidebar_error = None;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    fn submitted_to(&mut self, side: usize, result: Result<String, String>) {
+        if let Ok(id) = &result {
+            self.browser.tab_mut(side).output_task = Some(id.clone());
+        }
+        self.submitted(result);
     }
 
     fn submitted(&mut self, result: Result<String, String>) {
