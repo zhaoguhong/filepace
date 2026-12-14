@@ -229,12 +229,19 @@ impl Files {
         m.update(scroll, len);
     }
 
-    fn finish_marquee(&mut self, position: Position, cx: &mut Context<Self>) {
+    fn finish_marquee(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(m) = &mut self.marquee else { return };
-        cx.stop_propagation();
-        m.pointer = position;
+        m.pointer = event.position;
         self.refresh_marquee();
         let m = self.marquee.take().unwrap();
+        // On Windows the entire row is clickable. On macOS a single click
+        // in the whitespace still clears the selection. Let GPUI route an
+        // undragged release to the original row (or the empty list area).
+        if !m.cancelled && m.hits.is_none() && (cfg!(windows) || event.click_count == 2) {
+            cx.notify();
+            return;
+        }
+        cx.stop_propagation();
         let side = m.side;
         if let Some(hits) = &m.hits {
             let end = m.end(&self.scroll[side].0.borrow().base_handle);
@@ -290,11 +297,11 @@ impl Files {
         });
         let release = cx.listener(|this, ev: &MouseUpEvent, _, cx| {
             if ev.button == MouseButton::Left {
-                this.finish_marquee(ev.position, cx);
+                this.finish_marquee(ev, cx);
             }
         });
         // Last painted, first in bubble order. GPUI clears pending row clicks
-        // during capture before we consume mouse-up, even outside the pane.
+        // during capture before we consume a box selection, even outside the pane.
         gpui::canvas(
             |_, _, _| (),
             move |_, _, w, _| {

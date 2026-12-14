@@ -92,7 +92,12 @@ pub(super) fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui
             assert_eq!(selected(view.read(cx), 0), [0, 3, 4]);
             press(w, cx, start, false);
             release(w, cx, start);
-            assert!(selected(view.read(cx), 0).is_empty());
+            if cfg!(windows) {
+                assert_eq!(selected(view.read(cx), 0), [1]);
+                view.update(cx, |v, _| v.browser.clear_selection(0));
+            } else {
+                assert!(selected(view.read(cx), 0).is_empty());
+            }
             press(w, cx, start, false);
             motion(w, cx, end);
             view.update(cx, |v, _| v.browser.sort_by(0, Sort::Name));

@@ -1,6 +1,6 @@
 # Filepace
 
-[简体中文](README.md) · [Downloads](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0) · [User guide](docs/guide.en.md) · [Run from source](#run-from-source)
+[简体中文](README.md) · [Downloads](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) · [User guide](docs/guide.en.md) · [Run from source](#run-from-source)
 
 Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the left, open the archive folder on the right, press Space to preview a photo and copy your picks across. Each pane keeps its own tabs, selection and filters.
 
@@ -11,16 +11,16 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 
 ## Install or upgrade
 
-[**0.20.0**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0) is the stable Rust and GPUI release. It runs without a WebView and has a Simplified Chinese interface.
+[**0.20.1**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) fixes double-clicks on the empty part of a folder row or tile. Filepace uses Rust and GPUI, runs without a WebView and has a Simplified Chinese interface.
 
 | Download | Installation |
 | --- | --- |
-| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0/Filepace_0.20.0_aarch64.dmg) | Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. |
-| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0/Filepace_0.20.0_x64-setup.exe) | Run the installer for the current user. Direct3D 11 is required. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md) |
+| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.1/Filepace_0.20.1_aarch64.dmg) | Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. |
+| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.1/Filepace_0.20.1_x64-setup.exe) | Run the installer for the current user. Direct3D 11 is required. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md) |
 
-Check the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0) before installing. Finish any file tasks and quit Filepace. In 0.14.0, confirm the update in the app. RC.1 and RC.2 require one manual upgrade. On Windows quit both versions first. The stable installer replaces the old app and removes the registered default RC installation. On first launch, Filepace imports compatible settings, favorites, layouts and tabs without changing the original data. If a native profile already exists, it keeps your preferences and saves previous windows as layouts. [Backup and migration](migration/README.md).
+Check the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) before installing. Finish any file tasks and quit Filepace. In 0.20.0, go to Settings → Update & About and check for updates. In 0.14.0, confirm the update in the app. RC.1 and RC.2 require one manual upgrade. On Windows quit both versions first. The stable installer replaces the old app and removes the registered default RC installation. On first launch, Filepace imports compatible settings, favorites, layouts and tabs without changing the original data. If a native profile already exists, it keeps your preferences and saves previous windows as layouts. [Backup and migration](migration/README.md).
 
-## New in 0.20.0
+## New in the 0.20 series
 
 - **Select and organize files.** Drag from empty space to select several items. Right-click to move them into a new folder in one step. To rename one file, select it, pause and click its name again.
 - **Work in a [terminal](docs/guide.en.md#terminals).** Press <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> to start a shell in the active folder. Each tab keeps its own session. Commands keep running when you hide the panel.

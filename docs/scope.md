@@ -1,5 +1,11 @@
 # Native desktop verification
 
+## Folder double-clicks · 2026-12-14
+
+Before the fix, double-clicking the right side of a folder row in the macOS graphical harness left the parent directory open. After the fix, double-clicking outside the name and icon entered the folder in both List and Grid. The harness also verified double-clicking a selected name while rename was pending, dragging a selection rectangle, cancelling with Escape and sorting during a drag. One run timed out waiting for a thumbnail in the 640-image test. A full rerun passed.
+
+The macOS workspace run passed 246 tests and skipped five. The release build and Clippy with the UI harness passed, including a Windows GNU cross-target Clippy check. A separate temporary macOS build exercised the Windows click handling branch and verified that a stationary single click on the row selected it. Physical mouse input on Windows remains untested.
+
 ## Stable upgrade path · 2026-12-14
 
 On Apple Silicon, 246 workspace tests passed and five opt-in tests were skipped. The local release build, macOS and Windows GNU cross-target Clippy with the UI harness, and NSIS compilation of both installer modes passed. Fixtures checked split sessions, active tabs and history, saved layouts, preferences, favorite groups, native profile precedence and non-overwriting tag import. An isolated WebKit SQLite fixture recovered UTF-16 data from the write-ahead log and left both source files unchanged. Update selection tests covered mixed legacy and native downloads with and without a matching signature asset. The graphical run finished with 137 frames, including both terminal scenarios and file operations. Both standalone exporter tests passed.

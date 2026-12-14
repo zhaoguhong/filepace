@@ -959,7 +959,7 @@ impl Files {
                             let mut strip = row().w_full();
                             for index in i * columns..(i + 1) * columns {
                                 strip = if let Some(item) = entries.get(index) {
-                                    strip.child(this.file(side, index, item, cx))
+                                    strip.child(this.file(side, index, item, cx).test_support())
                                 } else {
                                     strip.child(div().flex_1())
                                 };

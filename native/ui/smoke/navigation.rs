@@ -1,5 +1,46 @@
 use super::*;
 
+pub(super) async fn folder_clicks(
+    child: &Path,
+    handle: AnyWindowHandle,
+    view: &Entity<Files>,
+    cx: &mut gpui::AsyncApp,
+) {
+    // Exercise the parts of a folder row and tile outside the name and icon,
+    // where dragging starts a box selection.
+    for mode in [View::List, View::Grid] {
+        handle
+            .update(cx, |_, w, cx| {
+                view.update(cx, |v, cx| v.act(Action::View(mode), w, cx));
+                draw(w, cx);
+                let row = gpui::ElementId::Path(child.into());
+                let bounds = w.find(row.clone()).bounds();
+                let offset = point(bounds.size.width - px(30.), px(12.));
+                w.click_with_options(
+                    row,
+                    gpui::test::ClickOptions::new()
+                        .with_offset(offset)
+                        .with_count(2),
+                    cx,
+                );
+                assert_eq!(
+                    view.read(cx).browser.tab(0).path,
+                    child,
+                    "double-clicking a folder must enter it"
+                );
+            })
+            .unwrap();
+        wait_for!(cx, view, |v| !v.browser.tab(0).loading
+            && v.browser.entries(0).len() == 3);
+        handle
+            .update(cx, |_, w, cx| {
+                view.update(cx, |v, cx| v.act(Action::Back, w, cx));
+            })
+            .unwrap();
+        wait_for!(cx, view, |v| !v.browser.tab(0).loading);
+    }
+}
+
 pub(super) async fn check(
     root: &Path,
     handle: AnyWindowHandle,
@@ -24,8 +65,14 @@ pub(super) async fn check(
                 this.focus_pane(0);
                 this.act(Action::Split, w, cx);
                 this.act(Action::Go(current.clone()), w, cx);
-                this.act(Action::View(View::Columns), w, cx);
             });
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| !v.browser.tab(0).loading);
+    folder_clicks(&child, handle, view, cx).await;
+    handle
+        .update(cx, |_, w, cx| {
+            view.update(cx, |v, cx| v.act(Action::View(View::Columns), w, cx));
             draw(w, cx);
             assert_eq!(
                 view.read(cx).browser.column(0).path.as_deref(),
