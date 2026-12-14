@@ -22,7 +22,7 @@ The Mac script stages the app and resources, applies an ad-hoc signature and ver
 
 ## Check the release candidate
 
-1. Dispatch **Desktop checks and installers** with **Upload native preview installers and matching source** enabled. Confirm the run's commit matches the candidate. The macOS job runs native tests and builds from a clean extraction of that commit. The Windows job installs and exercises the release build as a standard user. Download both installer artifacts and **Filepace-source**. Check the SHA-256 digests of the files inside the artifact wrappers against the job logs.
+1. Dispatch **Desktop checks and installers** with **Upload native installers and matching source** enabled. Confirm the run's commit matches the candidate. The macOS job runs native tests and builds from a clean extraction of that commit. The Windows job installs and exercises the release build as a standard user. Download both installer artifacts and **Filepace-source**. Check the SHA-256 digests of the files inside the artifact wrappers against the job logs.
 2. Mount the DMG read-only. Copy the app to a temporary folder, check `codesign --verify --strict` and launch the copied executable with `FILEPACE_DATA_DIR` set to an empty temporary directory. On Windows follow [the installation matrix](windows-installation.md).
 3. Open temporary directories in two panes. Check independent tabs and selections, changes on disk, cancellation, name conflicts and restart. Verify that unfinished file operations block exit. For each copy or move compare destination bytes to a saved reference. A copy must leave the source intact, and a completed move must remove it only after the destination commits.
 4. Verify every advertised integration on each platform. Check Finder or Explorer drag-in and drag-out separately from transfers between Filepace panes and windows. Test pressing and releasing Option on macOS or Ctrl on Windows during the gesture. Record unsupported cases in the release notes and the scenarios actually exercised in [the platform notes](scope.md).
@@ -36,17 +36,19 @@ Attach `Filepace-<commit>-source.tar.gz` from **Filepace-source** alongside the 
 
 For the GPL-3.0-only native builds, check that the application contains both `LICENSE.txt` and `NOTICE.txt` from the exact release commit. Keep the original MIT notice for earlier code. Review third-party notices and licenses separately. When publishing installers for download, provide equivalent access to the complete Corresponding Source alongside them, including the scripts needed to build and install that exact version. Verify the source archive by rebuilding from a clean extraction. See [GPLv3, section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
 
-Publish previews as GitHub pre-releases and leave the current stable release marked as latest. Install previews manually. The desktop workflow builds and tests packages. Signing updates and publishing releases are separate steps.
+Publish previews as GitHub pre-releases and leave the current stable release marked as latest. Install previews manually. The desktop workflow builds and tests packages. Only request signing for a stable release on main. Publishing remains a separate step.
 
 For a stable release, set `version` in the root `[workspace.package]` table to `X.Y.Z` and refresh both local package entries in `Cargo.lock` before building. Use the matching tag `vX.Y.Z` and upload the final installers under their original filenames. The [native updater](../native/updates.rs) checks the latest regular GitHub release. It accepts versions from `0.15.0` onward that are newer than the running build. For example, `0.20.0-rc.1` can update to `0.20.0`. Drafts, pre-releases and tags with build metadata are ignored.
 
-Keep the legacy `latest.json` and `Filepace.app.tar.gz` off the native release. Either asset causes the native app to skip that release.
+For stable builds, also enable **Sign stable updates from main**. After both platform jobs pass, the workflow signs the installers using the existing repository update key on a separate runner. Download **Filepace-updates**. Publish both native signatures, `latest.json`, `Filepace.app.tar.gz` and its signature alongside the installers and source. The Windows installer has a second, Tauri-compatible signature embedded in the manifest. Verify both formats against the pinned public key. Never substitute the Tauri signature for the native installer signature.
+
+0.14.0 reads the legacy manifest. RC.1 and RC.2 skip releases with this manifest and require a manual install. Starting at 0.20.0 the native updater accepts mixed releases only with a matching native signature asset. The old feed remains necessary while supporting upgrades from Tauri.
 
 ## Sign and verify the installers
 
 Complete any platform signing and notarization before signing updates. Filepace uses a separate Minisign signature for each final installer. This signature authenticates the download inside Filepace. Gatekeeper and SmartScreen still apply their own checks.
 
-On the offline signing machine, install Minisign and set `FILEPACE_MINISIGN_KEY` to the path of the existing Filepace update secret key in Minisign format. Keep the key outside the checkout. Place both final installers in the same bundle directory. Run the following from the repository root, replacing the example version with the release version.
+For offline native signing, on the signing machine, install Minisign and set `FILEPACE_MINISIGN_KEY` to the path of the existing Filepace update secret key in Minisign format. Keep the key outside the checkout. Place both final installers in the same bundle directory. Run the following from the repository root, replacing the example version with the release version.
 
 ```sh
 version=0.20.0

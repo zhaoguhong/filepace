@@ -340,3 +340,25 @@ fn update(
     }
     Ok(())
 }
+
+// Both generations use the same catalog. Never replace native edits or link the two files.
+pub(crate) fn import_legacy(old: &Path, dir: &Path) {
+    let dest = dir.join(DATABASE);
+    if dest.symlink_metadata().is_ok() {
+        return;
+    }
+    let Ok(Some(bytes)) = Catalog::bytes(old) else {
+        return;
+    };
+    if Catalog::decode(Some(&bytes)).is_err() {
+        return;
+    }
+    if let Ok(mut file) = NamedTempFile::new_in(dir)
+        && file
+            .write_all(&bytes)
+            .and_then(|_| file.as_file().sync_all())
+            .is_ok()
+    {
+        let _ = file.persist_noclobber(dest);
+    }
+}

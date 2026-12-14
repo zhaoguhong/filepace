@@ -31,7 +31,9 @@ try {
     $compiler = Get-Command makensis.exe -ErrorAction SilentlyContinue
     $makensis = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe' }
     if (-not (Test-Path -LiteralPath $makensis)) { throw 'Install NSIS 3 first.' }
-    & $makensis /V2 /WX "/DVERSION=$version" "/DNUMERIC=$numeric" "/DAPP=$exe" "/DOUTPUT=$installer" "$PSScriptRoot\windows.nsi"
+    $flags = @()
+    if ($version -match '^\d+\.\d+\.\d+$') { $flags += '/DSTABLE' }
+    & $makensis /V2 /WX @flags "/DVERSION=$version" "/DNUMERIC=$numeric" "/DAPP=$exe" "/DOUTPUT=$installer" "$PSScriptRoot\windows.nsi"
     if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
     # Keep the full digest in CI logs even in a narrow PowerShell console.
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash

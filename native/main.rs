@@ -59,6 +59,7 @@ impl Desktop {
         fs2::FileExt::try_lock_exclusive(&lock)
             .map_err(|e| format!("无法独占配置目录，请检查 Filepace 是否已打开。{e}"))?;
         let mut profile = Profile::load(&dir)?;
+        profile.import_previous_installation(&dir);
         let mut windows = std::mem::take(&mut profile.windows);
         #[cfg(not(feature = "ui-smoke"))]
         if let Some(path) = std::env::args_os()

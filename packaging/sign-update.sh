@@ -3,7 +3,7 @@
 # update key in minisign's secret-key file format. Keep it outside the checkout.
 # Usage: bash packaging/sign-update.sh /secure/filepace.key Filepace_0.20.0_aarch64.dmg
 # Attach both the exact input file and its .sig sidecar to a regular vX.Y.Z
-# release. The native channel must not publish the legacy latest.json feed.
+# release. The legacy feed uses separate signatures.
 set -euo pipefail
 if [[ $# != 2 ]]; then
     echo "Usage: bash packaging/sign-update.sh SECRET_KEY INSTALLER" >&2

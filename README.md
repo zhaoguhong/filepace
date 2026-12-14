@@ -1,6 +1,6 @@
 # Filepace
 
-[English](README.en.md) · [下载](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2) · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
+[English](README.en.md) · [下载](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0) · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
 
 Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可以在左栏挑照片，在右栏打开归档目录，按空格预览，再把选中的照片复制过去。两栏各自保留标签页、选区和筛选条件。
 
@@ -11,16 +11,20 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 ## 安装与升级
 
-[**0.20.0-rc.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2) 是原生候选版，需手动安装。它用 Rust 和 GPUI 构建，运行时无需 WebView。稳定版仍是 [0.14.0](https://github.com/zhaoguhong/filepace/releases/tag/v0.14.0)。
+[**0.20.0**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0) 是首个原生正式版，使用 Rust 和 GPUI 构建，运行时无需 WebView。
 
 | 下载安装包 | 安装方式 |
 | --- | --- |
-| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0-rc.2/Filepace_0.20.0-rc.2_aarch64.dmg) | 打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。 |
-| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0-rc.2/Filepace_0.20.0-rc.2_x64-setup.exe) | 运行安装程序，安装到当前用户目录。需要 Direct3D 11。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md) |
+| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0/Filepace_0.20.0_aarch64.dmg) | 打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。 |
+| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.0/Filepace_0.20.0_x64-setup.exe) | 运行安装程序，安装到当前用户目录。需要 Direct3D 11。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md) |
 
-安装前请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0-rc.2)，等文件任务完成后退出旧版。从 0.14.0 升级时，原生版会使用独立配置。你可以用[独立备份工具](migration/README.md)保存旧版 WebView 设置，原生版暂不支持导入。
+安装前请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.0)，等文件任务完成后退出旧版。
 
-## 这个候选版有哪些变化
+- **0.14.0** 可在应用内确认更新。Windows 上如果也装了 Filepace Native，请先退出它。
+- **RC.1 和 RC.2** 请手动安装这次正式版。Windows 安装程序会覆盖旧版，清理默认位置已登记的候选版，只保留一个 Filepace 入口。
+- 首次启动会尝试导入旧版标签页、收藏、布局和兼容的偏好，保留原始数据。如果已有原生版配置，会保留现有偏好和窗口，将旧窗口存为工作布局。详见[备份和迁移](migration/README.md)。
+
+## 0.20.0 有哪些变化
 
 - **框选和整理文件**　从空白处拖动框选多个项目，右键选「用所选项目新建文件夹」，就能把它们一起移入新目录。要给单个文件改名，选中后稍等一下，再点文件名即可。
 - **[内置终端](docs/guide.md#终端)**　按 <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> 在当前目录打开终端。每个标签页有独立会话，收起面板后命令继续运行。

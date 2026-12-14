@@ -7,6 +7,7 @@ use std::{
 };
 
 mod assistants;
+mod legacy;
 mod migrate;
 mod sidebar;
 mod writer;
@@ -35,6 +36,7 @@ pub fn data_dir() -> Result<PathBuf, String> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    legacy_checked: bool,
     #[serde(deserialize_with = "migrate::read_windows")]
     pub windows: Vec<Window>,
     pub favorites: Vec<Favorite>,

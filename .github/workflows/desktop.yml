@@ -5,12 +5,16 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      sign_updates:
+        description: Sign stable updates from main after testing both platforms
+        type: boolean
+        default: false
       run_ui_smoke:
         description: Run the native GUI tests (requires a graphical session)
         type: boolean
         default: false
       upload_installers:
-        description: Upload native preview installers and matching source
+        description: Upload native installers and matching source
         type: boolean
         default: false
 permissions:
@@ -109,3 +113,32 @@ jobs:
           path: |
             target/release/bundle/*.dmg
             target/release/bundle/*-setup.exe
+            target/release/bundle/Filepace.app.tar.gz
+
+  sign:
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_installers && inputs.sign_updates && github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: Filepace-macos-latest
+          path: bundle
+      - uses: actions/download-artifact@v8
+        with:
+          name: Filepace-windows-latest
+          path: bundle
+      - run: sudo apt-get update -qq && sudo apt-get install -y minisign
+      - name: Sign and verify native and Tauri downloads
+        run: bash packaging/sign-release.sh bundle
+        env:
+          FILEPACE_UPDATE_SIGNING_KEY: ${{ secrets.FILEPACE_UPDATE_SIGNING_KEY }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Filepace-updates
+          if-no-files-found: error
+          path: bundle/updates/

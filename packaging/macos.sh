@@ -28,7 +28,7 @@ cleanup() {
 trap cleanup EXIT
 app="$stage/image/Filepace.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-install -m 755 "$binary" "$app/Contents/MacOS/Filepace"
+install -m 755 "$binary" "$app/Contents/MacOS/filepace"
 install -m 644 icons/icon.icns "$app/Contents/Resources/Filepace.icns"
 install -m 644 LICENSE "$app/Contents/Resources/LICENSE.txt"
 install -m 644 NOTICE "$app/Contents/Resources/NOTICE.txt"
@@ -39,7 +39,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>app.filepace.native</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>Filepace</string>
-<key>CFBundleExecutable</key><string>Filepace</string>
+<key>CFBundleExecutable</key><string>filepace</string>
 <key>CFBundleIconFile</key><string>Filepace.icns</string>
 <key>CFBundleShortVersionString</key><string>$numeric</string>
 <key>CFBundleVersion</key><string>$numeric</string>
@@ -58,7 +58,7 @@ hdiutil attach -readonly -nobrowse -quiet -mountpoint "$stage/mount" "$stage/$dm
 mounted=true
 installed="$stage/mount/Filepace.app"
 codesign --verify --deep --strict "$installed"
-cmp "$app/Contents/MacOS/Filepace" "$installed/Contents/MacOS/Filepace"
+cmp "$app/Contents/MacOS/filepace" "$installed/Contents/MacOS/filepace"
 cmp LICENSE "$installed/Contents/Resources/LICENSE.txt"
 cmp NOTICE "$installed/Contents/Resources/NOTICE.txt"
 [[ "$(readlink "$stage/mount/Applications")" == /Applications ]]
@@ -70,3 +70,8 @@ fi
 mv "$app" "$bundle/Filepace.app"
 mv "$stage/$dmg" "$bundle/$dmg"
 shasum -a 256 "$bundle/$dmg"
+# Keep the lowercase executable path for restarts by 0.14 on case-sensitive volumes.
+if [[ "$version" == "$numeric" && "$arch" == aarch64 ]]; then
+    COPYFILE_DISABLE=1 tar -C "$bundle" -czf "$bundle/Filepace.app.tar.gz" Filepace.app
+    shasum -a 256 "$bundle/Filepace.app.tar.gz"
+fi

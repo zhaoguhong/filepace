@@ -20,10 +20,12 @@ Run the installer normally or pass `/S` for unattended installation. The install
 
 | Item | Location |
 | --- | --- |
-| Executable, uninstaller, `LICENSE.txt` and `NOTICE.txt` | `%LOCALAPPDATA%\Programs\Filepace\` |
-| Start menu | `Filepace Native` |
-| Uninstall information | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FilepaceNative` |
+| Executable, uninstaller, `LICENSE.txt` and `NOTICE.txt` | `%LOCALAPPDATA%\Filepace\` |
+| Start menu | `Filepace` |
+| Uninstall information | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Filepace` |
 | Native profile | `%APPDATA%\app.filepace.native\` |
+
+Stable packages reuse the registered Filepace directory, including custom locations. They wait for the previous executable to close and stage the replacement on the same volume. A registered preview at `%LOCALAPPDATA%\Programs\Filepace` is removed after replacement, including its Filepace Native shortcut and registration. Unrelated files stay in place. The Tauri updater passes `/S /UPDATE` and setup reopens Filepace. Preview packages retain their separate location and registration.
 
 Uninstall removes the installed files and registration, keeping the profile and user files.
 
@@ -36,5 +38,5 @@ Before distributing a release, also check these scenarios on real Windows deskto
 1. Install offline with a standard account on a machine without WebView2. Confirm that no UAC prompt appears. Repeat with WebView2 already installed.
 2. Open a temporary directory with Chinese characters and spaces in its name. Check keyboard navigation, text composition, Explorer integration and mixed monitor scaling.
 3. Copy, move, rename and recycle temporary files. Verify source and destination bytes. Check that access to a restricted directory fails without prompting for elevation.
-4. Close the app, reinstall a newer build, and confirm the saved session returns. Uninstall and check that the profile, unrelated files and previous installations are intact.
+4. Close the app, reinstall a newer build, and confirm the saved session returns. Uninstall and check that the profile, unrelated files and unrelated installations are intact.
 5. Check SmartScreen and publisher signature status separately. The preview packaging script produces unsigned installers.

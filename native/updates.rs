@@ -83,10 +83,6 @@ fn select(json: &[u8], current: &str, platform: &str) -> Result<Option<Release>,
         || !version.build.is_empty()
         || version < Version::new(0, 15, 0)
         || version <= installed
-        || release
-            .assets
-            .iter()
-            .any(|a| matches!(a.name.as_str(), "latest.json" | "Filepace.app.tar.gz"))
     {
         return Ok(None);
     }
@@ -104,6 +100,14 @@ fn select(json: &[u8], current: &str, platform: &str) -> Result<Option<Release>,
         return Ok(None);
     };
     let signed = asset(&format!("{name}.sig"), MAX_SIGNATURE).is_some();
+    if !signed
+        && release
+            .assets
+            .iter()
+            .any(|a| matches!(a.name.as_str(), "latest.json" | "Filepace.app.tar.gz"))
+    {
+        return Ok(None);
+    }
     Ok(Some(Release {
         version: version.to_string(),
         name,

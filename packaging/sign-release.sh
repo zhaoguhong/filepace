@@ -1,0 +1,39 @@
+#!/bin/bash
+# Run only on a trusted release runner, after both platform checks.
+set -euo pipefail
+version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+bundle=$1
+mac="Filepace_${version}_aarch64.dmg"
+win="Filepace_${version}_x64-setup.exe"
+archive=Filepace.app.tar.gz
+public=$(cat packaging/update.pub)
+umask 077
+temp=$(mktemp -d)
+trap 'rm -rf -- "$temp"' EXIT
+printf '%s' "$FILEPACE_UPDATE_SIGNING_KEY" | base64 --decode > "$temp/key"
+unset FILEPACE_UPDATE_SIGNING_KEY
+for name in "$mac" "$win"; do
+    bash packaging/sign-update.sh "$temp/key" "$bundle/$name" <<< ""
+done
+# Tauri requires a base64 envelope and TAB-delimited authenticated version.
+for name in "$archive" "$win"; do
+    test -s "$bundle/$name" && test ! -L "$bundle/$name" || exit 2
+    minisign -S -s "$temp/key" -m "$bundle/$name" -x "$temp/$name.sig" \
+        -t "timestamp:$(date +%s)"$'\t'"file:$name"$'\t'"version:$version" <<< ""
+    minisign -V -P "$public" -m "$bundle/$name" -x "$temp/$name.sig"
+done
+mkdir "$bundle/updates"
+mv "$bundle/$mac.sig" "$bundle/$win.sig" "$bundle/updates/"
+python3 - "$version" "$temp" "$bundle/updates" <<'PY'
+import base64, json, pathlib, sys
+version, private, output = sys.argv[1:]
+release = f'https://github.com/zhaoguhong/filepace/releases/download/v{version}'
+platforms = {}
+for target, name in [('darwin-aarch64','Filepace.app.tar.gz'),('windows-x86_64', f'Filepace_{version}_x64-setup.exe')]:
+    sig = base64.b64encode((pathlib.Path(private) / (name + '.sig')).read_bytes()).decode()
+    platforms[target] = dict(url=f'{release}/{name}', signature=sig)
+    if target == 'darwin-aarch64':
+        (pathlib.Path(output) / (name + '.sig')).write_text(sig)
+(pathlib.Path(output) / 'latest.json').write_text(json.dumps(dict(version=version, platforms=platforms), indent=2)+'\n')
+PY

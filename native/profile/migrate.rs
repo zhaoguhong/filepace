@@ -22,7 +22,7 @@ pub(super) fn read_window<'de, D: serde::Deserializer<'de>>(input: D) -> Result<
     decode_window(Value::deserialize(input)?)
 }
 
-fn decode_window<E: serde::de::Error>(data: Value) -> Result<Window, E> {
+pub(super) fn decode_window<E: serde::de::Error>(data: Value) -> Result<Window, E> {
     if data.get("left").is_some() || data.get("tabs").is_none() {
         return serde_json::from_value(data).map_err(E::custom);
     }
@@ -45,7 +45,7 @@ fn decode_window<E: serde::de::Error>(data: Value) -> Result<Window, E> {
     })
 }
 
-fn path(value: &Value) -> Option<PathBuf> {
+pub(super) fn path(value: &Value) -> Option<PathBuf> {
     let value = value.as_str()?;
     // An unmounted volume is still a valid bookmark. Do not stat user paths.
     (!value.contains('\0') && Path::new(value).is_absolute()).then(|| PathBuf::from(value))

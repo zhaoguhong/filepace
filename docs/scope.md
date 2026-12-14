@@ -1,5 +1,9 @@
 # Native desktop verification
 
+## Stable upgrade path · 2026-12-14
+
+On Apple Silicon, 246 workspace tests passed and five opt-in tests were skipped. The local release build, macOS and Windows GNU cross-target Clippy with the UI harness, and NSIS compilation of both installer modes passed. Fixtures checked split sessions, active tabs and history, saved layouts, preferences, favorite groups, native profile precedence and non-overwriting tag import. An isolated WebKit SQLite fixture recovered UTF-16 data from the write-ahead log and left both source files unchanged. Update selection tests covered mixed legacy and native downloads with and without a matching signature asset. For Windows MSVC installation and signing results, see the [manual desktop runs](https://github.com/zhaoguhong/filepace/actions/workflows/desktop.yml?query=event%3Aworkflow_dispatch).
+
 ## Release candidate 0.20.0-rc.2 · 2026-12-13
 
 On Apple Silicon, 242 locked workspace tests passed and five opt-in tests were skipped. Formatting checks, the release build and all-target Clippy with `ui-smoke` passed. The graphical run completed with temporary files and a disposable profile, including the terminal, split view, marquee selection and file operations. The [desktop workflow](https://github.com/zhaoguhong/filepace/actions/workflows/desktop.yml) records the separate installer checks for each commit. See [remaining coverage](#remaining-coverage-and-feature-limits) for interactions that still need hands-on testing.

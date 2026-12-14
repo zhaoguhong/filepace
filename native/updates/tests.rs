@@ -53,6 +53,13 @@ fn requires_higher_stable_semver_and_project_native_channel() {
         assert!(parse(&data, WINDOWS).is_none());
         data[flag] = false.into();
     }
+    for name in ["latest.json", "Filepace.app.tar.gz"] {
+        data["assets"]
+            .as_array_mut()
+            .unwrap()
+            .push(asset("0.15.0", name));
+    }
+    assert!(parse(&data, WINDOWS).unwrap().can_install());
     data["assets"][1] = asset("0.15.0", "latest.json");
     assert!(parse(&data, WINDOWS).is_none());
     assert!(select(b"{}", "0.15.0", MAC).is_err());
