@@ -137,19 +137,6 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         let (handle, view) = task.await.expect("open a GPUI window");
         wait_for!(cx, &view, |v| !v.browser.tab(0).loading);
         let root = view.read_with(cx, |v, _| v.shared.borrow().dir.clone());
-        if std::env::var_os("FILEPACE_SMOKE_FOLDER_CLICKS").is_some() {
-            marquee::check(handle, &view, cx);
-            let child = view.read_with(cx, |v, _| v.browser.tab(0).path.join("品牌设计"));
-            navigation::folder_clicks(&child, handle, &view, cx).await;
-            handle
-                .update(cx, |_, w, cx| {
-                    assert!(view.update(cx, |v, cx| v.request_close(w, cx)));
-                    w.remove_window();
-                })
-                .unwrap();
-            eprintln!("Filepace folder double-click and marquee smoke OK");
-            return;
-        }
         terminal::check(handle, &view, cx).await;
         marquee::check(handle, &view, cx);
         workspace::check(handle, &view, cx).await;

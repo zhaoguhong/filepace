@@ -122,6 +122,10 @@ try {
     $env:FILEPACE_DATA_DIR = Join-Path $PSScriptRoot 'temporary-profile'
     $fixture = Join-Path $PSScriptRoot 'test-folder'
     $null = New-Item -ItemType Directory $fixture
+    # Keep the target inside the list across title-bar and font size differences.
+    $folders = foreach ($i in 1..8) {
+        (New-Item -ItemType Directory (Join-Path $fixture "folder-$i")).FullName
+    }
     $sample = Join-Path $fixture 'sample.txt'
     Set-Content -LiteralPath $sample -Value 'keep'
     $app = Start-Process $executable -ArgumentList ('"' + $fixture + '"') -PassThru
@@ -135,15 +139,40 @@ try {
     if (Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe' AND ParentProcessId = $($app.Id)") {
         throw 'Filepace unexpectedly launched WebView2'
     }
+    # Dispatch to this disposable user's installed app only. GPUI counts
+    # consecutive left presses, so exercise the Windows input path itself.
+    Add-Type -Namespace FilepaceTest -Name Mouse -MemberDefinition @"
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern uint GetDpiForWindow(System.IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="SendMessageW")]
+        public static extern System.IntPtr Send(System.IntPtr window, uint message, System.IntPtr keys, System.IntPtr position);
+"@
+    $hwnd = $app.MainWindowHandle
+    $scale = [FilepaceTest.Mouse]::GetDpiForWindow($hwnd) / 96.0
+    # Click within a folder row, well to the right of the icon and short name.
+    $point = [IntPtr](([int](210 * $scale) -shl 16) -bor [int](540 * $scale))
+    Start-Sleep -Milliseconds 1200
+    $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0200, [IntPtr]::Zero, $point)
+    foreach ($i in 1..2) {
+        $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0201, [IntPtr]1, $point)
+        $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0202, [IntPtr]::Zero, $point)
+        Start-Sleep -Milliseconds 60
+    }
+    Start-Sleep -Milliseconds 500
     $null = $app.CloseMainWindow()
     if (-not $app.WaitForExit(5000)) { throw 'Filepace did not close' }
     if ($app.ExitCode -ne 0) { throw "Installed Filepace exited with $($app.ExitCode)" }
+    $settings = Join-Path $env:FILEPACE_DATA_DIR 'profile-v1.json'
+    $session = Get-Content -Raw -Encoding UTF8 $settings | ConvertFrom-Json
+    $pane = $session.windows[0].left
+    $opened = $pane.tabs[$pane.active].path
+    if ($opened -notin $folders) { throw "Double-click did not open a child folder, saved path was $opened" }
+    Write-Host "Verified Windows folder row double-click and clean exit in installed Filepace: $opened"
     $uninstall = Start-Process (Join-Path $appFolder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
     if ($uninstall.ExitCode -ne 0 -or (Test-Path $executable)) { throw 'Uninstallation failed' }
     if ((Test-Path $reg) -or (Test-Path $shortcut)) { throw 'Registration or shortcut remains' }
     if ((Test-Path $license) -or (Test-Path $notice)) { throw 'License files remain after uninstall' }
     if ((Get-Content -LiteralPath $sample) -ne 'keep') { throw 'Uninstaller modified a user file' }
-    $settings = Join-Path $env:FILEPACE_DATA_DIR 'profile-v1.json'
     if (-not (Test-Path $settings)) { throw 'Saved window state missing after uninstall' }
     Write-Host 'Verified current-user install, native launch, and uninstall.'
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'verified'), 'ok')
