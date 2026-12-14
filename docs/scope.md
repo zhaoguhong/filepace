@@ -1,10 +1,14 @@
 # Native desktop verification
 
-## Folder double-clicks · 2026-12-14
+## Folder double-clicks in 0.20.1 · 2026-12-14
 
-Before the fix, double-clicking the right side of a folder row in the macOS graphical harness left the parent directory open. After the fix, double-clicking outside the name and icon entered the folder in both List and Grid. The harness also verified double-clicking a selected name while rename was pending, dragging a selection rectangle, cancelling with Escape and sorting during a drag. One run timed out waiting for a thumbnail in the 640-image test. A full rerun passed.
+Before the fix, double-clicking the right side of a folder row in the macOS graphical harness left the parent directory open. After the fix, double-clicking outside the name and icon entered the folder in both List and Grid. The harness also verified double-clicking a selected name while rename was pending, dragging a selection rectangle, cancelling with Escape and sorting during a drag. Several runs timed out waiting for the last thumbnail in the 640-image test. Two consecutive runs of the complete suite passed with display sleep inhibited and screen captures disabled.
 
 The macOS workspace run passed 246 tests and skipped five. The release build and Clippy with the UI harness passed, including a Windows GNU cross-target Clippy check. A separate temporary macOS build exercised the Windows click handling branch and verified that a stationary single click on the row selected it. Physical mouse input on Windows remains untested.
+
+In two preliminary Windows builds the dedicated test executable passed the click assertions but returned an error on shutdown. The [release run](https://github.com/zhaoguhong/filepace/actions/runs/49274742385) exercised the installed executable directly. A disposable standard user installed 0.20.1 over 0.14.0 and RC.2. The test dispatched two left mouse presses and releases on the right side of a folder row using Windows messages. Closing the window saved the path of the third child folder. Both the updater-launched process and the manual launch exited with code zero. The Windows workspace passed 220 tests and skipped four.
+
+All ten [published files](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) matched the staged bytes. The source archive matched commit `4be650b`. Both macOS bundles matched and the DMG copy opened a window with a temporary profile. The legacy endpoint returned the new manifest and both legacy signatures verified. The anonymous GitHub API quota was exhausted on the test network, so the 0.20.0 updater test used the authenticated latest release response. The original selection and download code selected 0.20.1 for both targets and verified the public installer downloads on macOS.
 
 ## Stable upgrade path · 2026-12-14
 
