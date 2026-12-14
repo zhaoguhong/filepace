@@ -107,7 +107,11 @@ try {
             Start-Sleep -Milliseconds 500
             $app = Get-Process -Name filepace -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $executable } | Select-Object -First 1
         } until (($app -and $app.MainWindowHandle -ne 0) -or (Get-Date) -ge $deadline)
-        if (!$app -or !$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Updater relaunch failed' }
+        # Keep a process handle so ExitCode is available after the updater child exits.
+        if (!$app) { throw 'Updater did not start Filepace' }
+        $null = $app.Handle
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Updater relaunch failed' }
+        if ($app.ExitCode -ne 0) { throw "Updated Filepace exited with $($app.ExitCode)" }
         $profile = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'app.filepace.native\profile-v1.json'
         $data = Get-Content -Raw -Encoding UTF8 $profile | ConvertFrom-Json
         if (!$data.legacy_checked -or !$data.windows[0].right -or (Get-FileHash $oldSession).Hash -ne $sessionHash) {
@@ -133,6 +137,7 @@ try {
     }
     $null = $app.CloseMainWindow()
     if (-not $app.WaitForExit(5000)) { throw 'Filepace did not close' }
+    if ($app.ExitCode -ne 0) { throw "Installed Filepace exited with $($app.ExitCode)" }
     $uninstall = Start-Process (Join-Path $appFolder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
     if ($uninstall.ExitCode -ne 0 -or (Test-Path $executable)) { throw 'Uninstallation failed' }
     if ((Test-Path $reg) -or (Test-Path $shortcut)) { throw 'Registration or shortcut remains' }
