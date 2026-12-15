@@ -1,12 +1,22 @@
 # Native desktop verification
 
+## Filepace 0.20.2 release · 2026-12-15
+
+The [release workflow](https://github.com/zhaoguhong/filepace/actions/runs/49504687278) built commit `684dc0d`. The macOS workspace passed 257 tests with five skipped. Windows passed 231 with four skipped. Both platforms passed the two separate exporter tests. Both passed the case-only rename, undo, replacement protection, Unicode batch rename and hidden file checks.
+
+A standard Windows user installed the stable package over 0.14.0 and RC.2. Setup respected a locked executable, removed the registered preview and reopened Filepace for the legacy updater. The split session was imported and the original data remained unchanged. A separate temporary profile recorded the expected folders after a simulated double-click, Back and Forward. Silent reinstallation while running closed Filepace normally, retained the active folder and left the expected executable digest. Uninstall preserved the profile and sample file. Physical mouse input, interactive prompts, older multi-window clients and clipboard exchanges with Explorer remain unverified.
+
+All 12 [published assets](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) matched the staged bytes after download. The source archive matched the tagged tree. The Windows payload was x64 and included the license and notices. The Apple Silicon app copied from the release DMG matched the updater archive, passed local code signature checks and opened a native window with a temporary profile.
+
+A local probe used the published release metadata with the 0.20.0 and 0.20.1 selection and signature checks for both installers. A separate test of the new updater fetched the signed manifest through the public latest-download route with API calls disabled, downloaded and authenticated both installers and checked that equal or older releases were ignored. The public legacy manifest and both legacy signatures verified.
+
 ## Cross-platform file manager review · 2026-12-15
 
 On macOS, undoing a rename from `Report.txt` to `REPORT.txt` originally failed because both names resolved to the same file. Batch preview also rejected `École.txt` to `école.txt`. After the fixes, tests enumerated the exact names and checked file contents after rename and undo. Substituting another file before undo still blocked the operation and preserved both files.
 
 The macOS graphical test used a disposable profile. Middle-click opened a folder in a background tab and closed a tab without disturbing the selection. With ten tabs in a narrow pane, activating the last tab scrolled it into view. Closing it while the opposite pane was focused preserved that focus. The test also exercised Control+Tab in both directions, Shift selection, paging through 640 images, the shifted punctuation event for hidden files, folder double-clicks, terminals and transfers.
 
-The final workspace run passed 257 tests and skipped five. Tests included a macOS hidden directory flag, visibility under an explicitly opened hidden directory, Explorer-style address strings and padded clipboard data. The optimized macOS build, macOS and Windows GNU cross-target Clippy with the UI harness, and compilation of both NSIS modes passed. Windows keyboard layouts, shell clipboard exchange, file attributes and installer behavior still need a native Windows run.
+The final workspace run passed 257 tests and skipped five. Tests included a macOS hidden directory flag, visibility under an explicitly opened hidden directory, Explorer-style address strings and padded clipboard data. The optimized macOS build, macOS and Windows GNU cross-target Clippy with the UI harness, and compilation of both NSIS modes passed. The release run above subsequently covered Windows file attributes and silent installation. Physical keyboard layouts and shell clipboard exchanges remain untested.
 
 ## Mouse navigation, update checks and Windows setup · 2026-12-15
 
@@ -14,7 +24,7 @@ On Apple Silicon the graphical harness reproduced the missing Back action before
 
 The workspace passed 250 tests and skipped five. The release build and Clippy with the UI harness passed on macOS. A disposable key and placeholder installers exercised the release signing script. Local fixtures checked signed discovery for both platforms without the API, downgrade prevention, invalid manifests, fallback, cancellation and HTTP errors including 403. The graphical test checked that manual download was available after a failed check.
 
-Windows GNU cross-target Clippy and NSIS compilation for both installer modes passed locally. The NSIS checks used a placeholder payload. The Windows test script now exercises side buttons and reinstalls over a running app. These steps, interactive restart and physical mouse input still need a Windows run.
+Windows GNU cross-target Clippy and NSIS compilation for both installer modes passed locally. The NSIS checks used a placeholder payload. The Windows test script now exercises side buttons and reinstalls over a running app. The release run above subsequently verified the scripted steps. Interactive restart and physical mouse input remain untested.
 
 ## Folder double-clicks in 0.20.1 · 2026-12-14
 
