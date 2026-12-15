@@ -40,7 +40,7 @@ pub(crate) fn read(path: &Path) -> Result<HashMap<String, String>, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() > 32 * 1024 * 1024 {
-        return Err("回收站位置记录过大".into());
+        return Err("废纸篓位置记录过大".into());
     }
     parse(&bytes)
 }

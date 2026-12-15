@@ -497,6 +497,21 @@ async fn scroll_and_refresh(
         .update(cx, |_, w, cx| {
             draw(w, cx);
             super::marquee::edge(view, w, cx);
+            let offset = |cx: &App| view.read(cx).scroll[0].0.borrow().base_handle.offset().y;
+            key("home", w, cx);
+            draw(w, cx);
+            assert_eq!(offset(cx), px(0.));
+            key("pagedown", w, cx);
+            draw(w, cx);
+            let down = offset(cx);
+            assert!(down < px(0.));
+            key("end", w, cx);
+            draw(w, cx);
+            let bottom = offset(cx);
+            assert!(bottom < down);
+            key("pageup", w, cx);
+            draw(w, cx);
+            assert!(offset(cx) > bottom);
             for index in [128, 255, 490, 47, 532, 1, N - 1] {
                 view.update(cx, |v, cx| {
                     v.scroll[0].scroll_to_item(index / v.grid_columns(w), ScrollStrategy::Nearest);
@@ -510,7 +525,14 @@ async fn scroll_and_refresh(
         let e = v.browser.entries(0).last()?;
         v.thumbnails.borrow().sample(e, bounds)
     };
-    wait_for!(cx, view, |v| last(v, TILE).is_some_and(|[r, _, b]| b > r));
+    wait_for_layout(
+        handle,
+        cx,
+        view,
+        |v| last(v, TILE).is_some_and(|[r, _, b]| b > r),
+        "last photo in grid view",
+    )
+    .await;
     handle
         .update(cx, |_, w, cx| {
             assert!(view.read(cx).thumbnails.borrow().count() < N / 2);

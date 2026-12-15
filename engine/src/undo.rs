@@ -70,6 +70,23 @@ fn verify_original(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_move(from: &Path, to: &Path, identity: &Identity) -> Result<(), String> {
+    verify_item(to, identity)?;
+    // On case-insensitive volumes the old spelling may still resolve to
+    // the item we just renamed. The commit still uses rename_exclusive.
+    if from.parent() == to.parent()
+        && from
+            .file_name()
+            .and_then(|n| n.to_str())
+            .zip(to.file_name().and_then(|n| n.to_str()))
+            .is_some_and(|(old, new)| old != new && old.to_lowercase() == new.to_lowercase())
+        && Identity::at(from).as_ref().ok() == Some(identity)
+    {
+        return Ok(());
+    }
+    verify_original(from)
+}
+
 pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Result<(), String> {
     for (dir, _) in &record.pending_modes {
         dir.check()?;
@@ -90,16 +107,18 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
         let from = match change {
             Change::BatchRename(_) => continue,
             Change::Moved { from, to, identity } => {
-                verify_item(to, identity)?;
+                verify_move(from, to, identity)?;
                 from
             }
             Change::MadeDirectory { path, identity } => {
                 verify_item(path, identity)?;
                 continue;
             }
-            Change::RemovedDirectory { from, .. } => from,
+            Change::RemovedDirectory { from, .. } => {
+                verify_original(from)?;
+                from
+            }
         };
-        verify_original(from)?;
         let parent = from.parent().ok_or("原位置无效")?;
         if !parent.is_dir() && !restoring.contains(parent) {
             return Err(format!("原文件夹已不存在：{}", parent.display()));
@@ -120,8 +139,7 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
                 update(shared, id, |task| task.current = strpath(to));
                 #[cfg(windows)]
                 let _paused = crate::directory_watches::pause(to);
-                verify_item(to, identity)?;
-                verify_original(from)?;
+                verify_move(from, to, identity)?;
                 match rename_exclusive(to, from) {
                     Ok(()) => update(shared, id, |task| {
                         task.completed += 1;

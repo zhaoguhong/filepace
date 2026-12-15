@@ -4,7 +4,7 @@
 use crate::fs_safety::Identity;
 #[cfg(not(windows))]
 use crate::transfer::{Source, Transfer};
-use crate::{fs_safety::Directory, strpath, update, Engine, Shared};
+use crate::{fs_safety::Directory, strpath, update, Engine, Shared, TRASH_NAME};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -114,7 +114,7 @@ impl Engine {
         destination: Option<PathBuf>,
     ) -> Result<String, String> {
         if ids.is_empty() {
-            return Err("请选择回收站项目".into());
+            return Err(format!("请选择{TRASH_NAME}项目"));
         }
         let mut seen = HashSet::new();
         let cache = self.0.trash.items.lock().unwrap();
@@ -125,13 +125,13 @@ impl Engine {
                 cache
                     .get(&id)
                     .cloned()
-                    .ok_or_else(|| "回收站项目已变化，请刷新后重新选择".to_owned())
+                    .ok_or_else(|| format!("{TRASH_NAME}项目已变化，请刷新后重新选择"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         drop(cache);
         #[cfg(target_os = "macos")]
         if items.iter().any(|item| item.identity.is_none()) {
-            return Err("无法核实回收站项目，请重新读取后再恢复。".into());
+            return Err(format!("无法核实{TRASH_NAME}项目，请重新读取后再恢复。"));
         }
         self.prepare("restore", items[0].item.name.clone(), move |state, id| {
             let folder = destination.as_deref().map(crate::canonical).transpose()?;
@@ -147,7 +147,7 @@ impl Engine {
                     execution.checkpoint(id)?;
                     update(shared, id, |task| {
                         task.current = item.item.name.clone();
-                        task.phase = "恢复回收站项目".into();
+                        task.phase = format!("恢复{TRASH_NAME}项目");
                     });
                     let result = parent
                         .check()
@@ -189,7 +189,7 @@ fn restore_target(item: &NativeItem, chosen: Option<&Path>) -> Result<PathBuf, S
     let target = folder.path.join(&item.item.name);
     crate::fs_safety::ensure_mutation_path(&target)?;
     if platform::inside_trash(&target) || item.path.starts_with(&target) {
-        return Err("恢复目标不能位于回收站或包含源项目".into());
+        return Err(format!("恢复目标不能位于{TRASH_NAME}或包含源项目"));
     }
     Ok(target)
 }
@@ -227,7 +227,7 @@ fn restore(
 ) -> Result<(), String> {
     let source = Source::at(item.path.clone())?;
     if item.identity.as_ref() != Some(source.identity()) {
-        return Err("回收站项目已被替换，请刷新".into());
+        return Err(format!("{TRASH_NAME}项目已被替换，请刷新"));
     }
     #[cfg(unix)]
     if item

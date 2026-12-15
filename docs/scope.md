@@ -1,5 +1,21 @@
 # Native desktop verification
 
+## Cross-platform file manager review · 2026-12-15
+
+On macOS, undoing a rename from `Report.txt` to `REPORT.txt` originally failed because both names resolved to the same file. Batch preview also rejected `École.txt` to `école.txt`. After the fixes, tests enumerated the exact names and checked file contents after rename and undo. Substituting another file before undo still blocked the operation and preserved both files.
+
+The macOS graphical test used a disposable profile. Middle-click opened a folder in a background tab and closed a tab without disturbing the selection. With ten tabs in a narrow pane, activating the last tab scrolled it into view. Closing it while the opposite pane was focused preserved that focus. The test also exercised Control+Tab in both directions, Shift selection, paging through 640 images, the shifted punctuation event for hidden files, folder double-clicks, terminals and transfers.
+
+The final workspace run passed 257 tests and skipped five. Tests included a macOS hidden directory flag, visibility under an explicitly opened hidden directory, Explorer-style address strings and padded clipboard data. The optimized macOS build, macOS and Windows GNU cross-target Clippy with the UI harness, and compilation of both NSIS modes passed. Windows keyboard layouts, shell clipboard exchange, file attributes and installer behavior still need a native Windows run.
+
+## Mouse navigation, update checks and Windows setup · 2026-12-15
+
+On Apple Silicon the graphical harness reproduced the missing Back action before the fix. After the fix, simulated side buttons moved one folder per press in the focused tab, stopped at each end of its history and left the other tab and pane selection intact. The Settings dialog blocked navigation. The full graphical suite passed with a temporary profile and screen captures disabled. The thumbnail check drove layout frames while waiting for the last grid image.
+
+The workspace passed 250 tests and skipped five. The release build and Clippy with the UI harness passed on macOS. A disposable key and placeholder installers exercised the release signing script. Local fixtures checked signed discovery for both platforms without the API, downgrade prevention, invalid manifests, fallback, cancellation and HTTP errors including 403. The graphical test checked that manual download was available after a failed check.
+
+Windows GNU cross-target Clippy and NSIS compilation for both installer modes passed locally. The NSIS checks used a placeholder payload. The Windows test script now exercises side buttons and reinstalls over a running app. These steps, interactive restart and physical mouse input still need a Windows run.
+
 ## Folder double-clicks in 0.20.1 · 2026-12-14
 
 Before the fix, double-clicking the right side of a folder row in the macOS graphical harness left the parent directory open. After the fix, double-clicking outside the name and icon entered the folder in both List and Grid. The harness also verified double-clicking a selected name while rename was pending, dragging a selection rectangle, cancelling with Escape and sorting during a drag. Several runs timed out waiting for the last thumbnail in the 640-image test. Two consecutive runs of the complete suite passed with display sleep inhibited and screen captures disabled.

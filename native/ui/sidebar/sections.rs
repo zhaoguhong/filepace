@@ -259,7 +259,7 @@ pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> 
         "folder-plus",
         Action::Edit(Edit::SidebarGroup(None, GroupOrigin::Sidebar)),
     );
-    footer.push("trash", "回收站", "trash", Action::Bin);
+    footer.push("trash", TRASH_NAME, "trash", Action::Bin);
     footer.push("tasks", "文件任务", "list-checks", Action::Tasks);
     footer.push("settings", "设置", "settings", Action::Settings);
     sections.push(footer);

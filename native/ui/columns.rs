@@ -199,6 +199,7 @@ impl Files {
                 }
                 cx.stop_propagation();
             }));
+        let link = self.folder_middle_click(link, side, Some(slot), index, item, cx);
         let link = self.draggable(link, side, Some(slot), item, cx);
         let link = if is_dir {
             self.drop_target(link, item.path.clone(), cx)

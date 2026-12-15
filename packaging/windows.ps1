@@ -33,7 +33,7 @@ try {
     if (-not (Test-Path -LiteralPath $makensis)) { throw 'Install NSIS 3 first.' }
     $flags = @()
     if ($version -match '^\d+\.\d+\.\d+$') { $flags += '/DSTABLE' }
-    & $makensis /V2 /WX @flags "/DVERSION=$version" "/DNUMERIC=$numeric" "/DAPP=$exe" "/DOUTPUT=$installer" "$PSScriptRoot\windows.nsi"
+    & $makensis /INPUTCHARSET UTF8 /V2 /WX @flags "/DVERSION=$version" "/DNUMERIC=$numeric" "/DAPP=$exe" "/DOUTPUT=$installer" "$PSScriptRoot\windows.nsi"
     if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
     # Keep the full digest in CI logs even in a narrow PowerShell console.
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash

@@ -35,9 +35,63 @@ VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Filepace contributors"
 
 !ifdef STABLE
-; Never kill a running file manager. The old updater starts setup just before exit.
+; $0 is the registered Filepace executable. Never close a process by name.
+; Keep $0 intact so CheckClosed can independently verify exclusive access.
+Function RequestExit
+    StrCpy $3 0
+    StrCpy $8 0
+    StrCpy $9 0
+    next_window:
+    System::Call 'user32::FindWindowExW(p 0, p r3, p 0, p 0) p.r3'
+    StrCmp $3 0 legacy
+    System::Call 'user32::IsWindowVisible(p r3) i.r4'
+    StrCmp $4 0 next_window
+    System::Call 'user32::GetWindow(p r3, i 4) p.r4' ; GW_OWNER
+    StrCmp $4 0 +2
+        Goto next_window
+    System::Call 'user32::GetWindowThreadProcessId(p r3, *i .r4) i.r7'
+    StrCmp $7 0 next_window
+    System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r4) p.r5'
+    StrCmp $5 0 next_window
+    System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r6, *i ${NSIS_MAX_STRLEN}) i.r7'
+    System::Call 'kernel32::CloseHandle(p r5)'
+    StrCmp $7 0 next_window
+    StrCmp $6 $0 0 next_window
+    ; New clients request a single application-wide quit, preserving all windows.
+    StrCpy $6 "Local\Filepace.Upgrade.$4"
+    System::Call 'kernel32::OpenEventW(i 2, i 0, w r6) p.r5'
+    ${If} $5 P<> 0
+        System::Call 'kernel32::SetEvent(p r5) i.r7'
+        System::Call 'kernel32::CloseHandle(p r5)'
+        StrCmp $7 0 done sent
+    ${EndIf}
+    ; Older builds only understand WM_CLOSE. Never discard a multi-window
+    ; session by closing its windows one at a time.
+    StrCmp $8 0 +2
+        Return
+    StrCpy $8 $3
+    StrCpy $9 $4
+    Goto next_window
+    legacy:
+    StrCmp $8 0 done
+    System::Call 'user32::GetWindowThreadProcessId(p r8, *i .r4) i.r7'
+    StrCmp $7 0 done
+    StrCmp $4 $9 0 done
+    System::Call 'user32::PostMessageW(p r8, i 0x0010, p 0, p 0) i.r7'
+    StrCmp $7 0 done
+    sent:
+    ${IfNot} ${Silent}
+        StrCpy $RestartApp 1
+    ${EndIf}
+    done:
+FunctionEnd
+
+LangString FileInUse ${LANG_ENGLISH} "Filepace is still in use. Finish file tasks and check for a terminal prompt. If needed, quit Filepace with Ctrl+Q, then retry."
+LangString FileInUse ${LANG_SIMPCHINESE} "Filepace 仍在使用中。请先完成文件任务或处理终端退出提示。如有需要，请在 Filepace 中按 Ctrl+Q 退出，再点重试。"
+
 Function CheckClosed
     IfFileExists "$0" 0 done
+    begin:
     StrCpy $1 40
     retry:
     System::Call 'kernel32::CreateFileW(w r0, i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r2'
@@ -45,11 +99,15 @@ Function CheckClosed
         System::Call 'kernel32::CloseHandle(p r2)'
         Return
     ${EndIf}
+    ; Allow an in-app updater to exit on its own. Request exit only once.
+    ${If} $1 == 38
+        Call RequestExit
+    ${EndIf}
     Sleep 250
     IntOp $1 $1 - 1
     IntCmp $1 0 busy retry retry
     busy:
-    MessageBox MB_ICONSTOP "Please close Filepace and Filepace Native before upgrading." /SD IDOK
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(FileInUse)" /SD IDCANCEL IDRETRY begin
     SetErrorLevel 2
     Abort
     done:
@@ -102,6 +160,9 @@ Function .onInit
     ${EndIf}
     SetShellVarContext current
     SetRegView 64
+    ${IfNot} ${Silent}
+        !insertmacro MUI_LANGDLL_DISPLAY
+    ${EndIf}
 !ifdef STABLE
     ${GetParameters} $0
     ${GetOptions} "$0" "/UPDATE" $1
@@ -110,9 +171,6 @@ Function .onInit
     ${EndIf}
     Call FindInstallation
 !endif
-    ${IfNot} ${Silent}
-        !insertmacro MUI_LANGDLL_DISPLAY
-    ${EndIf}
 FunctionEnd
 
 Section "Filepace"

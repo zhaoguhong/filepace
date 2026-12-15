@@ -444,6 +444,41 @@ impl Files {
         }));
     }
 
+    pub(super) fn folder_middle_click(
+        &self,
+        element: Stateful<Div>,
+        side: usize,
+        slot: Option<usize>,
+        index: usize,
+        item: &Entry,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if !item.navigable() {
+            return element;
+        }
+        let path = item.path.clone();
+        element.on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            if !ev.is_middle_click() || !matches!(this.panel, Panel::None) {
+                return;
+            }
+            let valid = match slot {
+                Some(slot) => this
+                    .browser
+                    .column(slot)
+                    .entries
+                    .get(index)
+                    .is_some_and(|row| row.path == path),
+                None => this.resolve_row(side, index, &path).is_some(),
+            };
+            if valid {
+                this.browser.background_tab(side, path.clone());
+                this.save();
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
+    }
+
     fn file(
         &self,
         side: usize,
@@ -593,6 +628,13 @@ impl Files {
                 this.focus.focus(w, cx);
                 this.focus_pane(side);
                 let m = ev.modifiers();
+                #[cfg(windows)]
+                if ev.click_count() == 2 && m.alt && !m.control && !m.platform && !m.shift {
+                    this.browser.select(side, index, false, false);
+                    this.act(Action::Info, w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.click_count() == 2
                     && is_dir
                     && (if cfg!(windows) { m.control } else { m.platform })
@@ -758,6 +800,7 @@ impl Files {
         if editing {
             return element;
         }
+        let element = self.folder_middle_click(element, side, None, index, item, cx);
         let element = self.draggable(element, side, None, item, cx);
         if is_dir {
             self.drop_target(element, item.path.clone(), cx)

@@ -29,7 +29,7 @@ pub(super) fn inside_trash(path: &Path) -> bool {
 }
 fn from_url(url: &str) -> Result<PathBuf, String> {
     let url = url::Url::parse(url).map_err(|error| error.to_string())?;
-    let path = url.to_file_path().map_err(|_| "回收站文件位置无效")?;
+    let path = url.to_file_path().map_err(|_| "废纸篓文件位置无效")?;
     Ok(path
         .strip_prefix("/.nofollow")
         .map(|path| Path::new("/").join(path))
@@ -49,7 +49,7 @@ fn ledger(state: &TrashState) -> Result<HashMap<String, Ledger>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
         Err(e) => Err(e.to_string()),
         Ok(metadata) if !metadata.is_file() || metadata.len() > 32 * 1024 * 1024 => {
-            Err("回收站索引无法读取".into())
+            Err("废纸篓索引无法读取".into())
         }
         Ok(_) => serde_json::from_reader(crate::open_regular_file(&state.ledger, false)?)
             .map_err(|e| e.to_string()),
@@ -64,7 +64,7 @@ fn update_ledger(
     // overwriting a corrupt or unsupported index with an empty one.
     let mut records = ledger(state)?;
     change(&mut records);
-    let parent = state.ledger.parent().ok_or("回收站索引目录无效")?;
+    let parent = state.ledger.parent().ok_or("废纸篓索引目录无效")?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     serde_json::to_writer(&mut file, &records).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
@@ -157,7 +157,7 @@ fn check_read<T>(result: std::io::Result<T>, listing: &mut Listing) -> Option<T>
                 std::io::ErrorKind::PermissionDenied => listing.access_denied = true,
                 _ if listing.warnings.len() < 3 => listing
                     .warnings
-                    .push(format!("部分回收站项目无法读取，{error}")),
+                    .push(format!("部分废纸篓项目无法读取，{error}")),
                 _ => {}
             }
             None
@@ -175,7 +175,7 @@ fn scan(
     let ledger = ledger(state).unwrap_or_else(|error| {
         listing
             .warnings
-            .push(format!("无法读取 Filepace 回收站索引：{error}"));
+            .push(format!("无法读取 Filepace 废纸篓索引：{error}"));
         HashMap::new()
     });
     for root in roots {
@@ -292,7 +292,7 @@ fn append_finder_items(
         is_dir: bool,
     }
     let listed: Vec<FinderItem> =
-        serde_json::from_str(output).map_err(|error| format!("无法读取系统回收站：{error}"))?;
+        serde_json::from_str(output).map_err(|error| format!("无法读取系统废纸篓：{error}"))?;
 
     let mut known: HashSet<_> = items.iter().map(|item| item.path.clone()).collect();
     for raw in listed {
@@ -337,13 +337,13 @@ pub(super) fn check(item: &NativeItem) -> Result<(), String> {
             .iter()
             .any(|root| item.path.parent() == Some(root.as_path()))
     {
-        return Err("只能操作系统回收站中的顶层项目".into());
+        return Err("只能操作系统废纸篓中的顶层项目".into());
     }
     crate::fs_safety::check_ancestors(&item.path).map_err(|e| e.to_string())?;
     let metadata = item
         .path
         .symlink_metadata()
-        .map_err(|_| "回收站项目已变化，请刷新")?;
+        .map_err(|_| "废纸篓项目已变化，请刷新")?;
     let print = fingerprint(
         (!metadata.is_dir()).then_some(metadata.len()),
         seconds(metadata.created().ok()),
@@ -356,7 +356,7 @@ pub(super) fn check(item: &NativeItem) -> Result<(), String> {
     {
         return Ok(());
     }
-    Err("回收站项目已变化，请刷新后重新选择".into())
+    Err("废纸篓项目已变化，请刷新后重新选择".into())
 }
 
 #[cfg(test)]

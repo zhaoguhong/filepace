@@ -5,6 +5,46 @@ use std::{
 };
 use tempfile::tempdir;
 
+#[cfg(target_os = "macos")]
+pub(super) fn mark_hidden(path: &Path) {
+    assert!(
+        std::process::Command::new("/usr/bin/chflags")
+            .arg("hidden")
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[cfg(windows)]
+pub(super) fn mark_hidden(path: &Path) {
+    use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
+    let flags = fs::metadata(path).unwrap().file_attributes();
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    assert_ne!(
+        unsafe { SetFileAttributesW(wide.as_ptr(), flags | FILE_ATTRIBUTE_HIDDEN) },
+        0
+    );
+}
+
+#[test]
+fn dotfiles_follow_platform_rules_and_private_staging_stays_hidden() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join(".env"), "sample").unwrap();
+    fs::create_dir(root.join(".FILEPACE-stage-temp")).unwrap();
+    let mut browser = Browser::new(root.into());
+    settle(&mut browser);
+    assert_eq!(
+        names(&browser, 0),
+        if cfg!(windows) { vec![".env"] } else { vec![] }
+    );
+    browser.set_hidden(true);
+    assert_eq!(names(&browser, 0), [".FILEPACE-stage-temp", ".env"]);
+}
+
 fn until(browser: &mut Browser, ready: impl Fn(&Browser) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -49,6 +89,8 @@ fn panes_share_a_directory_but_not_navigation_selection_or_order() {
     ] {
         fs::write(path.join(name), bytes).unwrap();
     }
+    #[cfg(windows)]
+    mark_hidden(&path.join(".private"));
     let mut b = Browser::new(path.to_owned());
     b.toggle_split();
     settle(&mut b);
@@ -128,6 +170,8 @@ fn recursive_results_exclude_hidden_subtrees_and_never_follow_links() {
         fs::create_dir(path.join(dir)).unwrap();
         fs::write(path.join(dir).join("年度报告.PDF"), "test").unwrap();
     }
+    #[cfg(windows)]
+    mark_hidden(&path.join(".hidden"));
     #[cfg(unix)]
     std::os::unix::fs::symlink(path.join("子目录"), path.join("alias")).unwrap();
     let mut b = Browser::new(path.to_owned());
@@ -652,6 +696,8 @@ fn columns_share_main_listings_and_never_change_pane_selection() {
     fs::write(root.path().join("不列出.txt"), b"regular").unwrap();
     fs::write(child.join("说明.txt"), b"text").unwrap();
     fs::write(child.join(".hidden"), b"private").unwrap();
+    #[cfg(windows)]
+    mark_hidden(&child.join(".hidden"));
     let mut browser = Browser::new(here.clone());
     browser.toggle_split();
     browser.go(1, child.clone());

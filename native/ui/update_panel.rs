@@ -40,10 +40,12 @@ impl Files {
                         this.prepare_cancellable(
                             "正在检查更新…",
                             cx,
-                            |cancel| updates::check_cancellable(cancel),
-                            move |release| {
-                                shared.borrow_mut().update = release.clone();
-                                Panel::Updates(release)
+                            |cancel| Ok(updates::check_cancellable(cancel)),
+                            move |result| {
+                                if let Ok(release) = &result {
+                                    shared.borrow_mut().update = release.clone();
+                                }
+                                Panel::Updates(result)
                             },
                         );
                     },
@@ -61,10 +63,24 @@ impl Files {
                 env!("CARGO_PKG_VERSION")
             )));
         match &self.panel {
-            Panel::Updates(None) => {
+            Panel::Updates(Err(reason)) => {
+                body = body.child(div().text_sm().child(reason.clone())).child(
+                    row().justify_end().child(
+                        button("manual-update", "external-link", "手动下载正式版", p)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Err(error) = updates::open_latest() {
+                                    this.panel = update_error(error);
+                                    cx.notify();
+                                }
+                            }))
+                            .test_support(),
+                    ),
+                );
+            }
+            Panel::Updates(Ok(None)) => {
                 body = body.child("此设备暂无可用的新版正式安装包。");
             }
-            Panel::Updates(Some(release)) => {
+            Panel::Updates(Ok(Some(release))) => {
                 body = body.child(format!("Filepace {} 已发布", release.version));
                 let page = release.clone();
                 let mut buttons = row().justify_end().gap_2().child(
@@ -88,11 +104,14 @@ impl Files {
                                 this.prepare_cancellable(
                                     "正在下载并校验签名，关闭即可取消…",
                                     cx,
-                                    move |cancel| download.download(cancel),
-                                    |installer| Panel::Installer {
-                                        installer,
-                                        confirm_terminals: false,
-                                        error: None,
+                                    move |cancel| Ok(download.download(cancel)),
+                                    |result| match result {
+                                        Err(error) => Panel::Updates(Err(error)),
+                                        Ok(installer) => Panel::Installer {
+                                            installer,
+                                            confirm_terminals: false,
+                                            error: None,
+                                        },
                                     },
                                 );
                             })),

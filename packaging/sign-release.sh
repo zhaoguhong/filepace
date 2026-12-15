@@ -25,10 +25,19 @@ for name in "$archive" "$win"; do
 done
 mkdir "$bundle/updates"
 mv "$bundle/$mac.sig" "$bundle/$win.sig" "$bundle/updates/"
-python3 - "$version" "$temp" "$bundle/updates" <<'PY'
+python3 - "$version" "$temp" "$bundle/updates" "$mac" "$win" <<'PY'
 import base64, json, pathlib, sys
-version, private, output = sys.argv[1:]
+version, private, output, mac, win = sys.argv[1:]
 release = f'https://github.com/zhaoguhong/filepace/releases/download/v{version}'
+# Mirror only the fields validated by the native release selector.
+folder = pathlib.Path(output)
+assets = []
+for name in (mac, win):
+    for path in (folder.parent / name, folder / (name + '.sig')):
+        assets.append(dict(name=path.name, size=path.stat().st_size, state='uploaded',
+                           browser_download_url=f'{release}/{path.name}'))
+native = dict(tag_name=f'v{version}', draft=False, prerelease=False, assets=assets)
+(folder / 'native-latest.json').write_text(json.dumps(native, indent=2) + '\n')
 platforms = {}
 for target, name in [('darwin-aarch64','Filepace.app.tar.gz'),('windows-x86_64', f'Filepace_{version}_x64-setup.exe')]:
     sig = base64.b64encode((pathlib.Path(private) / (name + '.sig')).read_bytes()).decode()
@@ -37,3 +46,7 @@ for target, name in [('darwin-aarch64','Filepace.app.tar.gz'),('windows-x86_64',
         (pathlib.Path(output) / (name + '.sig')).write_text(sig)
 (pathlib.Path(output) / 'latest.json').write_text(json.dumps(dict(version=version, platforms=platforms), indent=2)+'\n')
 PY
+manifest="$bundle/updates/native-latest.json"
+minisign -S -s "$temp/key" -m "$manifest" -x "$manifest.sig" \
+    -t "filepace-native version:$version file:native-latest.json" <<< ""
+minisign -V -P "$public" -m "$manifest" -x "$manifest.sig"

@@ -147,7 +147,7 @@ impl Files {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("回收站访问受限"),
+                            .child("废纸篓访问受限"),
                     )
                     .child(div().text_sm().line_height(px(21.)).child(help))
                     .child(
@@ -167,7 +167,7 @@ impl Files {
             body = body.child(div().text_color(p.danger).child(warning.clone()));
         }
         if report.items.is_empty() && !restricted && report.warnings.is_empty() {
-            body = body.child("没有可显示的回收站项目");
+            body = body.child(format!("没有可显示的{TRASH_NAME}项目"));
         }
         if report.items.is_empty() {
             return body;
@@ -210,7 +210,7 @@ impl Files {
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.input)
-                                .aria_label("搜索回收站")
+                                .aria_label(format!("搜索{TRASH_NAME}"))
                                 .cleanable(true),
                         ),
                     )

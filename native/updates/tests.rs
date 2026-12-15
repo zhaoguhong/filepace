@@ -116,3 +116,118 @@ fn rejects_replays_and_unsigned_changes_to_channel_version_or_platform() {
         decode_signature(forged.as_bytes(), "0.17.0", "Filepace_0.17.0_aarch64.dmg").unwrap();
     assert!(verify(&mut &b"fixture installer"[..], &parsed, TEST_KEY).is_err());
 }
+
+// Packaging fixture signed with an ephemeral test key, not the release key.
+const FEED_KEY: &str = "RWR7bNKE6oHqmcldd+Tl2PiV9/6g90uYMbWydx0NcgVChykI7urttntZ";
+const FEED: &[u8] = include_bytes!("fixtures/native-latest.json");
+const FEED_SIG: &[u8] = include_bytes!("fixtures/native-latest.json.sig");
+
+#[test]
+fn direct_downloads_find_both_installers_without_api_access() {
+    for target in [WINDOWS, MAC] {
+        for current in ["0.20.1", "0.20.2", "0.21.0"] {
+            let selected = check_sources(
+                current,
+                target,
+                FEED_KEY,
+                &AtomicBool::new(false),
+                |url, _| {
+                    if url == format!("{RELEASES}/latest/download/native-latest.json") {
+                        Ok(FEED.to_vec())
+                    } else {
+                        assert_eq!(
+                            url,
+                            format!("{RELEASES}/latest/download/native-latest.json.sig")
+                        );
+                        Ok(FEED_SIG.to_vec())
+                    }
+                },
+            )
+            .unwrap();
+            if current == "0.20.1" {
+                let release = selected.unwrap();
+                assert_eq!(release.version, "0.20.2");
+                assert!(release.can_install());
+                assert_eq!(release.size(), 17);
+            } else {
+                assert!(selected.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_or_tampered_manifest_uses_the_independent_api_result() {
+    let mut changed = FEED.to_vec();
+    changed.push(b' ');
+    for data in [
+        Err("HTTP 404".to_string()),
+        Ok(changed),
+        Ok(b"html".to_vec()),
+    ] {
+        let found = check_sources(
+            "0.20.1",
+            WINDOWS,
+            FEED_KEY,
+            &AtomicBool::new(false),
+            |url, _| {
+                if url == LATEST {
+                    Ok(release("0.20.3", WINDOWS).to_string().into_bytes())
+                } else if url.ends_with(".sig") {
+                    Ok(FEED_SIG.to_vec())
+                } else {
+                    data.clone()
+                }
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.version, "0.20.3");
+    }
+}
+
+#[test]
+fn reports_both_failures_and_never_retries_after_cancel() {
+    let cancel = AtomicBool::new(false);
+    let error = check_sources("0.20.1", WINDOWS, PUBLIC_KEY, &cancel, |url, _| {
+        if url == LATEST {
+            response(Some(22), b"403".to_vec())
+        } else if url.ends_with(".sig") {
+            Ok(FEED_SIG.to_vec())
+        } else {
+            Ok(FEED.to_vec())
+        }
+    })
+    .unwrap_err();
+    assert!(error.contains("HTTP 403") && error.contains("签名校验失败"));
+    let mut calls = 0;
+    let result = check_sources("0.20.1", WINDOWS, PUBLIC_KEY, &cancel, |_, _| {
+        calls += 1;
+        cancel.store(true, Ordering::Relaxed);
+        Err("cancelled".into())
+    });
+    assert!(result.is_err());
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn strips_only_the_http_trailer_and_distinguishes_network_errors() {
+    assert_eq!(
+        response(Some(0), b"signature\n200".to_vec()).unwrap(),
+        b"signature\n"
+    );
+    for (exit, status, reason) in [
+        (22, "429", "HTTP 429"),
+        (22, "404", "HTTP 404"),
+        (28, "000", "超时"),
+        (7, "000", "连接"),
+        (6, "000", "解析"),
+        (60, "000", "证书"),
+    ] {
+        assert!(
+            response(Some(exit), status.as_bytes().to_vec())
+                .unwrap_err()
+                .contains(reason)
+        );
+    }
+}

@@ -201,6 +201,7 @@ impl Files {
             OpenLocation => Action::Edit(Edit::Address),
             Layouts => Action::Layouts,
             CommandPalette => Action::Commands,
+            crate::NewWindow => Action::NewWindow,
             NewTab => Action::NewTab,
             CloseTab => Action::CloseTab(self.browser.panes[side].active),
             FileTasks => Action::Tasks,

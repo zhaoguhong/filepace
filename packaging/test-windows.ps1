@@ -158,16 +158,44 @@ try {
         $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0202, [IntPtr]::Zero, $point)
         Start-Sleep -Milliseconds 60
     }
-    Start-Sleep -Milliseconds 500
-    $null = $app.CloseMainWindow()
+    $settings = Join-Path $env:FILEPACE_DATA_DIR 'profile-v1.json'
+    function Wait-FilepaceFolder([string[]]$Expected) {
+        $until = (Get-Date).AddSeconds(10)
+        do {
+            Start-Sleep -Milliseconds 150
+            if ($app.HasExited) { throw "Filepace exited with $($app.ExitCode)" }
+            if (Test-Path -LiteralPath $settings) {
+                $session = Get-Content -Raw -Encoding UTF8 -LiteralPath $settings | ConvertFrom-Json
+                $pane = $session.windows[0].left
+                $saved = $pane.tabs[$pane.active].path
+                if ($saved -in $Expected) { return $saved }
+            }
+        } while ((Get-Date) -lt $until)
+        throw "Expected one of $Expected, saved folder was $saved"
+    }
+    $opened = Wait-FilepaceFolder $folders
+    # WM_XBUTTONDOWN/UP encode XBUTTON1 (Back) or XBUTTON2 (Forward)
+    # in the high word. Wait for each navigation to reach the saved session.
+    $null = [FilepaceTest.Mouse]::Send($hwnd, 0x020B, [IntPtr]0x10020, $point)
+    $null = [FilepaceTest.Mouse]::Send($hwnd, 0x020C, [IntPtr]0x10000, $point)
+    $null = Wait-FilepaceFolder $fixture
+    $null = [FilepaceTest.Mouse]::Send($hwnd, 0x020B, [IntPtr]0x20040, $point)
+    $null = [FilepaceTest.Mouse]::Send($hwnd, 0x020C, [IntPtr]0x20000, $point)
+    $null = Wait-FilepaceFolder $opened
+    if ($stable) {
+        # Leave the installed app running. The installer must request a
+        # normal exit, retain the session and wait for the file lock.
+        $reinstall = Start-Process (Join-Path $PSScriptRoot 'setup.exe') -ArgumentList '/S' -PassThru
+        if (!$reinstall.WaitForExit(90000) -or $reinstall.ExitCode -ne 0) { throw 'Reinstall while running failed' }
+        if ((Get-FileHash $executable).Hash -ne $expected) { throw 'Unexpected reinstalled executable' }
+    } else {
+        $null = $app.CloseMainWindow()
+    }
     if (-not $app.WaitForExit(5000)) { throw 'Filepace did not close' }
     if ($app.ExitCode -ne 0) { throw "Installed Filepace exited with $($app.ExitCode)" }
-    $settings = Join-Path $env:FILEPACE_DATA_DIR 'profile-v1.json'
-    $session = Get-Content -Raw -Encoding UTF8 $settings | ConvertFrom-Json
-    $pane = $session.windows[0].left
-    $opened = $pane.tabs[$pane.active].path
-    if ($opened -notin $folders) { throw "Double-click did not open a child folder, saved path was $opened" }
-    Write-Host "Verified Windows folder row double-click and clean exit in installed Filepace: $opened"
+    $closed = Get-Content -Raw -Encoding UTF8 -LiteralPath $settings | ConvertFrom-Json
+    if ($closed.windows[0].left.tabs[0].path -ne $opened) { throw 'Reinstall lost the active folder' }
+    Write-Host "Verified Windows folder double-click, mouse Back and Forward, and clean exit in installed Filepace: $opened"
     $uninstall = Start-Process (Join-Path $appFolder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
     if ($uninstall.ExitCode -ne 0 -or (Test-Path $executable)) { throw 'Uninstallation failed' }
     if ((Test-Path $reg) -or (Test-Path $shortcut)) { throw 'Registration or shortcut remains' }

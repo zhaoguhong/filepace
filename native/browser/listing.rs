@@ -84,7 +84,7 @@ impl Entry {
 }
 
 fn hidden(name: &str, meta: &fs::Metadata) -> bool {
-    if name.starts_with('.') {
+    if name.starts_with('.') && (!cfg!(windows) || filepace_engine::is_internal_name(name)) {
         return true;
     }
     #[cfg(windows)]
@@ -104,7 +104,12 @@ fn hidden(name: &str, meta: &fs::Metadata) -> bool {
     }
 }
 
-fn hidden_path(path: &Path, meta: &fs::Metadata, current: &Path) -> bool {
+fn hidden_path(
+    path: &Path,
+    meta: &fs::Metadata,
+    current: &Path,
+    parents: &mut HashMap<PathBuf, bool>,
+) -> bool {
     path.file_name()
         .is_some_and(|name| hidden(&name.to_string_lossy(), meta))
         || path
@@ -114,9 +119,14 @@ fn hidden_path(path: &Path, meta: &fs::Metadata, current: &Path) -> bool {
             // ancestors should not hide visible siblings inside that workspace.
             .take_while(|p| !current.starts_with(p))
             .any(|parent| {
-                parent
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+                if let Some(&cached) = parents.get(parent) {
+                    return cached;
+                }
+                let invisible = parent.file_name().is_some_and(|name| {
+                    fs::symlink_metadata(parent).is_ok_and(|m| hidden(&name.to_string_lossy(), &m))
+                });
+                parents.insert(parent.to_owned(), invisible);
+                invisible
             })
 }
 
@@ -285,10 +295,12 @@ impl Scan<'_> {
     fn search(&mut self, query: &Query) -> io::Result<Option<String>> {
         if let Some(tag) = &query.search.tag {
             let mut capped = false;
+            let mut parents = HashMap::new();
             let cancelled = self.cancelled;
             let warning = tag
                 .visit(&query.path, cancelled, |path, meta| {
-                    if !query.include_hidden && hidden_path(&path, meta, &query.path) {
+                    if !query.include_hidden && hidden_path(&path, meta, &query.path, &mut parents)
+                    {
                         return true;
                     }
                     if self.rows.len() == MAX_RESULTS {
@@ -779,11 +791,27 @@ mod tests {
     }
 
     #[test]
+    fn tag_hits_observe_native_hidden_parents_below_the_open_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("hidden attribute");
+        fs::create_dir(&parent).unwrap();
+        crate::browser::tests::mark_hidden(&parent);
+        let path = parent.join("visible.txt");
+        fs::write(&path, b"text").unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        let mut parents = HashMap::new();
+        assert!(hidden_path(&path, &meta, dir.path(), &mut parents));
+        assert!(!hidden_path(&path, &meta, &parent, &mut parents));
+    }
+
+    #[test]
     fn index_hits_are_untrusted_and_only_valid_matches_disable_fallback() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap().join("root");
         let outside = root.with_file_name("root-other");
         fs::create_dir_all(root.join(".private")).unwrap();
+        #[cfg(windows)]
+        crate::browser::tests::mark_hidden(&root.join(".private"));
         fs::create_dir(&outside).unwrap();
         let first = root.join("hit one.txt");
         let second = root.join("hit two.txt");

@@ -520,6 +520,18 @@ pub(super) async fn check_split(
             w.click("cancel-terminal-end", cx);
         })
         .unwrap();
+    // A failed check offers manual download without opening a browser here.
+    main.update(cx, |_, w, cx| {
+        first.update(cx, |v, cx| {
+            v.panel = Panel::Updates(Err("GitHub API 请求受限（HTTP 403）".into()));
+            v.dialog_focus.focus(w, cx);
+            cx.notify();
+        });
+        draw(w, cx);
+        assert!(w.try_find("manual-update").is_some());
+        key("escape", w, cx);
+    })
+    .unwrap();
     // A verified installer must survive cancellation while a second window
     // has a live but collapsed terminal. No real installer is opened.
     main.update(cx, |_, w, cx| {

@@ -328,19 +328,7 @@ impl Files {
             Activate(index) => self.navigate(side, |b| b.activate_tab(side, index)),
             NewTab => self.navigate(side, |b| b.new_tab(side, path)),
             NewWindow => Desktop::open(self.shared.clone(), crate::one_window(path), cx),
-            CloseTab(index) => {
-                if self.browser.panes[side].tabs.len() > 1 {
-                    self.navigate(side, |b| b.close_tab(side, index));
-                } else if self.browser.split {
-                    if side == 0 {
-                        self.scroll.swap(0, 1);
-                    }
-                    self.browser.close_tab(side, index);
-                    self.save();
-                } else if self.request_close(window, cx) {
-                    window.remove_window();
-                }
-            }
+            CloseTab(index) => self.close_tab(side, index, window, cx),
             Edit(edit) => self.edit(edit, window, cx),
             Paste => {
                 self.submitted_to(side, crate::clipboard::paste(&engine, path, false));
@@ -403,7 +391,7 @@ impl Files {
                 self.input
                     .update(cx, |field, cx| field.set_value("", window, cx));
                 self.prepare(
-                    "正在读取回收站",
+                    platform_label("正在读取废纸篓", "正在读取回收站"),
                     cx,
                     move || engine.list_trash().map(panels::TrashView::index),
                     panels::TrashView::panel,
@@ -536,7 +524,7 @@ impl Files {
                             .collect::<Option<Vec<_>>>()
                         {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                paths.join("\n"),
+                                paths.join(if cfg!(windows) { "\r\n" } else { "\n" }),
                             ));
                             self.message = format!("已复制 {} 个路径", paths.len());
                         } else {
@@ -607,6 +595,32 @@ impl Files {
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn close_tab(
+        &mut self,
+        side: usize,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index >= self.browser.panes[side].tabs.len() || !matches!(self.panel, Panel::None) {
+            return;
+        }
+        if self.browser.panes[side].tabs.len() > 1 {
+            self.navigate(side, |b| b.close_tab(side, index));
+        } else if self.browser.split {
+            if side == 0 {
+                self.scroll.swap(0, 1);
+                self.restore_offsets.swap(0, 1);
+                self.tab_scroll.swap(0, 1);
+            }
+            self.shown_tab = [None; 2];
+            self.browser.close_tab(side, index);
+            self.save();
+        } else if self.request_close(window, cx) {
+            window.remove_window();
+        }
     }
 
     fn edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
@@ -710,6 +724,19 @@ impl Files {
         if value.is_empty() && !matches!(edit, Edit::Search | Edit::Filter) {
             return;
         }
+        #[cfg(windows)]
+        let value = if matches!(edit, Edit::Address) {
+            match windows_address(&value, |name| std::env::var(name).ok()) {
+                Some(address) => address,
+                None => {
+                    self.message = "请粘贴单个文件夹路径，或输入完整的盘符和目录。".into();
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            value
+        };
         if matches!(edit, Edit::Filter) {
             self.browser.commit_filter();
         }
@@ -753,5 +780,73 @@ impl Files {
                 }
             }
         }
+    }
+}
+
+// Accept Explorer's "Copy as path" and common folder aliases only in the
+// address field. Never expand environment variables in real entry names.
+#[cfg(any(windows, test))]
+fn windows_address(value: &str, folder: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+    let value = value.trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(value);
+    if value.is_empty() || value.contains(['"', '\r', '\n', '\0']) {
+        return None;
+    }
+    if let Some((name, rest)) = value.strip_prefix('%').and_then(|v| v.split_once('%'))
+        && (rest.is_empty() || rest.starts_with(['/', '\\']))
+    {
+        let name = name.to_ascii_uppercase();
+        if matches!(
+            name.as_str(),
+            "USERPROFILE"
+                | "APPDATA"
+                | "LOCALAPPDATA"
+                | "TEMP"
+                | "TMP"
+                | "PUBLIC"
+                | "WINDIR"
+                | "PROGRAMFILES"
+                | "ONEDRIVE"
+        ) {
+            let base = folder(&name)?;
+            return Some(format!("{}{}", base.trim_end_matches(['/', '\\']), rest));
+        }
+    }
+    // Joining a drive-relative path like D:docs to a pane discards its
+    // absolute prefix. A bare drive letter is a request for the drive root.
+    if value.as_bytes()[0].is_ascii_alphabetic() && value.as_bytes().get(1) == Some(&b':') {
+        match value.as_bytes().get(2) {
+            None => return Some(format!(r"{value}\")),
+            Some(b'/' | b'\\') => {}
+            _ => return None,
+        }
+    }
+    Some(value.to_owned())
+}
+
+#[cfg(test)]
+#[test]
+fn explorer_addresses_accept_a_single_quoted_path_and_known_folder_variables() {
+    let parse = |s: &str| {
+        windows_address(s, |name| {
+            assert_eq!(name, "USERPROFILE");
+            Some(r"C:\Users\Some One".into())
+        })
+    };
+    for (input, expected) in [
+        (r#""D:\临时 文件""#, r"D:\临时 文件"),
+        (r#""\\server\share\合同""#, r"\\server\share\合同"),
+        (r"%UserProfile%\Desktop", r"C:\Users\Some One\Desktop"),
+        ("D:", r"D:\"),
+        (r"folder\%TEMP%", r"folder\%TEMP%"),
+        ("%TOKEN%", "%TOKEN%"),
+    ] {
+        assert_eq!(parse(input).as_deref(), Some(expected));
+    }
+    for input in ["C:child", "a\r\nb", " \"\" ", "\"D:\\a"] {
+        assert_eq!(parse(input), None);
     }
 }

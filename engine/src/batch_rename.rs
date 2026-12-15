@@ -144,7 +144,7 @@ fn validate(parent: &Directory, items: &[(Source, PathBuf)]) -> Result<(), Renam
     for (source, _) in items {
         if let Some(name) = source.path.file_name().and_then(|name| name.to_str()) {
             aliases
-                .entry(name.to_ascii_lowercase())
+                .entry(name.to_lowercase())
                 .or_default()
                 .push(source.identity());
         }
@@ -173,13 +173,11 @@ fn validate(parent: &Directory, items: &[(Source, PathBuf)]) -> Result<(), Renam
             }
             if !missing(target).map_err(|error| error.to_string())? {
                 let selected = sources.contains(target.as_path())
-                    || aliases
-                        .get(&name.to_ascii_lowercase())
-                        .is_some_and(|entries| {
-                            Identity::at(target)
-                                .ok()
-                                .is_some_and(|id| entries.contains(&&id))
-                        });
+                    || aliases.get(&name.to_lowercase()).is_some_and(|entries| {
+                        Identity::at(target)
+                            .ok()
+                            .is_some_and(|id| entries.contains(&&id))
+                    });
                 if !selected {
                     return Err(format!("目标名称已存在：{name}"));
                 }

@@ -426,7 +426,7 @@ impl Files {
             }
             Panel::ConfirmTrash(preview) => {
                 let paths = preview.paths();
-                body = body.child(format!("将所选的 {} 个项目移到系统回收站？", paths.len()));
+                body = body.child(format!("将所选的 {} 个项目移到{TRASH_NAME}？", paths.len()));
                 for path in paths.take(5) {
                     body = body.child(
                         div()
@@ -444,7 +444,7 @@ impl Files {
                                 .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx))),
                         )
                         .child(
-                            button("confirm-trash", "trash", "移到回收站", p)
+                            button("confirm-trash", "trash", MOVE_TO_TRASH, p)
                                 .text_color(p.danger)
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     if let Panel::ConfirmTrash(paths) =
@@ -456,7 +456,7 @@ impl Files {
                                 })),
                         ),
                 );
-                ("移到回收站", "panel-confirm-trash")
+                (MOVE_TO_TRASH, "panel-confirm-trash")
             }
             Panel::Archive(data, scroll) => {
                 body = self.archive_preview(data, scroll, window, cx);
@@ -480,7 +480,7 @@ impl Files {
             }
             Panel::Trash(report) => {
                 body = self.trash_panel(report, window, cx);
-                ("回收站", "panel-trash")
+                (TRASH_NAME, "panel-trash")
             }
             Panel::Tags(paths, catalog, first) => {
                 body = self.tag_panel(paths, catalog, first, cx);

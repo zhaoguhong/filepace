@@ -469,10 +469,14 @@ impl Browser {
         self.sync();
     }
 
-    pub fn new_tab(&mut self, side: usize, path: PathBuf) {
+    pub fn background_tab(&mut self, side: usize, path: PathBuf) -> usize {
         let pane = &mut self.panes[side];
         pane.tabs.push(Tab::new(path));
-        let index = pane.tabs.len() - 1;
+        pane.tabs.len() - 1
+    }
+
+    pub fn new_tab(&mut self, side: usize, path: PathBuf) {
+        let index = self.background_tab(side, path);
         self.activate_tab(side, index);
     }
 

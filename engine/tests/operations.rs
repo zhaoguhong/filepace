@@ -1360,3 +1360,73 @@ fn group_is_exclusive_and_one_undo_restores_both_sources() {
         assert_eq!(fs::read(path).unwrap(), [i as u8]);
     }
 }
+
+#[test]
+fn case_only_rename_and_undo_preserve_the_spelling_and_bytes() {
+    let f = Fixture::new();
+    let source = f.destination.join("Report.txt");
+    fs::write(&source, b"original").unwrap();
+    let check = |expected: &str| {
+        let mut files = fs::read_dir(&f.destination).unwrap();
+        let file = files.next().unwrap().unwrap();
+        assert_eq!(file.file_name(), expected);
+        assert_eq!(fs::read(file.path()).unwrap(), b"original");
+        assert!(files.next().is_none());
+    };
+    f.wait(
+        &f.engine.rename(source, "REPORT.txt".into()).unwrap(),
+        "done",
+    );
+    check("REPORT.txt");
+    f.wait(&f.engine.undo().unwrap(), "done");
+    check("Report.txt");
+}
+
+#[test]
+fn undo_case_only_rename_rejects_an_external_replacement() {
+    let f = Fixture::new();
+    let from = f.destination.join("Report.txt");
+    let renamed = f.destination.join("REPORT.txt");
+    let original = f.root.join("preserved");
+    fs::write(&from, b"original").unwrap();
+    f.wait(&f.engine.rename(from, "REPORT.txt".into()).unwrap(), "done");
+    fs::rename(&renamed, &original).unwrap();
+    fs::write(&renamed, b"replacement").unwrap();
+    f.wait(&f.engine.undo().unwrap(), "error");
+    assert_eq!(fs::read(original).unwrap(), b"original");
+    assert_eq!(fs::read(renamed).unwrap(), b"replacement");
+}
+
+#[test]
+fn batch_rename_recognizes_unicode_case_aliases_and_can_reverse_them() {
+    let f = Fixture::new();
+    let edits: Vec<_> = [("École.txt", "école.txt"), ("Foo.TXT", "foo.txt")]
+        .into_iter()
+        .map(|(name, target)| {
+            let file = f.destination.join(name);
+            fs::write(&file, name).unwrap();
+            (file, target.to_owned())
+        })
+        .collect();
+    let plan = f.engine.preview_batch_rename(edits.clone()).unwrap();
+    f.wait(&f.engine.batch_rename(plan).unwrap(), "done");
+    let check = |reversed: bool| {
+        let names: Vec<_> = fs::read_dir(&f.destination)
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect();
+        for (source, target) in &edits {
+            let original = source.file_name().unwrap();
+            let name = if reversed { original } else { target.as_ref() };
+            assert!(names.iter().any(|n| n == name));
+            assert_eq!(
+                fs::read_to_string(f.destination.join(name)).unwrap(),
+                original.to_str().unwrap()
+            );
+        }
+        assert_eq!(names.len(), 2);
+    };
+    check(false);
+    f.wait(&f.engine.undo().unwrap(), "done");
+    check(true);
+}

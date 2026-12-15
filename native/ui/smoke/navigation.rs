@@ -28,6 +28,52 @@ pub(super) async fn check(
         })
         .unwrap();
     wait_for!(cx, view, |v| !v.browser.tab(0).loading);
+    // Middle-click must leave the current folder and selection in place.
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            let middle = gpui::test::ClickOptions::new().with_button(MouseButton::Middle);
+            let pane = &view.read(cx).browser.panes[0];
+            let active = pane.active;
+            let count = pane.tabs.len();
+            w.click(("left-label", 1usize), cx);
+            w.click_with_options(("left-label", 0usize), middle, cx);
+            draw(w, cx);
+            let browser = &view.read(cx).browser;
+            assert_eq!(browser.panes[0].active, active);
+            assert_eq!(browser.panes[0].tabs[count].path, child);
+            assert_eq!(browser.lead(0), Some(1));
+            key("ctrl-shift-tab", w, cx);
+            draw(w, cx);
+            let prev = (active + count) % (count + 1);
+            assert_eq!(view.read(cx).browser.panes[0].active, prev);
+            key("ctrl-tab", w, cx);
+            draw(w, cx);
+            assert_eq!(view.read(cx).browser.panes[0].active, active);
+            w.click_with_options(
+                ("tab", count),
+                gpui::test::ClickOptions::new().with_button(MouseButton::Middle),
+                cx,
+            );
+            draw(w, cx);
+            assert_eq!(view.read(cx).browser.panes[0].tabs.len(), count);
+            assert_eq!(view.read(cx).browser.tab(0).path, current);
+            assert_eq!(view.read(cx).browser.lead(0), Some(1));
+            key("shift-home", w, cx);
+            assert_eq!(view.read(cx).browser.selected_paths(0).len(), 2);
+            key("shift-end", w, cx);
+            assert_eq!(view.read(cx).browser.selected_paths(0).len(), 1);
+            key("escape", w, cx);
+            #[cfg(target_os = "macos")]
+            {
+                let hidden = view.read(cx).browser.show_hidden;
+                key("cmd->", w, cx);
+                assert_ne!(view.read(cx).browser.show_hidden, hidden);
+                key("cmd->", w, cx);
+                assert_eq!(view.read(cx).browser.show_hidden, hidden);
+            }
+        })
+        .unwrap();
     // Exercise the parts of a folder row and tile outside the name and icon,
     // where dragging starts a box selection.
     for mode in [View::List, View::Grid] {

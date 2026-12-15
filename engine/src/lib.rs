@@ -10,11 +10,17 @@ pub use duplicates::DuplicateGroups;
 #[cfg(windows)]
 pub mod directory_watches;
 mod fs_safety;
-pub use fs_safety::is_placeholder;
+pub use fs_safety::{is_internal_name, is_placeholder};
 mod recovery;
 pub mod system_process;
 mod task_control;
 mod transfer;
+/// The system location used for deletions and recovery.
+pub const TRASH_NAME: &str = if cfg!(target_os = "macos") {
+    "废纸篓"
+} else {
+    "回收站"
+};
 mod trash_browser;
 #[cfg(target_os = "macos")]
 mod trash_metadata;
@@ -1274,7 +1280,7 @@ impl Engine {
 
     pub fn trash_confirmed(&self, preview: TrashPreview) -> Result<String, String> {
         if !preview.owner.ptr_eq(&Arc::downgrade(&self.0)) {
-            return Err("请重新确认移到回收站的项目".into());
+            return Err(format!("请重新确认移到{TRASH_NAME}的项目"));
         }
         let plan = preview.plan;
         self.submit(

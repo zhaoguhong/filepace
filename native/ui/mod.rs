@@ -28,7 +28,7 @@ use crate::{
     profile,
     tools::{self, Cancel, display_size, name},
 };
-use filepace_engine::{Decision, Engine, Task as FileTask};
+use filepace_engine::{Decision, Engine, TRASH_NAME, Task as FileTask};
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
     ScrollStrategy, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
@@ -50,6 +50,12 @@ use actions::{Action, Edit, GroupOrigin};
 use panels::SettingsPage;
 pub(crate) use style::apply_appearance;
 use style::*;
+
+const fn platform_label(mac: &'static str, windows: &'static str) -> &'static str {
+    if cfg!(windows) { windows } else { mac }
+}
+
+const MOVE_TO_TRASH: &str = platform_label("移到废纸篓", "移到回收站");
 
 fn create_window(
     app: Shared,
@@ -117,7 +123,7 @@ enum Panel {
         id: String,
         manage: bool,
     },
-    Updates(Option<crate::updates::Release>),
+    Updates(Result<Option<crate::updates::Release>, String>),
     Installer {
         installer: crate::updates::Installer,
         confirm_terminals: bool,
@@ -173,6 +179,8 @@ struct Files {
     browser: Browser,
     default_view: View,
     scroll: [UniformListScrollHandle; 2],
+    tab_scroll: [gpui::ScrollHandle; 2],
+    shown_tab: [Option<usize>; 2],
     restore_offsets: [Option<f32>; 2],
     split_ratio: f32,
     frame: Option<profile::Frame>,
@@ -383,6 +391,8 @@ impl Files {
             browser: restore(&state),
             default_view: view,
             scroll: Default::default(),
+            tab_scroll: Default::default(),
+            shown_tab: [None; 2],
             restore_offsets: [None; 2],
             frame: geometry::read(window, cx).or(state.frame),
             split_ratio: state.split_ratio.clamp(0.25, 0.75),
@@ -433,6 +443,16 @@ impl Files {
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) -> bool {
+        #[cfg(windows)]
+        if self
+            .shared
+            .borrow()
+            .setup_request
+            .as_ref()
+            .is_some_and(|event| event.requested())
+        {
+            crate::request_quit(self.shared.clone(), cx);
+        }
         crate::favorites::poll(&self.shared, cx);
         if self.shared.borrow_mut().poll_writer() {
             cx.refresh_windows();

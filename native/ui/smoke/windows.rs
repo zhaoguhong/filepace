@@ -25,6 +25,8 @@ pub(super) async fn check(
     }
     let desktop = view.read_with(cx, |v, _| v.shared.clone());
     let mut state = crate::one_window(child.clone());
+    state.left.tabs[0].history = vec![parent.clone(), original.clone(), child.clone()];
+    state.left.tabs[0].index = 2;
     state
         .left
         .tabs
@@ -48,6 +50,64 @@ pub(super) async fn check(
         .unwrap();
     wait_for!(cx, &other, |v| !v.browser.tab(0).loading
         && !v.browser.tab(1).loading);
+    // Side buttons follow the active tab even with the pointer over the other pane.
+    use gpui::NavigationDirection::{Back, Forward};
+    let side_button =
+        |direction| gpui::test::ClickOptions::new().with_button(MouseButton::Navigate(direction));
+    second
+        .update(cx, |_, w, cx| {
+            // A newly activated tab can be well outside a narrow pane.
+            other.update(cx, |v, cx| {
+                for _ in 0..8 {
+                    v.browser.background_tab(0, original.clone());
+                }
+                v.act(Action::Activate(9), w, cx);
+            });
+            draw(w, cx);
+            assert!(other.read(cx).tab_scroll[0].offset().x < px(0.));
+            w.click(("right-label", 1usize), cx);
+            w.click_with_options(
+                ("tab", 9usize),
+                gpui::test::ClickOptions::new().with_button(MouseButton::Middle),
+                cx,
+            );
+            assert_eq!(other.read(cx).browser.panes[0].tabs.len(), 9);
+            assert_eq!(other.read(cx).browser.active_pane, 1);
+            other.update(cx, |v, cx| {
+                for i in (2..9).rev() {
+                    v.close_tab(0, i, w, cx);
+                }
+                v.focus_pane(0);
+                v.act(Action::Activate(0), w, cx);
+            });
+            draw(w, cx);
+            assert_eq!(other.read(cx).tab_scroll[0].offset().x, px(0.));
+        })
+        .unwrap();
+    wait_for!(cx, &other, |v| !v.browser.tab(0).loading);
+    second
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            w.click(("left-label", 0usize), cx);
+            for (direction, expected) in [
+                (Back, &original),
+                (Back, &parent),
+                (Back, &parent),
+                (Forward, &original),
+                (Forward, &child),
+                (Forward, &child),
+            ] {
+                w.click_with_options(("right-label", 0usize), side_button(direction), cx);
+                let browser = &other.read(cx).browser;
+                assert_eq!(&browser.tab(0).path, expected);
+                assert_eq!(browser.active_pane, 0);
+                assert_eq!(browser.panes[0].tabs[1].path, original);
+                assert_eq!(browser.tab(1).path, backup);
+                assert_eq!(browser.selected_paths(1), [backup.join("02-修改记录.md")]);
+            }
+        })
+        .unwrap();
+    wait_for!(cx, &other, |v| !v.browser.tab(0).loading);
     terminal::check_split(second, &other, handle, view, cx).await;
     // Shared appearance must not affect the other window's pane or selection.
     let selected = view.read_with(cx, |v, _| v.browser.tab(0).selected.clone());
@@ -55,6 +115,9 @@ pub(super) async fn check(
         .update(cx, |_, w, cx| {
             other.update(cx, |v, cx| v.act(Action::Settings, w, cx));
             draw(w, cx);
+            w.click_with_options("theme-青松", side_button(Back), cx);
+            assert!(matches!(other.read(cx).panel, Panel::Settings(_)));
+            assert_eq!(other.read(cx).browser.tab(0).path, child);
             w.click("theme-青松", cx);
             capture("theme-small.png", w, cx);
         })

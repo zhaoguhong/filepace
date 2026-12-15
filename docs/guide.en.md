@@ -11,7 +11,10 @@
 | Switch between one and two panes | F6 | F6 |
 | Switch pane focus | Tab | Tab |
 | Open a new tab or window | Command+T or Command+N | Ctrl+T or Ctrl+N |
+| Next or previous tab | Control+Tab or Control+Shift+Tab | Ctrl+Tab or Ctrl+Shift+Tab |
+| Toggle hidden files | Shift+Command+. | Ctrl+. |
 | Enter a folder path | Shift+Command+G or Command+L | Ctrl+L or Alt+D |
+| Go back or forward in the active tab | Mouse side buttons or Command+[ and Command+] | Mouse side buttons or Alt+← and Alt+→ |
 | Go up one level | Command+↑ | Alt+↑ |
 | Create a folder | Shift+Command+N | Ctrl+Shift+N |
 | Get Info, Properties or selection summary | Command+I | Alt+Enter |
@@ -28,6 +31,12 @@
 | Rename one or more items | Return or F2 | F2 |
 | Search actions and shortcuts (搜索操作) | Command+K | Ctrl+K |
 | Undo the last move or rename | Command+Z | Ctrl+Z |
+
+Middle-click a folder to open a background tab. Middle-click a tab to close it. Switching tabs with the keyboard scrolls the active tab into view.
+
+In the file area, Home and End go to the start or end. Page Up and Page Down move one screen at a time. macOS keeps the selection in place and Windows moves it. Hold Shift to extend a selection.
+
+On Windows, the address field accepts quoted paths from Explorer, drive letters such as `D:` and common folder variables such as `%USERPROFILE%` and `%TEMP%`. Use the Menu key or Shift+F10 for the context menu. Alt+double-click opens Properties.
 
 Panes showing the same folder share a listing and keep separate selections, sort orders, filters and scroll positions. If both folders have the same name, look for the differing parent in each path. A line in the theme color marks the active pane. Drag the dividers to resize the sidebar and panes. **F6** returns to one pane and retains both sets of tabs. Work Layouts (工作布局) saves the tabs and split.
 
@@ -55,7 +64,7 @@ A cut made in Filepace authorizes a single move submission. A different file at 
 
 Open File Tasks (文件任务) to follow progress, pause, resume or cancel supported tasks. A cross-volume move commits the destination before removing the source. Task cards show completed, skipped and replaced items, plus errors. Expand the errors to retry eligible individual files.
 
-On a name conflict, compare both locations, sizes and modification times before choosing Skip, Keep Both or Replace. The optional rule applies only to later regular-file conflicts in this task. **Replace requires a second confirmation. The old target goes to the system Trash or Recycle Bin. Undoing a move only moves the incoming item back.** To recover the old target, open 回收站, search by filename or original path and select the items to restore. Choose the original location or the current folder.
+On a name conflict, compare both locations, sizes and modification times before choosing Skip, Keep Both or Replace. The optional rule applies only to later regular-file conflicts in this task. **Replace requires a second confirmation. The old target goes to the system Trash or Recycle Bin. Undoing a move only moves the incoming item back.** To recover the old target, open Trash (废纸篓) or Recycle Bin (回收站), search by filename or original path and select the items to restore. Choose the original location or the current folder.
 
 If access to the Trash is restricted on macOS, click Open System Settings (打开系统设置) to review Full Disk Access for Filepace. If you grant access, click Reload (重新读取) or restart Filepace when prompted by macOS.
 
@@ -96,6 +105,8 @@ Tags (标签) are visible by default. Drop an item on a tag to apply it. To add 
 Click a standard color to find tags of that color or a custom tag to search by name in the active pane. Filepace checks system index results, local records and direct children of the current folder. It can miss unindexed files elsewhere. Filepace uses Finder tags on macOS and file keywords with locally stored colors on Windows. If the system cannot write tags, Filepace stores them in the local profile.
 
 ## Icons and file previews
+
+Windows uses the hidden attribute. Ordinary dotfiles such as `.env` and `.gitignore` remain visible. macOS hides dotfiles and items with the system hidden flag by default. Lists, columns and searches follow the same rules.
 
 Choose List, Columns or Grid independently per tab. Photos show thumbnails and PDFs show the first page. Word, Excel and PowerPoint documents use the system file icons when available. In Grid, use the plus and minus buttons at the bottom right to choose from three sizes. Click the size label to reset. To hide thumbnails, open Settings or search for 隐藏文件缩略图 under **Command+K / Ctrl+K**.
 
@@ -151,4 +162,6 @@ Filepace starts assistants in a temporary directory and declines protocol reques
 
 ## Updates
 
-Use Settings → Updates & About to check for updates manually or on startup. Confirm the download to verify the signature for a stable native installer, then confirm again to quit Filepace and open the installer. Install previews manually. See the [platform verification notes](scope.md).
+Use Settings → Updates & About to check for updates manually or on startup. Confirm the download to verify the signature for a stable native installer, then confirm again to quit Filepace and open the installer. If the check fails, choose **Download stable release manually** to open the release page. Install previews manually.
+
+On Windows, stable setup asks Filepace to quit. If the app is still in use, finish file tasks and respond to any terminal prompt before choosing **Retry**. On older versions with multiple windows, press **Ctrl+Q** in Filepace to save the entire workspace and quit. See the [platform verification notes](scope.md).

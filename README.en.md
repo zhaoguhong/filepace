@@ -1,6 +1,6 @@
 # Filepace
 
-[简体中文](README.md) · [Downloads](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) · [User guide](docs/guide.en.md) · [Run from source](#run-from-source)
+[简体中文](README.md) · [Downloads](https://github.com/zhaoguhong/filepace/releases/latest) · [User guide](docs/guide.en.md) · [Run from source](#run-from-source)
 
 Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the left, open the archive folder on the right, press Space to preview a photo and copy your picks across. Each pane keeps its own tabs, selection and filters.
 
@@ -11,14 +11,25 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 
 ## Install or upgrade
 
-[**0.20.1**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) fixes double-clicks on the empty part of a folder row or tile. Filepace uses Rust and GPUI, runs without a WebView and has a Simplified Chinese interface.
+[**Filepace 0.20.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) adds mouse Back and Forward, improves Windows upgrades and update checks, and fixes undo after a case-only rename. Filepace uses Rust and GPUI, runs without a WebView and has a Simplified Chinese interface.
 
 | Download | Installation |
 | --- | --- |
-| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.1/Filepace_0.20.1_aarch64.dmg) | Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. |
-| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.1/Filepace_0.20.1_x64-setup.exe) | Run the installer for the current user. Direct3D 11 is required. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md) |
+| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. |
+| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | Run the installer for the current user. Direct3D 11 is required. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md) |
 
-Check the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) before installing. Finish any file tasks and quit Filepace. In 0.20.0, go to Settings → Update & About and check for updates. In 0.14.0, confirm the update in the app. RC.1 and RC.2 require one manual upgrade. On Windows quit both versions first. The stable installer replaces the old app and removes the registered default RC installation. On first launch, Filepace imports compatible settings, favorites, layouts and tabs without changing the original data. If a native profile already exists, it keeps your preferences and saves previous windows as layouts. [Backup and migration](migration/README.md).
+**Upgrading from 0.20.0 or 0.20.1** Choose 设置 → 更新与关于 → 检查更新. If GitHub rate limits the request (HTTP 403), use the installer above for a one-time manual upgrade. Starting with 0.20.2, Filepace checks a signed manifest first. Startup checks still ask before downloading or installing anything.
+
+Before a manual upgrade, compare the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/SHA256SUMS.txt) and finish any file tasks. On Mac, quit Filepace first. Windows setup asks the running app to quit. If an older version has several windows open, press **Ctrl+Q** to save the workspace and quit, then choose Retry.
+
+<details>
+<summary>Upgrading from 0.14.0 or a release candidate</summary>
+
+In 0.14.0, confirm the update in the app. RC.1 and RC.2 require a manual install. On Windows the stable installer reuses the registered location and removes the registered default Filepace Native preview.
+
+On first launch, Filepace imports compatible settings, favorites, layouts and tabs without changing the original data. If a native profile already exists, it keeps your preferences and saves previous windows as layouts. See [backup and migration](migration/README.md).
+
+</details>
 
 ## New in the 0.20 series
 
@@ -32,6 +43,9 @@ Check the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/tag/
 | --- | --- | --- |
 | Toggle split view | F6 | F6 |
 | Switch panes | Tab | Tab |
+| Go back or forward | Mouse side buttons or Command+[ and Command+] | Mouse side buttons or Alt+← and Alt+→ |
+| Open a folder in a background tab or close a tab | Middle-click | Middle-click |
+| Next or previous tab | Control+Tab or Control+Shift+Tab | Ctrl+Tab or Ctrl+Shift+Tab |
 | Preview files | Space | Space |
 | Filter the current list | `/` | `/` |
 | Search this folder and its subfolders | Command+F | Ctrl+F |

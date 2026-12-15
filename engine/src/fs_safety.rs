@@ -48,11 +48,21 @@ impl Drop for ProtectedPath {
     }
 }
 
+/// Reserved temporary names remain hidden even on systems that show dotfiles.
+pub fn is_internal_name(name: &str) -> bool {
+    [".filepace-stage-", ".filepace-replaced-"]
+        .iter()
+        .any(|prefix| {
+            name.get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        })
+}
+
 pub(crate) fn ensure_not_internal_path(path: &Path) -> Result<(), String> {
-    if path.components().any(|part| {
-        let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-        name.starts_with(".filepace-stage-") || name.starts_with(".filepace-replaced-")
-    }) {
+    if path
+        .components()
+        .any(|part| is_internal_name(&part.as_os_str().to_string_lossy()))
+    {
         return Err("这是 Filepace 的传输暂存或恢复位置，请先完成文件任务".into());
     }
     Ok(())

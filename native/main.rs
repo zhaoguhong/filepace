@@ -34,6 +34,8 @@ struct Desktop {
     terminal_tools: Option<Vec<terminal::Terminal>>,
     system: favorites::System,
     update: Option<updates::Release>,
+    #[cfg(windows)]
+    setup_request: Option<updates::setup::SetupRequest>,
     sessions: BTreeMap<usize, SavedWindow>,
     pending_changes: BTreeMap<usize, Vec<Arc<browser::Changes>>>,
     // Progress is global. Only interrupt the window that queued a task.
@@ -83,6 +85,8 @@ impl Desktop {
             terminal_tools: None,
             system: favorites::System::new(),
             update: None,
+            #[cfg(windows)]
+            setup_request: updates::setup::SetupRequest::listen(),
             engine: Engine::new(dir.clone())?,
             writer: Default::default(),
             dir,
@@ -220,6 +224,14 @@ fn one_window(path: PathBuf) -> SavedWindow {
     }
 }
 
+fn request_quit(app: Shared, cx: &mut App) {
+    cx.defer(move |cx| {
+        if !ui::confirm_quit(cx) {
+            quit_now(&app, cx);
+        }
+    });
+}
+
 fn quit_now(app: &Shared, cx: &mut App) {
     let result = app.borrow_mut().exit();
     match result {
@@ -267,12 +279,7 @@ fn main() -> Result<(), String> {
             }
             let quit = app.clone();
             cx.on_action(move |_: &Quit, cx| {
-                let app = quit.clone();
-                cx.defer(move |cx| {
-                    if !ui::confirm_quit(cx) {
-                        quit_now(&app, cx);
-                    }
-                });
+                request_quit(quit.clone(), cx);
             });
             let new_window = app.clone();
             cx.on_action(move |_: &NewWindow, cx| {

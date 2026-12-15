@@ -10,6 +10,32 @@ fn primary_modifier(m: gpui::Modifiers) -> bool {
     }
 }
 
+// GPUI converts shifted punctuation to the resulting character and clears
+// Shift. Use the physical number row on Windows so the layout (e.g. @ vs ")
+// doesn't decide which view Ctrl+Shift+2 opens.
+#[cfg(windows)]
+fn shifted_view_key(key: &str, m: gpui::Modifiers) -> Option<&'static str> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_2, VK_3, VK_6, VK_SHIFT,
+    };
+    if !primary_modifier(m)
+        || m.alt
+        || m.shift
+        || key.chars().count() != 1
+        || key.starts_with(char::is_alphabetic)
+    {
+        return None;
+    }
+    // GetKeyState reflects this event's message queue, unlike GetAsyncKeyState.
+    let down = |code: u16| unsafe { GetKeyState(i32::from(code)) < 0 };
+    if !down(VK_SHIFT) {
+        return None;
+    }
+    [(VK_2, "2"), (VK_3, "3"), (VK_6, "6")]
+        .into_iter()
+        .find_map(|(code, digit)| down(code).then_some(digit))
+}
+
 fn zoom_delta(key: &str) -> Option<i8> {
     match key {
         "+" | "=" => Some(1),
@@ -153,6 +179,49 @@ impl Files {
         }
     }
 
+    fn page_files(&mut self, key: &str, extend: bool, window: &Window) {
+        let side = self.browser.active_pane;
+        let count = self.browser.entries(side).len();
+        let Some(last) = count.checked_sub(1) else {
+            return;
+        };
+        let columns = self.grid_columns(window);
+        let state = self.scroll[side].0.borrow();
+        let scroll = &state.base_handle;
+        let viewport = scroll.bounds().size.height;
+        self.restore_offsets[side] = None;
+        // Finder scrolls the viewport. Explorer moves the selection as well.
+        if cfg!(target_os = "macos") && !extend {
+            let offset = scroll.offset();
+            let end = -scroll.max_offset().y;
+            let y = match key {
+                "home" => px(0.),
+                "end" => end,
+                "pageup" => (offset.y + viewport).min(px(0.)),
+                _ => (offset.y - viewport).max(end),
+            };
+            scroll.set_offset(point(offset.x, y));
+            return;
+        }
+        let rows = count.div_ceil(columns);
+        let page = state
+            .last_item_size
+            .map(|size| (viewport / (size.contents.height / rows as f32)).floor() as usize)
+            .unwrap_or(1)
+            .clamp(1, rows)
+            * columns;
+        drop(state);
+        let lead = self.browser.lead(side).unwrap_or(0);
+        let index = match key {
+            "home" => 0,
+            "end" => last,
+            "pageup" => lead.saturating_sub(page),
+            _ => lead.saturating_add(page).min(last),
+        };
+        self.browser.select(side, index, extend, false);
+        self.scroll[side].scroll_to_item(index / columns, ScrollStrategy::Nearest);
+    }
+
     pub(super) fn key(
         &mut self,
         event: &KeyDownEvent,
@@ -217,13 +286,31 @@ impl Files {
             return;
         }
         if self.focus.is_focused(window) && !event.is_held && !m.function {
+            if k == "tab" && m.control && !m.platform && !m.alt {
+                let pane = &self.browser.panes[s];
+                let count = pane.tabs.len();
+                if count > 1 {
+                    let offset = if m.shift { count - 1 } else { 1 };
+                    self.act(Activate((pane.active + offset) % count), window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            #[cfg(windows)]
+            let (k, m) = shifted_view_key(k, m).map_or((k, m), |digit| {
+                (digit, gpui::Modifiers { shift: true, ..m })
+            });
             if let Some(action) = platform_chord(k, m) {
                 cx.stop_propagation();
                 self.act(action, window, cx);
                 return;
             }
             #[cfg(windows)]
-            if m.shift && !m.alt && !m.control && !m.platform && k == "f10" {
+            if !m.alt
+                && !m.control
+                && !m.platform
+                && matches!((m.shift, k), (true, "f10") | (false, "menu"))
+            {
                 let b = self.scroll[s].0.borrow().base_handle.bounds();
                 self.open_commands(Some(b.center()), window, cx);
                 cx.stop_propagation();
@@ -297,6 +384,8 @@ impl Files {
             (Plain, "f4") => Edit(super::Edit::Address),
             (Primary, ".") => Hidden,
             #[cfg(target_os = "macos")]
+            (Primary, ">") => Hidden,
+            #[cfg(target_os = "macos")]
             (Primary, "backspace") => Trash,
             #[cfg(windows)]
             (Plain, "delete") => Trash,
@@ -304,7 +393,9 @@ impl Files {
             (Primary, "]") => Forward,
             (Primary, "up") => Up,
             #[cfg(windows)]
-            (Plain, "backspace") => Back,
+            (Plain, "backspace" | "back") => Back,
+            #[cfg(windows)]
+            (Plain, "forward") => Forward,
             #[cfg(target_os = "macos")]
             (Plain, "backspace") => Up,
             (Alt, "left") => Back,
@@ -349,6 +440,12 @@ impl Files {
                 } else {
                     Preview
                 }
+            }
+            (Plain, "home" | "end" | "pageup" | "pagedown") if self.focus.is_focused(window) => {
+                self.page_files(k, m.shift, window);
+                cx.stop_propagation();
+                cx.notify();
+                return;
             }
             (Plain, "up" | "down" | "left" | "right") => {
                 let cols = self.grid_columns(window);
@@ -424,8 +521,11 @@ enum Shortcut {
 // Reject unsupported combinations before dispatch. In particular, a redo
 // chord must never become a filesystem undo, or AltGr text a paste.
 fn shortcut_mode(key: &str, m: gpui::Modifiers, held: bool) -> Option<Shortcut> {
-    let arrow = matches!(key, "left" | "right" | "up" | "down");
-    if m.function || (held && !arrow) {
+    let navigation = matches!(
+        key,
+        "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+    );
+    if m.function || (held && !navigation) {
         return None;
     }
     if m.platform || m.control {
@@ -439,7 +539,7 @@ fn shortcut_mode(key: &str, m: gpui::Modifiers, held: bool) -> Option<Shortcut> 
     if m.alt {
         return (!held && !m.shift && matches!(key, "left" | "right")).then_some(Shortcut::Alt);
     }
-    (!m.shift || arrow || key == "tab").then_some(Shortcut::Plain)
+    (!m.shift || navigation || key == "tab").then_some(Shortcut::Plain)
 }
 
 #[cfg(test)]
@@ -505,7 +605,10 @@ mod shortcut_tests {
             alt: true,
             ..Default::default()
         };
-        assert_eq!(shortcut_mode("down", shift, true), Some(Shortcut::Plain));
+        for key in ["down", "home", "end", "pageup", "pagedown"] {
+            assert_eq!(shortcut_mode(key, shift, true), Some(Shortcut::Plain));
+            assert_eq!(shortcut_mode(key, alt, false), None);
+        }
         assert_eq!(shortcut_mode("left", alt, false), Some(Shortcut::Alt));
         assert_eq!(shortcut_mode("enter", alt, false), None);
         assert_eq!(shortcut_mode("delete", shift, false), None);

@@ -165,12 +165,16 @@ impl Files {
             })
             .child(tool(
                 "folder-plus",
-                "新建文件夹",
+                platform_label("新建文件夹 · ⇧⌘N", "新建文件夹 · Ctrl+Shift+N"),
                 Action::Edit(Edit::Folder),
             ))
             .child(tool("file-plus", "新建文件", Action::Edit(Edit::File)))
             .when(self.engine.can_undo(), |el| {
-                el.child(tool("undo-2", "撤销 · ⌘Z / Ctrl+Z", Action::Undo))
+                el.child(tool(
+                    "undo-2",
+                    platform_label("撤销 · ⌘Z", "撤销 · Ctrl+Z"),
+                    Action::Undo,
+                ))
             })
             .child(div().flex_1())
             .child(
@@ -225,12 +229,20 @@ impl Files {
                     ),
             )
             .child(
-                tool("sparkles", "AI 助手 · ⌘J / Ctrl+J", Action::Assistant)
-                    .when(self.chat.visible, |el| {
-                        el.bg(p.selected).text_color(p.accent)
-                    }),
+                tool(
+                    "sparkles",
+                    platform_label("AI 助手 · ⌘J", "AI 助手 · Ctrl+J"),
+                    Action::Assistant,
+                )
+                .when(self.chat.visible, |el| {
+                    el.bg(p.selected).text_color(p.accent)
+                }),
             )
-            .child(tool("ellipsis", "搜索操作 · ⌘K / Ctrl+K", Action::Commands))
+            .child(tool(
+                "ellipsis",
+                platform_label("搜索操作 · ⌘K", "搜索操作 · Ctrl+K"),
+                Action::Commands,
+            ))
     }
 
     fn pane(&mut self, side: usize, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -256,8 +268,14 @@ impl Files {
                     }))
                 })
         };
+        // Reveal a keyboard-selected tab once, without undoing manual scrolling.
+        if show_tabs && self.shown_tab[side] != Some(pane.active) {
+            self.tab_scroll[side].scroll_to_item(pane.active);
+        }
+        self.shown_tab[side] = show_tabs.then_some(pane.active);
         let mut tabs = row()
             .id(("tabs", side))
+            .track_scroll(&self.tab_scroll[side])
             .flex_1()
             .min_w_0()
             .overflow_x_scroll()
@@ -268,6 +286,14 @@ impl Files {
             tabs = tabs.child(
                 row()
                     .id(("tab", index))
+                    .test_support()
+                    .on_aux_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
+                        if ev.is_middle_click() && matches!(this.panel, Panel::None) {
+                            cx.stop_propagation();
+                            this.close_tab(side, index, w, cx);
+                            cx.notify();
+                        }
+                    }))
                     .gap(px(6.))
                     .px_2()
                     .h(px(32.))
@@ -293,8 +319,8 @@ impl Files {
                             .child(icon("x", 12., p.muted))
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 cx.stop_propagation();
-                                this.focus_pane(side);
-                                this.act(Action::CloseTab(index), w, cx);
+                                this.close_tab(side, index, w, cx);
+                                cx.notify();
                             })),
                     )
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -890,7 +916,26 @@ impl Render for Files {
                     w.refresh();
                 }
             })
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+            .capture_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, w, cx| {
+                if let MouseButton::Navigate(direction) = ev.button {
+                    // Like Alt+Left/Right, side buttons follow the focused tab.
+                    // Handle only the press, before a row can receive the click.
+                    if this.focus.is_focused(w)
+                        && matches!(this.panel, Panel::None)
+                        && this.marquee.is_none()
+                        && !cx.has_active_drag()
+                    {
+                        cx.stop_propagation();
+                        let action = match direction {
+                            gpui::NavigationDirection::Back => Action::Back,
+                            gpui::NavigationDirection::Forward => Action::Forward,
+                        };
+                        if this.can_run(&action) {
+                            this.act(action, w, cx);
+                        }
+                    }
+                    return;
+                }
                 this.pending_rename = None;
                 this.marquee = None;
                 this.prefix = None;

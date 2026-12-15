@@ -100,6 +100,21 @@ pub fn cut(selection: CutSelection, expected: u64) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+const EFFECT: &str = "Preferred DropEffect";
+#[cfg(windows)]
+const CUT_MARKER: &str = "Filepace.Cut";
+
+// A shell DWORD may be stored in a larger clipboard allocation.
+#[cfg(any(windows, test))]
+fn drop_effect(bytes: &[u8]) -> Result<u32, String> {
+    bytes
+        .first_chunk()
+        .copied()
+        .map(u32::from_le_bytes)
+        .ok_or_else(|| "剪贴板中的操作类型不完整，请重新复制或剪切".into())
+}
+
 fn publish(paths: &[PathBuf], cut: bool) -> Result<u64, String> {
     let files: Vec<_> = paths
         .iter()
@@ -123,16 +138,30 @@ fn publish(paths: &[PathBuf], cut: bool) -> Result<u64, String> {
         let mut data = vec![
             ClipboardContent::Files(files.clone()),
             ClipboardContent::Other(
-                "Preferred DropEffect".into(),
+                EFFECT.into(),
                 (if cut { 2u32 } else { 1u32 }).to_le_bytes().to_vec(),
             ),
         ];
         if cut {
-            data.push(ClipboardContent::Other("Filepace.Cut".into(), vec![1]));
+            data.push(ClipboardContent::Other(CUT_MARKER.into(), vec![1]));
         }
         clipboard.set(data).map_err(|e| e.to_string())?;
     }
     let stamp = revision();
+    // clipboard-rs can report overall success after skipping an individual
+    // format. Verify the shell effect and our one-use marker as well as paths.
+    #[cfg(windows)]
+    {
+        let bytes = clipboard
+            .get_buffer(EFFECT)
+            .map_err(|_| "无法确认剪贴板操作，请重试")?;
+        if stamp == 0
+            || drop_effect(&bytes)? != if cut { 2 } else { 1 }
+            || clipboard.has(clipboard_rs::ContentFormat::Other(CUT_MARKER.into())) != cut
+        {
+            return Err("剪贴板操作已变化，请重新复制或剪切".into());
+        }
+    }
     if clipboard.get_files().map_err(|e| e.to_string())? != files || stamp != revision() {
         return Err("部分文件无法复制到剪贴板，请重新选择".into());
     }
@@ -154,14 +183,19 @@ pub fn paste(engine: &Engine, destination: PathBuf, force_move: bool) -> Result<
         if stamp == 0 {
             return Err("无法确认剪贴板状态，请重试".into());
         }
-        if clipboard.get_buffer("Filepace.Cut").is_ok()
+        if clipboard.has(clipboard_rs::ContentFormat::Other(CUT_MARKER.into()))
             && !INTENT.with_borrow(|intent| intent.revision == Some(stamp))
         {
             return Err("剪切来自之前的会话，请重新选择并剪切".into());
         }
-        clipboard
-            .get_buffer("Preferred DropEffect")
-            .is_ok_and(|v| v.get(..4) == Some(&2u32.to_le_bytes()))
+        if clipboard.has(clipboard_rs::ContentFormat::Other(EFFECT.into())) {
+            let bytes = clipboard
+                .get_buffer(EFFECT)
+                .map_err(|_| "无法读取剪贴板操作，请重试")?;
+            drop_effect(&bytes)? == 2
+        } else {
+            false
+        }
     };
     if stamp != revision() {
         return Err("粘贴期间剪贴板已变更，请重试".into());
@@ -177,6 +211,14 @@ mod tests {
         fs,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn explorer_drop_effect_requires_a_complete_dword_and_allows_padding() {
+        assert!(drop_effect(&[2, 0]).is_err());
+        assert_eq!(drop_effect(&[1, 0, 0, 0]).unwrap(), 1);
+        assert_eq!(drop_effect(&[2, 0, 0, 0, 9, 9]).unwrap(), 2);
+        assert_ne!(drop_effect(&[5, 0, 0, 0]).unwrap(), 2);
+    }
 
     #[test]
     fn repeated_paste_cannot_take_the_replacement_even_in_another_window() {

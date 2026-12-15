@@ -1,0 +1,2 @@
+# These signed test payloads must have identical bytes on Windows and macOS.
+native/updates/fixtures/native-latest.json* text eol=lf

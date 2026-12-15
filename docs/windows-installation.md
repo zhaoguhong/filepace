@@ -16,7 +16,7 @@ The script checks the x64 application header and compares the embedded version w
 
 ## Install and remove
 
-Run the installer normally or pass `/S` for unattended installation. The installer uses `RequestExecutionLevel user` and the current user's shell folders. Close Filepace before replacing or removing it. Use Installed apps to uninstall, or run the installed `uninstall.exe` with `/S`.
+Run the installer normally or pass `/S` for unattended installation. The installer uses `RequestExecutionLevel user` and the current user's shell folders. Quit Filepace before uninstalling or replacing a preview with another preview. Use Installed apps to uninstall, or run the installed `uninstall.exe` with `/S`.
 
 | Item | Location |
 | --- | --- |
@@ -27,16 +27,18 @@ Run the installer normally or pass `/S` for unattended installation. The install
 
 Stable packages reuse the registered Filepace directory, including custom locations. They wait for the previous executable to close and stage the replacement on the same volume. A registered preview at `%LOCALAPPDATA%\Programs\Filepace` is removed after replacement, including its Filepace Native shortcut and registration. Unrelated files stay in place. The Tauri updater passes `/S /UPDATE` and setup reopens Filepace. Preview packages retain their separate location and registration.
 
+During an interactive stable upgrade, setup requests a normal exit from the registered copy and reopens it after successful replacement. Filepace saves the workspace before quitting. If setup reports that Filepace is still in use, finish any file transfers, respond to terminal prompts and choose **Retry**. Versions without support for an application-wide exit request can close automatically with one window. With multiple windows in those versions, press **Ctrl+Q** in Filepace to preserve the whole session, then retry. Setup never forces termination. A silent install stops if the executable remains locked and only restarts Filepace with `/UPDATE`.
+
 Uninstall removes the installed files and registration, keeping the profile and user files.
 
 ## Verification
 
-The manual installer-artifact workflow runs [a smoke test](../packaging/test-windows.ps1) under a temporary standard account on its disposable Windows runner. It compares the installed executable's SHA-256 digest with the Cargo release build, checks the Start menu shortcut, version registration and license files, and opens a native window without a WebView2 child. After closing the app and uninstalling silently, it verifies shortcut and registration removal and checks that the temporary profile and sample file remain. Record actual results in [the platform notes](scope.md).
+The manual installer-artifact workflow runs [a smoke test](../packaging/test-windows.ps1) under a temporary standard account on its disposable Windows runner. It compares the installed executable's SHA-256 digest with the Cargo release build, checks the Start menu shortcut, version registration and license files, and opens a native window without a WebView2 child. It sends a double-click and both mouse side buttons, checking the saved folder after each action. For stable builds it repeats setup while the app is running and checks the saved folder on exit. After uninstalling silently, it verifies shortcut and registration removal and checks that the temporary profile and sample file remain. Record actual results in [the platform notes](scope.md).
 
 Before distributing a release, also check these scenarios on real Windows desktops.
 
 1. Install offline with a standard account on a machine without WebView2. Confirm that no UAC prompt appears. Repeat with WebView2 already installed.
 2. Open a temporary directory with Chinese characters and spaces in its name. Check keyboard navigation, text composition, Explorer integration and mixed monitor scaling.
 3. Copy, move, rename and recycle temporary files. Verify source and destination bytes. Check that access to a restricted directory fails without prompting for elevation.
-4. Close the app, reinstall a newer build, and confirm the saved session returns. Uninstall and check that the profile, unrelated files and unrelated installations are intact.
+4. Leave multiple windows open, run the stable installer and check that the saved session returns on restart. Repeat with a running terminal and a file transfer to check exit protection. Uninstall and check that the profile, unrelated files and unrelated installations are intact.
 5. Check SmartScreen and publisher signature status separately. The preview packaging script produces unsigned installers.

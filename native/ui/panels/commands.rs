@@ -23,8 +23,8 @@ impl Command {
             Action::Copy(false) => "拷贝 copy",
             Action::Copy(true) => "cut",
             Action::Paste => "paste",
-            Action::Trash => "删除 废纸篓 delete",
-            Action::Bin => "废纸篓 trash",
+            Action::Trash => "删除 回收站 废纸篓 delete",
+            Action::Bin => "回收站 废纸篓 trash",
             Action::Compare => "比较 差异 compare",
             Action::Duplicates => "查重 去重 相同 duplicates",
             Action::Settings => "偏好 通用 关于 协议 settings",
@@ -160,13 +160,7 @@ impl Files {
         } else {
             "arrow-left"
         };
-        let key = |mac, windows| {
-            if cfg!(target_os = "macos") {
-                mac
-            } else {
-                windows
-            }
-        };
+        let key = platform_label;
 
         // Commands stay available even when the corresponding sidebar group
         // or individual item has been hidden.
@@ -244,12 +238,7 @@ impl Files {
                         "",
                         CopyToOther(true),
                     ),
-                    (
-                        "trash",
-                        key("移到废纸篓", "移到回收站"),
-                        key("⌘⌫", "Del"),
-                        Trash,
-                    ),
+                    ("trash", MOVE_TO_TRASH, key("⌘⌫", "Del"), Trash),
                 ],
             ),
             (
@@ -295,7 +284,7 @@ impl Files {
                     ),
                     ("terminal", "选择终端…", "", TerminalPicker),
                     ("settings-2", "终端设置", "", ManageTerminals),
-                    ("trash", "回收站", "", Bin),
+                    ("trash", TRASH_NAME, "", Bin),
                 ],
             ),
             (
@@ -333,7 +322,7 @@ impl Files {
                         } else {
                             "显示隐藏文件"
                         },
-                        "",
+                        key("⇧⌘.", "Ctrl+."),
                         Hidden,
                     ),
                     (

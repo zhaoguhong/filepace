@@ -1,6 +1,6 @@
 # Filepace
 
-[English](README.en.md) · [下载](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
+[English](README.en.md) · [下载](https://github.com/zhaoguhong/filepace/releases/latest) · [使用指南](docs/guide.md) · [从源码运行](#从源码运行)
 
 Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可以在左栏挑照片，在右栏打开归档目录，按空格预览，再把选中的照片复制过去。两栏各自保留标签页、选区和筛选条件。
 
@@ -11,19 +11,25 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 ## 安装与升级
 
-[**0.20.1**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1) 修复了双击文件夹所在行或图标周围的空白处无法进入目录的问题。Filepace 使用 Rust 和 GPUI 构建，运行时无需 WebView。
+[**Filepace 0.20.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) 支持鼠标侧键前进和后退，改进了 Windows 覆盖安装和更新检查，修复了仅更改文件名大小写后无法撤销的问题。两端均使用 Rust 和 GPUI 构建，无需 WebView。
 
 | 下载安装包 | 安装方式 |
 | --- | --- |
-| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.1/Filepace_0.20.1_aarch64.dmg) | 打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。 |
-| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.1/Filepace_0.20.1_x64-setup.exe) | 运行安装程序，安装到当前用户目录。需要 Direct3D 11。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md) |
+| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | 打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。 |
+| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | 运行安装程序，安装到当前用户目录。需要 Direct3D 11。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md) |
 
-安装前请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.1)，等文件任务完成后退出旧版。
+**从 0.20.0 或 0.20.1 升级**　打开「设置 → 更新与关于」，点击「检查更新」。如果遇到 GitHub 限流（403），请直接下载上表中的安装包，手动升级一次。从 0.20.2 起，Filepace 优先读取带签名的更新清单。开启启动检查后，下载和安装仍需确认。
 
-- **0.20.0** 打开「设置 → 更新与关于」，点击「检查更新」。
-- **0.14.0** 可在应用内确认更新。Windows 上如果也装了 Filepace Native，请先退出它。
-- **RC.1 和 RC.2** 请手动安装这次正式版。Windows 安装程序会覆盖旧版，清理默认位置已登记的候选版，只保留一个 Filepace 入口。
-- 首次启动会尝试导入旧版标签页、收藏、布局和兼容的偏好，保留原始数据。如果已有原生版配置，会保留现有偏好和窗口，将旧窗口存为工作布局。详见[备份和迁移](migration/README.md)。
+手动安装前，请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/SHA256SUMS.txt)，并等文件任务完成。Mac 上请先退出 Filepace。Windows 安装程序会请求正在运行的 Filepace 正常退出。若旧版开着多个窗口，请按 **Ctrl+Q** 保存工作区并退出，然后点「重试」。
+
+<details>
+<summary>从 0.14.0 或候选版升级</summary>
+
+0.14.0 可在应用内确认更新。RC.1 和 RC.2 需手动安装。Windows 正式版会沿用已登记的安装目录，并清理默认位置已登记的 Filepace Native 候选版。
+
+首次启动会尝试导入旧版标签页、收藏、布局和兼容的偏好，保留原始数据。如果已有原生版配置，会保留现有偏好和窗口，将旧窗口存为工作布局。详见[备份和迁移](migration/README.md)。
+
+</details>
 
 ## 0.20 系列有哪些变化
 
@@ -37,6 +43,9 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 | --- | --- | --- |
 | 切换单栏和双栏 | F6 | F6 |
 | 在两栏间切换焦点 | Tab | Tab |
+| 后退或前进 | 鼠标侧键或 ⌘[、⌘] | 鼠标侧键或 Alt+←、Alt+→ |
+| 后台打开文件夹或关闭标签页 | 中键点击 | 中键点击 |
+| 切到下一个或上一个标签页 | Control+Tab 或 Control+Shift+Tab | Ctrl+Tab 或 Ctrl+Shift+Tab |
 | 预览文件 | 空格 | 空格 |
 | 筛选当前列表 | `/` | `/` |
 | 搜索当前目录及子目录 | ⌘F | Ctrl+F |

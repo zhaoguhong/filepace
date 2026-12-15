@@ -1,5 +1,8 @@
 //! Synchronous update checks and opt-in installer downloads for background workers.
 //! The old latest.json feed is intentionally separate from this release channel.
+#[cfg(windows)]
+pub(crate) mod setup;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use filepace_engine::system_process::run_with_stdout_limit;
 use minisign_verify::{PublicKey, Signature};
@@ -14,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+const MANIFEST: &str = "native-latest.json";
 const LATEST: &str = "https://api.github.com/repos/zhaoguhong/filepace/releases/latest";
 const RELEASES: &str = "https://github.com/zhaoguhong/filepace/releases";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -61,14 +65,68 @@ pub fn check() -> Result<Option<Release>, String> {
 }
 
 pub fn check_cancellable(cancel: &AtomicBool) -> Result<Option<Release>, String> {
-    let platform = suffix()?;
-    let json = fetch(LATEST, 2 * 1024 * 1024, cancel)?;
-    select(&json, CURRENT, platform)
+    check_sources(CURRENT, suffix()?, PUBLIC_KEY, cancel, |url, limit| {
+        fetch(url, limit, cancel)
+    })
+}
+
+pub fn open_latest() -> Result<(), String> {
+    open_system(std::ffi::OsStr::new(&format!("{RELEASES}/latest")))
+        .map_err(|e| format!("无法打开发布页。{e}"))
+}
+
+// The two static assets use the normal release download route. Even if the
+// latest tag changes between requests, a mismatched pair cannot be trusted.
+fn check_sources(
+    current: &str,
+    platform: &str,
+    key: &str,
+    cancel: &AtomicBool,
+    mut get: impl FnMut(&str, u64) -> Result<Vec<u8>, String>,
+) -> Result<Option<Release>, String> {
+    let mut request = |url: &str, limit| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消检查更新".into());
+        }
+        get(url, limit)
+    };
+    let url = format!("{RELEASES}/latest/download/{MANIFEST}");
+    let primary = (|| -> Result<_, String> {
+        let data = request(&url, 64 * 1024)?;
+        let release = parse_release(&data)?;
+        let version = release.tag_name.strip_prefix('v').ok_or("版本号无效")?;
+        let sig = request(&format!("{url}.sig"), MAX_SIGNATURE)?;
+        let signature =
+            decode_signature(&sig, version, MANIFEST).map_err(|_| "更新清单签名无效")?;
+        verify(&mut data.as_slice(), &signature, key).map_err(|_| "更新清单签名校验失败")?;
+        let selected = select_release(release, current, platform)?;
+        if selected.as_ref().is_some_and(|r| !r.can_install()) {
+            return Err("更新清单缺少安装包签名".into());
+        }
+        Ok(selected)
+    })();
+    match primary {
+        Ok(result) => Ok(result),
+        Err(reason) if cancel.load(Ordering::Relaxed) => Err(reason),
+        Err(reason) => request(LATEST, 2 * 1024 * 1024)
+            .and_then(|json| select(&json, current, platform))
+            .map_err(|api| format!("更新清单获取失败（{reason}）。GitHub API 检查失败（{api}）。")),
+    }
+}
+
+fn parse_release(json: &[u8]) -> Result<RepositoryRelease, String> {
+    serde_json::from_slice(json).map_err(|_| "无法解析 GitHub 发布信息".into())
 }
 
 fn select(json: &[u8], current: &str, platform: &str) -> Result<Option<Release>, String> {
-    let release: RepositoryRelease =
-        serde_json::from_slice(json).map_err(|_| "无法解析 GitHub 发布信息")?;
+    select_release(parse_release(json)?, current, platform)
+}
+
+fn select_release(
+    release: RepositoryRelease,
+    current: &str,
+    platform: &str,
+) -> Result<Option<Release>, String> {
     let Some(version) = release
         .tag_name
         .strip_prefix('v')
@@ -257,17 +315,42 @@ fn curl(url: &str, limit: u64, timeout: &str) -> Result<Command, String> {
 }
 
 fn fetch(url: &str, limit: u64, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    let mut command = curl(url, limit, "20")?;
+    // Keep the final HTTP status separate from the bounded payload. Never
+    // display raw response bodies or curl diagnostics containing proxy URLs.
+    command.args(["--write-out", "%{http_code}"]);
     let output = run_with_stdout_limit(
-        curl(url, limit, "20")?,
+        command,
         || cancel.load(Ordering::Relaxed),
         Some(Duration::from_secs(24)),
-        limit,
+        limit + 3,
     )
-    .map_err(|e| format!("无法连接 GitHub。{e}"))?;
-    if !output.status.success() {
-        return Err("无法从 GitHub 获取更新信息，请稍后重试".into());
+    .map_err(|e| match e.kind() {
+        io::ErrorKind::Interrupted if cancel.load(Ordering::Relaxed) => "已取消检查更新".into(),
+        io::ErrorKind::Interrupted => "连接 GitHub 超时".into(),
+        _ => format!("无法连接 GitHub。{e}"),
+    })?;
+    response(output.status.code(), output.stdout)
+}
+
+fn response(code: Option<i32>, mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let len = bytes.len().saturating_sub(3);
+    let status = &bytes[len..];
+    match (code, status) {
+        (Some(0), b"200") => {
+            bytes.truncate(len);
+            return Ok(bytes);
+        }
+        (Some(28), _) => Err("连接 GitHub 超时"),
+        (Some(5 | 6), _) => Err("无法解析 GitHub 或代理服务器的地址"),
+        (Some(7), _) => Err("无法连接 GitHub，请检查网络或代理设置"),
+        (Some(35 | 60), _) => Err("无法建立安全连接，请检查系统时间和证书"),
+        (_, b"403") => Err("GitHub 拒绝访问，可能已达到请求上限（HTTP 403）"),
+        (_, b"429") => Err("GitHub 请求过于频繁，请稍后重试（HTTP 429）"),
+        (_, b"404") => Err("发布文件不存在（HTTP 404）"),
+        _ => Err("无法从 GitHub 获取更新信息，请检查网络后重试"),
     }
-    Ok(output.stdout)
+    .map_err(String::from)
 }
 
 fn download_to(
@@ -346,6 +429,11 @@ fn open_system(target: &std::ffi::OsStr) -> io::Result<()> {
 
 #[cfg(windows)]
 fn open_system(target: &std::ffi::OsStr) -> io::Result<()> {
+    shell_open(target, windows::core::PCWSTR::null())
+}
+
+#[cfg(windows)]
+fn shell_open(target: &std::ffi::OsStr, parameters: windows::core::PCWSTR) -> io::Result<()> {
     use windows::{
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         core::{HSTRING, PCWSTR, w},
@@ -358,7 +446,7 @@ fn open_system(target: &std::ffi::OsStr) -> io::Result<()> {
             None,
             w!("open"),
             &target,
-            PCWSTR::null(),
+            parameters,
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )
@@ -411,7 +499,11 @@ impl Installer {
         if file_stamp(fs::symlink_metadata(&self.path).map_err(io_error)?) != self.stamp {
             return Err("安装包在校验后发生变化，请重新下载".into());
         }
-        open_system(self.path.as_os_str()).map_err(|e| format!("无法打开安装包。{e}"))?;
+        #[cfg(windows)]
+        let launched = shell_open(self.path.as_os_str(), windows::core::w!("/UPDATE"));
+        #[cfg(not(windows))]
+        let launched = open_system(self.path.as_os_str());
+        launched.map_err(|e| format!("无法打开安装包。{e}"))?;
         let _ = self.dir.keep();
         Ok(())
     }

@@ -18,7 +18,7 @@ fn kind(task: &FileTask) -> &'static str {
         "move" => "移动",
         "copy" => "复制",
         "restore" => "恢复",
-        "trash" => "移到回收站",
+        "trash" => MOVE_TO_TRASH,
         "undo" => "撤销",
         "zip" => "压缩",
         "unzip" => "解压",
@@ -156,7 +156,7 @@ impl Files {
             } else {
                 card = card.child(div().text_xs().text_color(p.muted).child(
                     if task.kind == "restore" {
-                        "来自系统回收站"
+                        platform_label("来自废纸篓", "来自回收站")
                     } else {
                         "所选的多个项目"
                     },
@@ -234,15 +234,17 @@ impl Files {
             );
         }
         let warning = if all {
-            "替换会把本次及后续同名普通文件的原目标移到回收站。撤销移动不会恢复原目标。"
+            format!(
+                "替换会把本次及后续同名普通文件的原目标移到{TRASH_NAME}。撤销移动不会恢复原目标。"
+            )
         } else if conflict
             .destination_info
             .as_ref()
             .is_some_and(|info| info.kind == "文件夹")
         {
-            "替换会把目标文件夹及其全部内容移到回收站。请先核对路径。"
+            format!("替换会把目标文件夹及其全部内容移到{TRASH_NAME}。请先核对路径。")
         } else {
-            "替换会把原目标移到回收站。撤销移动不会恢复原目标。"
+            format!("替换会把原目标移到{TRASH_NAME}。撤销移动不会恢复原目标。")
         };
         col()
             .gap_2()
@@ -279,7 +281,7 @@ impl Files {
                     .child(if confirm {
                         warning
                     } else {
-                        "保留两者会给新项目自动加上序号，原目标保持不变。"
+                        "保留两者会给新项目自动加上序号，原目标保持不变。".to_owned()
                     }),
             )
             .child(choices)
@@ -494,17 +496,14 @@ impl Files {
             }
             let mut buttons = row().gap_2();
             if t.replaced > 0 {
-                card = card.child(
-                    div()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child("原目标已移到回收站。撤销移动不会恢复原目标。"),
-                );
+                card = card.child(div().text_xs().text_color(p.muted).child(format!(
+                    "原目标已移到{TRASH_NAME}。撤销移动不会恢复原目标。"
+                )));
                 buttons = buttons.child(
                     self.dialog_control(
                         ("recover-original", i),
                         "trash",
-                        "在回收站查找原目标",
+                        platform_label("在废纸篓查找原目标", "在回收站查找原目标"),
                         Action::Bin,
                         cx,
                     )

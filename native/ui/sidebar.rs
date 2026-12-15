@@ -767,7 +767,7 @@ impl Files {
                     .bg(p.selected)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.dismiss(w, cx);
-                        this.panel = Panel::Updates(Some(release.clone()));
+                        this.panel = Panel::Updates(Ok(Some(release.clone())));
                         cx.notify();
                     })),
                 )
