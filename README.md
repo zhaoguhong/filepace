@@ -13,13 +13,16 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 [**Filepace 0.20.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) 支持鼠标侧键前进和后退，改进了 Windows 覆盖安装和更新检查，修复了仅更改文件名大小写后无法撤销的问题。两端均使用 Rust 和 GPUI 构建，无需 WebView。
 
-| 下载安装包 | 安装方式 |
-| --- | --- |
-| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | 打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。 |
-| [macOS · Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64.dmg) | 需要 macOS 12 或更高版本，显卡需支持 Metal。安装方式和签名提示与 Apple Silicon 版相同。 |
-| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | 运行安装程序，安装到当前用户目录。需要 Direct3D 11。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md) |
+| 下载 | 大小 | 适用设备 |
+| --- | ---: | --- |
+| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_universal.dmg) | 33.0 MB | Apple 芯片和 Intel 处理器均可使用。不确定选哪个时，下载这个版本。 |
+| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | 15.4 MB | 适用于搭载 Apple 芯片的 Mac，例如 M 系列。 |
+| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64.dmg) | 16.5 MB | 适用于搭载 Intel 处理器的 Mac，需 macOS 12 或更高版本和支持 Metal 的显卡。 |
+| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | 9.5 MB | 适用于 64 位 Windows，需要 Direct3D 11。 |
 
-**Mac 选哪个版本？** 打开苹果菜单中的「关于本机」。如果看到 Intel 处理器，请下载 Intel 版。如果看到 M 系列芯片，请下载 Apple Silicon 版。Intel 版已通过 Rosetta 测试，尚未在 Intel Mac 上实测。
+**Mac**　打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。想下载更小的安装包，可以在苹果菜单 →「关于本机」中查看芯片或处理器。Intel 版已通过 Rosetta 测试，尚未在 Intel Mac 上实测。应用内更新会按当前运行架构下载单独版。要保留通用版，请手动下载 macOS Universal。
+
+**Windows**　运行安装程序，安装到当前用户目录。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md)
 
 **从 0.20.0 或 0.20.1 升级**　打开「设置 → 更新与关于」，点击「检查更新」。如果遇到 GitHub 限流（403），请直接下载上表中的安装包，手动升级一次。从 0.20.2 起，Filepace 优先读取带签名的更新清单。开启启动检查后，下载和安装仍需确认。
 

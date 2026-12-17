@@ -13,13 +13,16 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 
 [**Filepace 0.20.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) adds mouse Back and Forward, improves Windows upgrades and update checks, and fixes undo after a case-only rename. Filepace uses Rust and GPUI, runs without a WebView and has a Simplified Chinese interface.
 
-| Download | Installation |
-| --- | --- |
-| [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. |
-| [macOS · Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64.dmg) | Requires macOS 12 or later and a Metal-capable GPU. Follow the Mac installation steps above. The same signing warning applies. |
-| [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | Run the installer for the current user. Direct3D 11 is required. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md) |
+| Download | Size | Compatibility |
+| --- | ---: | --- |
+| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_universal.dmg) | 33.0 MB | Works on Apple silicon and Intel Macs. Choose this if you’re unsure. |
+| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | 15.4 MB | For Macs with Apple silicon, including M-series chips. |
+| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64.dmg) | 16.5 MB | For Intel Macs with macOS 12 or later and a Metal-capable GPU. |
+| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | 9.5 MB | For 64-bit Windows. Requires Direct3D 11. |
 
-**Which Mac download should I choose?** Open About This Mac from the Apple menu. Choose Intel for an Intel processor or Apple Silicon for an M-series chip. The Intel build has been tested under Rosetta. Testing on Intel hardware is still pending.
+**Mac** Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. For a smaller download, check the chip or processor under Apple menu → About This Mac. The Intel build has been tested under Rosetta. Testing on Intel hardware is still pending. In-app updates use the smaller build for the running architecture. Download Universal manually to keep both architectures.
+
+**Windows** Run the installer for the current user. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md)
 
 **Upgrading from 0.20.0 or 0.20.1** Choose 设置 → 更新与关于 → 检查更新. If GitHub rate limits the request (HTTP 403), use the installer above for a one-time manual upgrade. Starting with 0.20.2, Filepace checks a signed manifest first. Startup checks still ask before downloading or installing anything.
 

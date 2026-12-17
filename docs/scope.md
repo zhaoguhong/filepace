@@ -1,5 +1,11 @@
 # Native desktop verification
 
+## Universal Mac supplement to 0.20.2 · 2026-12-17
+
+Verified the public Apple Silicon and Intel installers against the release digests and pinned key, combined their executables with `lipo`, and packaged the result with the tagged Mac script. Both slices passed ad hoc signature checks. The downloaded Universal DMG matched the tested file and its [detached signature](https://github.com/zhaoguhong/filepace/actions/runs/50016676314) verified. All 16 GitHub assets matched the checksums or the local checksum file. The original installers and update manifests kept their original identifiers and digests. The four installer links displayed English labels.
+
+On an M2 Pro with macOS 15.6.1, the Universal bundle opened a window natively and under Rosetta. Three alternating native launches per build opened the same temporary folder with fresh profiles. Process physical footprint sampled four seconds after launch was 43.7–44.6 MB for Universal and 43.8–45.1 MB for Apple Silicon. These idle measurements do not cover peak memory or Intel hardware.
+
 ## Intel Mac supplement to 0.20.2 · 2026-12-17
 
 The [0.20.2 release](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) now includes the Intel DMG and its signature. The published source archive matched tag `684dc0d`. A clean extraction produced the x86_64 release with the locked dependencies and macOS 12.0 deployment target. The existing notices covered all 372 third-party packages, including `core_detect`, `multiversion` and `target-features` listed under Windows in the original inventory.
