@@ -1,0 +1,55 @@
+name: Sign verified Intel supplement for v0.20.2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main' && github.repository == 'zhaoguhong/filepace'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 684dc0dc73114f2dc74ff5f3a9bfd0a0511db5a6
+          persist-credentials: false
+      - name: Verify the existing release and the tested Intel image
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y minisign
+          for name in Filepace_0.20.2_x64.dmg native-latest.json native-latest.json.sig; do
+            curl -fsSL --retry 3 "https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/$name" -o "$name"
+          done
+          sha256sum -c <<'SUMS'
+          405a08ffa968fb045cc9aa2bfcf81178af2552541bcdc03c4829dbc637b115c3  Filepace_0.20.2_x64.dmg
+          6d2c454a966915aff7b92c30fe1347caf5651219ca0d6bfeaaf74c1181fb6ba6  native-latest.json
+          0255ba93e1761ccfde2e153d602b7aecbecbd7e4bd7db3cd7e6e4ca0bacaa0ad  native-latest.json.sig
+          SUMS
+          minisign -V -P "$(cat packaging/update.pub)" -m native-latest.json -x native-latest.json.sig
+      - name: Add only the pinned Intel DMG and its signature to the native feed
+        env:
+          FILEPACE_UPDATE_SIGNING_KEY: ${{ secrets.FILEPACE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$FILEPACE_UPDATE_SIGNING_KEY" | base64 --decode > "$key"
+          unset FILEPACE_UPDATE_SIGNING_KEY
+          mkdir updates
+          bash packaging/sign-update.sh "$key" Filepace_0.20.2_x64.dmg <<< ""
+          python3 - <<'PY'
+          import json, pathlib
+          manifest = json.loads(pathlib.Path('native-latest.json').read_text())
+          for name in ['Filepace_0.20.2_x64.dmg', 'Filepace_0.20.2_x64.dmg.sig']:
+              manifest['assets'].append(dict(name=name, state='uploaded', size=pathlib.Path(name).stat().st_size,
+                  browser_download_url=f'https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/{name}'))
+          pathlib.Path('updates/native-latest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          PY
+          mv Filepace_0.20.2_x64.dmg.sig updates/
+          minisign -S -s "$key" -m updates/native-latest.json -x updates/native-latest.json.sig \
+            -t 'filepace-native version:0.20.2 file:native-latest.json' <<< ""
+          minisign -V -P "$(cat packaging/update.pub)" -m updates/native-latest.json -x updates/native-latest.json.sig
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Intel-0.20.2-updates
+          path: updates/
+          if-no-files-found: error
