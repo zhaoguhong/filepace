@@ -1,5 +1,11 @@
 # Native desktop verification
 
+## Intel Mac supplement to 0.20.2 · 2026-12-17
+
+The [0.20.2 release](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) now includes the Intel DMG and its signature. The published source archive matched tag `684dc0d`. A clean extraction produced the x86_64 release with the locked dependencies and macOS 12.0 deployment target. The existing notices covered all 372 third-party packages, including `core_detect`, `multiversion` and `target-features` listed under Windows in the original inventory.
+
+The [signing job](https://github.com/zhaoguhong/filepace/actions/runs/50011612819) checked the pinned image and the original signed manifest before adding the Intel entries. All 14 asset digests matched. The Apple Silicon and Windows installers, their signatures and the legacy feed retained the original bytes. The Intel download and the native feed verified against the embedded update key through the public download routes. On macOS 15.6.1 under Rosetta, the app copied from the downloaded DMG reopened two temporary windows on both launches. The sample file and profile stayed unchanged.
+
 ## Intel Mac packaging · 2026-12-17
 
 On Apple Silicon with macOS 15.6.1, both the native workspace and the x86_64 release tests under Rosetta passed 257 tests with five skipped each. The Intel executable reports a macOS 12.0 deployment target. Both DMGs passed read-only mount, signature and content checks. The Intel app copied from its DMG opened two windows twice from a temporary profile with single-pane and split sessions. The profile and sample file stayed unchanged.
