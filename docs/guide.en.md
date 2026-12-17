@@ -152,7 +152,7 @@ Ctrl+C interrupts a command. Copy and paste with Command+C and Command+V on macO
 
 ## AI assistant
 
-Press **Command+J / Ctrl+J** to open the file assistant. In Settings → AI assistant (设置 → AI 助手), set a default assistant, hide tools, specify an executable or choose a model and reasoning effort. Install the CLI and sign in there first. Model and effort options depend on the connected tool.
+Press **Command+J / Ctrl+J** to open the file assistant and run a local query. To ask an external assistant, install its CLI and sign in there first. In Settings → AI assistant (设置 → AI 助手), set a default assistant, hide tools, specify an executable or choose from the models and reasoning options the tool supports.
 
 Drag the left edge of the assistant to resize it. Filepace remembers the width and fits the panel to smaller windows.
 

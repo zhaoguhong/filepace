@@ -1,5 +1,15 @@
 # Native desktop verification
 
+## Filepace 0.22.0 release · 2026-12-18
+
+[Desktop checks and installers](https://github.com/zhaoguhong/filepace/actions/runs/50114770738) built [the release commit](https://github.com/zhaoguhong/filepace/commit/d234ebc99af2f3f1449e88d1525923ed55fdece9). macOS passed 281 workspace tests with seven skipped. Windows passed 250 with five skipped. Both exporter tests passed on each platform. The Mac job built from the source archive. The installer, legacy app archive and source hashes matched the build logs. The public source tree matched the tag and the tree used for the offline release build.
+
+- **Windows.** Earlier installer checks sometimes sent clicks before a folder was saved. The test now waits for the initial folder to be saved after a resize and checks each navigation separately. The release job and a [second Windows job](https://github.com/zhaoguhong/filepace/actions/runs/50115217440/job/154522463962) both verified folder double-click, mouse Back and Forward, upgrade, silent restart, session preservation and uninstall with a standard account. The second workflow's redundant Mac build was stopped after the release workflow succeeded.
+- **Intel compatibility.** The local x86_64 release suite passed 281 tests with seven opt-in checks skipped. The x86_64 UI harness passed under Rosetta.
+- **Packages.** Mounted the three Mac disk images read-only. Checked signatures, application metadata, bundled notices, architectures, executable sections and the legacy archive. Ran twelve launches from temporary copies on Apple Silicon, including Intel slices under Rosetta, a clean profile, a legacy tab layout and a split session. No physical Intel Mac was used. Checked the Windows installer contents, executable architecture, version and notices.
+- **Assistant.** An extra isolated UI run found the test installer in Downloads, selected two images in Pictures and opened the rename preview. Confirmed creation of a ZIP and compared each decompressed entry and each original with the saved bytes.
+- **Updates.** Verified all 16 [published assets](https://github.com/zhaoguhong/filepace/releases/tag/v0.22.0), 415 third-party package versions, native signatures, legacy signatures and both latest feeds. The updater downloaded and verified all three platform packages without starting installation. The older 0.20.0 and 0.20.1 selection logic accepted the public API results. Checked that the previous release and tag were unchanged.
+
 ## Filepace 0.22.0 · local file assistant · 2026-12-18
 
 On macOS 15.6.1 with Apple Silicon, 281 workspace tests passed and seven opt-in tests were skipped. Both exporter tests passed. Checked formatting, the optimized build, Clippy on macOS and the Windows GNU target, and the native UI harness with temporary data.

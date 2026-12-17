@@ -11,14 +11,14 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 
 ## Install or upgrade
 
-[**Filepace 0.21.0**](https://github.com/zhaoguhong/filepace/releases/tag/v0.21.0) adds folder statistics and disk space to the assistant’s review screen, cloud locations to the sidebar and support for DeepSeek model selection, ZCode and custom ACP tools. The Rust and GPUI app has a Simplified Chinese interface.
+[**Filepace 0.22.0**](https://github.com/zhaoguhong/filepace/releases/tag/v0.22.0) lets you check disk space, find large files and see what changed today without an AI account. Open the file assistant with **Command+J / Ctrl+J**, pin a folder for the conversation or drag the left edge to resize. On macOS, you can hide and restore built-in Finder groups. The app has a Simplified Chinese interface.
 
 | Download | Size | Compatibility |
 | --- | ---: | --- |
-| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_universal.dmg) | 32.9 MB | Works on Apple silicon and Intel Macs. Choose this if you’re unsure. |
-| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_aarch64.dmg) | 15.5 MB | For Macs with Apple silicon, including M-series chips. |
-| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_x64.dmg) | 16.6 MB | For Intel Macs with macOS 12 or later and a Metal-capable GPU. |
-| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_x64-setup.exe) | 9.6 MB | For 64-bit Windows. Requires Direct3D 11. |
+| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.22.0/Filepace_0.22.0_universal.dmg) | 33.1 MB | Works on Apple silicon and Intel Macs. Choose this if you’re unsure. |
+| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.22.0/Filepace_0.22.0_aarch64.dmg) | 15.6 MB | For Macs with Apple silicon, including M-series chips. |
+| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.22.0/Filepace_0.22.0_x64.dmg) | 16.7 MB | For Intel Macs with macOS 12 or later and a Metal-capable GPU. |
+| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.22.0/Filepace_0.22.0_x64-setup.exe) | 9.6 MB | For 64-bit Windows. Requires Direct3D 11. |
 
 **Mac** Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. For a smaller download, check the chip or processor under Apple menu → About This Mac. The Intel build has been tested under Rosetta. Testing on Intel hardware is still pending. In-app updates use the smaller build for the running architecture. Download Universal manually to keep both architectures.
 
@@ -26,7 +26,7 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 
 **Upgrading from 0.20.0 or 0.20.1** Choose 设置 → 更新与关于 → 检查更新. If GitHub rate limits the request (HTTP 403), use the installer above for a one-time manual upgrade. Starting with 0.20.2, Filepace checks a signed manifest first. Startup checks still ask before downloading or installing anything.
 
-Before a manual upgrade, compare the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/SHA256SUMS.txt) and finish any file tasks. On Mac, quit Filepace first. Windows setup asks the running app to quit. If an older version has several windows open, press **Ctrl+Q** to save the workspace and quit, then choose Retry.
+Before a manual upgrade, compare the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/download/v0.22.0/SHA256SUMS.txt) and finish any file tasks. On Mac, quit Filepace first. Windows setup asks the running app to quit. If an older version has several windows open, press **Ctrl+Q** to save the workspace and quit, then choose Retry.
 
 <details>
 <summary>Upgrading from 0.14.0 or a release candidate</summary>
