@@ -1,5 +1,6 @@
 use super::*;
 mod disclosure;
+mod local;
 mod manage;
 mod metadata;
 use metadata::{Details, Source};
@@ -7,6 +8,7 @@ mod plans;
 mod reports;
 mod sessions;
 mod sources;
+mod suggestions;
 pub(super) use plans::GroupMove;
 pub(super) use sources::Idea;
 mod view;
@@ -26,6 +28,7 @@ struct Attachment {
     directory: Option<PathBuf>,
     references: bool,
     selected: bool,
+    total: usize,
     include_date: bool,
     items: Vec<Source>,
     details: Details,
@@ -90,6 +93,7 @@ impl Attachment {
         let mut data = Self {
             label: format!("{pane}{source} · {count}"),
             selection,
+            total,
             items,
             ..snapshot
         };
@@ -100,6 +104,7 @@ impl Attachment {
 
 #[derive(Default)]
 struct Turn {
+    local: Option<local::ResultCard>,
     asked_on: chrono::NaiveDate,
     side: usize,
     directory: PathBuf,
@@ -132,7 +137,7 @@ impl Turn {
 fn recent(turns: &[Turn], enabled: bool) -> impl Iterator<Item = &Turn> {
     turns[turns.len().saturating_sub(3)..]
         .iter()
-        .filter(move |t| enabled && t.error.is_none() && !t.answer.is_empty())
+        .filter(move |t| enabled && t.local.is_none() && t.error.is_none() && !t.answer.is_empty())
 }
 
 fn history(turns: &[Turn], enabled: bool) -> Vec<Value> {
@@ -152,7 +157,9 @@ pub(super) struct Chat {
     scanning: bool,
     scan_id: u64,
     disconnected: bool,
+    pinned: Option<PathBuf>,
     show_history: bool,
+    show_tools: bool,
     mention: Option<String>,
     report: Option<(Box<Panel>, String)>,
     respondent: Option<Provider>,
@@ -180,6 +187,7 @@ impl Chat {
                 return;
             }
             if matches!(event, InputEvent::Change) {
+                this.chat.show_tools = false;
                 this.chat.mention =
                     sources::mention_query(&input.read(cx).value()).map(str::to_owned);
                 cx.notify();
@@ -205,7 +213,9 @@ impl Chat {
             management: Default::default(),
             prefs: Default::default(),
             sessions: Default::default(),
+            pinned: None,
             show_history: false,
+            show_tools: false,
             mention: None,
             report: None,
             respondent: None,
@@ -283,6 +293,8 @@ impl Chat {
     fn reset(&mut self, w: &mut Window, cx: &mut Context<Files>) {
         self.running = None;
         self.turns.clear();
+        self.show_tools = false;
+        self.pinned = None;
         self.attachment = None;
         self.choosing = false;
         self.notice = None;
@@ -343,16 +355,6 @@ impl Files {
         if chat.busy() {
             return;
         }
-        if chat.scanning || chat.prefs != self.shared.borrow().profile.preferences.assistants {
-            chat.notice = Some("助手列表正在更新，请稍后发送。".into());
-            cx.notify();
-            return;
-        }
-        let Some(provider) = chat.providers.get(chat.active).cloned() else {
-            chat.notice = Some("请先安装并登录一个支持的助手，然后重新检测。".into());
-            cx.notify();
-            return;
-        };
         let question = chat.input.read(cx).value().trim().to_string();
         if chat.mention.is_some() {
             chat.notice = Some("请先选取引用项目或关闭引用列表。".into());
@@ -368,6 +370,35 @@ impl Files {
             cx.notify();
             return;
         }
+        if !reviewed
+            && !retry
+            && let Some(task) = chat.local_task(&question)
+        {
+            self.run_local(task, question, w, cx);
+            return;
+        }
+        if self.detached()
+            && self
+                .chat
+                .attachment
+                .as_ref()
+                .is_some_and(|a| a.directory.is_some())
+        {
+            self.chat.notice = Some("请先返回固定目录，或取消固定后更新附件。".into());
+            cx.notify();
+            return;
+        }
+        let chat = &mut self.chat;
+        if chat.scanning || chat.prefs != self.shared.borrow().profile.preferences.assistants {
+            chat.notice = Some("助手列表正在更新，请稍后发送。".into());
+            cx.notify();
+            return;
+        }
+        let Some(provider) = chat.providers.get(chat.active).cloned() else {
+            chat.notice = Some("请先安装并登录一个支持的助手，然后重新检测。".into());
+            cx.notify();
+            return;
+        };
         let side = self.browser.active_pane;
         let directory = self.browser.tab(side).path.clone();
         if let Some(a) = &chat.attachment
@@ -384,23 +415,31 @@ impl Files {
             cx.notify();
             return;
         }
+        if !reviewed && chat.suggest_space(&question) {
+            self.review_space(retry, w, cx);
+            return;
+        }
         if !reviewed
-            && chat
+            && (chat
                 .attachment
                 .as_ref()
                 .is_some_and(Attachment::needs_review)
+                || self.review_history())
         {
-            chat.notice = None;
+            self.chat.notice = None;
             self.show_scope(retry, w, cx);
             return;
         }
+        let chat = &mut self.chat;
         chat.notice = None;
         chat.choosing = false;
+        chat.show_tools = false;
         chat.show_history = false;
         let turn = Turn {
             asked_on: chrono::Local::now().date_naive(),
             side,
-            directory,
+            directory: chat.pinned.clone().unwrap_or(directory),
+            local: None,
             active_group: None,
             question,
             context: chat.attachment.take(),
@@ -428,6 +467,12 @@ impl Files {
     }
 
     fn attach_chat(&mut self, selected: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.detached() {
+            self.chat.notice = Some("请先返回固定目录，或取消固定。".into());
+            cx.notify();
+            return;
+        }
+        self.chat.show_tools = false;
         let dated = self
             .chat
             .attachment
@@ -447,6 +492,55 @@ impl Files {
             );
         }
         self.chat.focus(w, cx);
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn demo_local_reset(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(!self.chat.busy());
+        if self
+            .chat
+            .turns
+            .iter()
+            .any(|t| matches!(t.local, Some(local::ResultCard::Zip(..))))
+        {
+            assert!(
+                self.chat
+                    .notice
+                    .as_deref()
+                    .is_some_and(|s| s.contains("选区已变化"))
+            );
+        }
+        assert!(history(&self.chat.turns, true).is_empty());
+        assert!(
+            self.chat
+                .turns
+                .iter()
+                .any(|t| matches!(t.local, Some(local::ResultCard::Folder(..))))
+        );
+        self.chat.reset(w, cx);
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn demo_space_question(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(self.chat.attachment.is_none());
+        self.chat.draft("磁盘还剩多少空间？", w, cx);
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn demo_space_sent(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.chat.poll();
+        assert_eq!(self.chat.turns.len(), 2);
+        assert!(matches!(
+            self.chat.turns[0].local,
+            Some(local::ResultCard::Capacity(..))
+        ));
+        assert!(history(&self.chat.turns[..1], true).is_empty());
+        let request = self.chat.turns[1].request();
+        assert_eq!(request["attachment"], json!([]));
+        let summary = request["summary"].as_array().unwrap();
+        assert_eq!(summary.len(), 1);
+        assert!(summary[0].as_str().unwrap().contains("所在卷总容量"));
+        self.chat.reset(w, cx);
     }
 
     #[cfg(feature = "ui-smoke")]

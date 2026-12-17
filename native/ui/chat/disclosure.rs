@@ -11,7 +11,15 @@ impl Files {
         turns
     }
 
+    pub(super) fn review_history(&self) -> bool {
+        recent(self.outgoing_turns(), self.chat.include_history)
+            .any(|t| t.directory != self.chat_root() || t.side != self.browser.active_pane)
+    }
+
     pub(super) fn disclosure(&self) -> String {
+        if self.review_history() {
+            return "含其他目录或栏的历史".into();
+        }
         let mut count = 0;
         let disclosed = |a: &Attachment| a.lines.len() + a.summary().count();
         let mut lines = self.chat.attachment.as_ref().map_or(0, disclosed);
@@ -20,10 +28,19 @@ impl Files {
             lines += turn.context.as_ref().map_or(0, disclosed);
         }
         match (count, lines) {
-            (0, 0) => "发送范围 · 仅当前问题".into(),
-            (0, _) => format!("发送范围 · {lines} 行清单"),
-            (_, 0) => format!("发送范围 · {count} 轮历史"),
-            _ => format!("发送范围 · {count} 轮历史 · {lines} 行清单"),
+            (0, 0) => "仅发送问题".into(),
+            (0, _)
+                if self
+                    .chat
+                    .attachment
+                    .as_ref()
+                    .is_some_and(|a| !a.items.is_empty() && !a.needs_review()) =>
+            {
+                "问题 + 名称和属性".into()
+            }
+            (0, _) => format!("问题 + {lines} 行摘要"),
+            (_, 0) => format!("问题 + {count} 轮历史"),
+            _ => format!("问题 + {count} 轮历史 · {lines} 行清单"),
         }
     }
 
@@ -112,7 +129,7 @@ impl Files {
                 div()
                     .text_xs()
                     .text_color(p.muted)
-                    .child("下方是本次要发送的内容。历史回答每条最多 3,000 字。清单仅含显示的文字，不附文件正文。"),
+                    .child("仅发送下方卡片中的内容和勾选的历史对话。每条历史回答最多 3,000 字。清单不附完整路径或文件正文。"),
             )
             .child(
                 div()
@@ -120,9 +137,14 @@ impl Files {
                     .text_color(p.muted)
                     .child("第三方助手可能联网并使用账号额度。ACP 助手还可能以自己的权限调用本机工具。"),
             )
+            .when(self.review_history(),|el| el.child(div().text_color(p.danger)
+                .child("历史中有其他目录或栏的对话。可取消勾选上方的历史选项。")))
             .child(div().font_weight(FontWeight::SEMIBOLD).child("当前问题"))
-            .when_some(chat.attachment.as_ref(), |el,a|el.child(self.metadata_controls(a,cx)))
-            .when(chat.attachment.is_none(), |el| {
+            .when(chat.attachment.as_ref().is_none_or(|a| a.directory.is_some()), |el| {
+                el.child(self.chat_directory("scope-directory", cx))
+            })
+            .child(self.metadata_controls(cx))
+            .when(chat.attachment.is_none() && !self.detached(), |el| {
                 let mut bar = row().gap_1();
                 for (id, selected, label) in [("scope-list",false,"附加当前列表"),("scope-selection",true,"附加已选项目")] {
                     bar = bar.child(crate::ui::panels::button(id,"paperclip",label,p)
@@ -146,7 +168,7 @@ impl Files {
                     div()
                         .mt_1()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("附带对话 {}", index + 1)),
+                        .child(format!("附带对话 {} · {}", index + 1, name(&t.directory))),
                 )
                 .child(request(&t.question, t.context.as_ref()))
                 .child(div().flex_shrink_0().text_color(p.muted).child(answer));

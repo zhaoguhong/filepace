@@ -73,21 +73,51 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
                 }
                 let cloud = app.dir.join("Cloud");
                 std::fs::create_dir_all(&cloud).unwrap();
+                #[cfg(target_os = "macos")]
+                {
+                    let documents = cloud.join("Documents");
+                    let desktop = cloud.join("Desktop");
+                    std::fs::create_dir_all(&documents).unwrap();
+                    std::fs::create_dir_all(&desktop).unwrap();
+                    app.system.locations.insert(
+                        0,
+                        Location::ICloud {
+                            root: cloud,
+                            documents: Some(documents),
+                            desktop: Some(desktop),
+                        },
+                    );
+                }
+                #[cfg(windows)]
                 app.system.locations.insert(
                     0,
                     Location::Cloud(profile::Favorite {
-                        name: if cfg!(windows) {
-                            "OneDrive"
-                        } else {
-                            "iCloud 云盘"
-                        }
-                        .into(),
+                        name: "OneDrive".into(),
                         path: cloud,
                     }),
                 );
                 assert!(!app.profile.sidebar.visible("tools"));
             });
             capture("files.png", window, cx);
+            #[cfg(target_os = "macos")]
+            {
+                for key in [
+                    "common:recents",
+                    "common:applications",
+                    "common:downloads",
+                    "common:home",
+                    "icloud:drive",
+                    "icloud:documents",
+                    "icloud:desktop",
+                    "icloud:shared",
+                ] {
+                    assert!(
+                        window.try_find(format!("sidebar-link-{key}")).is_some(),
+                        "{key}"
+                    );
+                }
+                window.click("disclose-icloud", cx);
+            }
             view.update(cx, |v, cx| {
                 v.browser.demo_cloud(true);
                 cx.notify();
@@ -247,6 +277,8 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             assert!(!Theme::global(cx).is_dark());
             window.click("settings-about", cx);
             capture("settings-about.png", window, cx);
+            assert!(window.try_find("project-link").is_some());
+            assert!(window.try_find("copy-project-link").is_some());
             window.click("license", cx);
             assert!(matches!(
                 view.read(cx).panel,
@@ -330,6 +362,19 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             window.click("show-section", cx);
             capture("sidebar-settings.png", window, cx);
             window.click(("toggle-link", 0usize), cx);
+            #[cfg(target_os = "macos")]
+            {
+                window.click("manage-icloud", cx);
+                capture("sidebar-icloud.png", window, cx);
+                assert!(window.try_find("remove-group").is_none());
+                window.click(("toggle-link", 3usize), cx);
+                window.click("show-section", cx);
+                let saved = profile::Profile::load(&view.read(cx).shared.borrow().dir).unwrap();
+                assert!(!saved.sidebar.visible("icloud"));
+                assert!(!saved.sidebar.visible("icloud:shared"));
+                window.click("show-section", cx);
+                window.click(("toggle-link", 3usize), cx);
+            }
             window.click("manage-locations", cx);
             capture("sidebar-locations.png", window, cx);
             view.update(cx, |this, cx| this.dismiss(window, cx));
@@ -353,6 +398,7 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             assert!(view.read(cx).chat.visible);
             view.update(cx, |this, cx| this.demo_connections(window, cx));
             capture("assistant.png", window, cx);
+            check_chat_resize(window, cx, view);
             window.click("providers", cx);
             capture("assistant-picker.png", window, cx);
             window.click("providers", cx);
@@ -360,6 +406,59 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             assert!(view.read(cx).chat.has_focus(window, cx));
             key("delete", window, cx);
             assert!(matches!(view.read(cx).panel, Panel::None));
+            window.click("attach-space", cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| matches!(v.panel, Panel::ChatScope { .. }));
+    handle
+        .update(cx, |_, window, cx| {
+            draw(window, cx);
+            assert!(!view.read(cx).chat.busy());
+            window.click("volume", cx);
+            window.click("back-chat", cx);
+            view.update(cx, |this, cx| this.demo_space_question(window, cx));
+            draw(window, cx);
+            window.click("send-chat", cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| matches!(v.panel, Panel::None));
+    handle
+        .update(cx, |_, window, cx| {
+            assert!(!view.read(cx).chat.busy());
+            draw(window, cx);
+            capture("assistant-space.png", window, cx);
+            window.click(("local-share", 0usize), cx);
+            assert!(matches!(view.read(cx).panel, Panel::ChatScope { .. }));
+            draw(window, cx);
+            window.click("scope-send", cx);
+            view.update(cx, |this, cx| this.demo_space_sent(window, cx));
+            draw(window, cx);
+            window.click("idea-selected", cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| matches!(v.panel, Panel::None));
+    handle.update(cx,|_,window,cx|{
+            draw(window,cx);
+            window.click(("local-results",0usize),cx);
+            let selected = view.read(cx).browser.single_entry(0).unwrap().path.clone();
+            assert!(matches!(&view.read(cx).panel, Panel::Analysis(report, _) if report.root == selected));
+            key("escape", window, cx);
+            view.update(cx,|v,cx|{
+                v.demo_local_reset(window,cx);
+                v.browser.select(0,1,false,true);
+                cx.notify();
+            });
+            draw(window,cx);
+            capture("assistant-multiple.png",window,cx);
+            window.click("attach-selection",cx);
+            view.update(cx,|v,cx|{v.browser.select(0,0,false,false);cx.notify();});
+            draw(window,cx);
+            capture("assistant-stale.png",window,cx);
+            window.click("refresh-stale",cx);
+            draw(window,cx);
+            assert!(window.try_find("refresh-stale").is_none());
+            window.click("remove-context",cx);
+            draw(window,cx);
             window.click("chat-map", cx);
         })
         .unwrap();
@@ -478,4 +577,31 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             capture("commands.png", window, cx);
         })
         .expect("native window still open");
+}
+
+pub(super) fn check_chat_resize(window: &mut Window, cx: &mut App, view: &Entity<Files>) {
+    draw(window, cx);
+    let start = window.find("chat-width").bounds().center();
+    let initial = view.read(cx).shared.borrow().profile.preferences.chat_width;
+    let docked = view.read(cx).dock_width(window) > 0.;
+    window.drag(start, start - point(px(90.), px(0.)), cx);
+    capture(
+        if docked {
+            "assistant-wide.png"
+        } else {
+            "assistant-floating.png"
+        },
+        window,
+        cx,
+    );
+    let handle = window.find("chat-width").bounds().center();
+    assert!(handle.x < start.x - px(70.));
+    assert_eq!(view.read(cx).dock_width(window) > 0., docked);
+    window.drag(
+        handle,
+        point(window.viewport_size().width - px(initial), handle.y),
+        cx,
+    );
+    draw(window, cx);
+    assert!((window.find("chat-width").bounds().center().x - start.x).abs() < px(2.));
 }

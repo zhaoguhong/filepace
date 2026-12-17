@@ -207,11 +207,11 @@ fn start(provider: Provider, prompt: Option<String>) -> Running {
         // Never start an external agent while exercising the demo profile.
         if prompt.is_some() {
             tx.send(Event::Delta(
-                "可以分为文档、表格、图片和压缩包四组。".into(),
+                "**建议分组**\n\n- 可以分为文档、表格、图片和压缩包四组。".into(),
             ))
             .unwrap();
             tx.send(Event::Delta(
-                "\n先按项目归档，再给每个项目的交付文件加上日期。".into(),
+                "\n- 先按项目归档，再给每个项目的交付文件加上日期。".into(),
             ))
             .unwrap();
         } else {

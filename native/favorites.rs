@@ -53,6 +53,12 @@ impl VolumeSpace {
 pub enum Location {
     Cloud(Favorite),
     #[cfg(target_os = "macos")]
+    ICloud {
+        root: PathBuf,
+        documents: Option<PathBuf>,
+        desktop: Option<PathBuf>,
+    },
+    #[cfg(target_os = "macos")]
     Computer(String),
     #[cfg(target_os = "macos")]
     Network,
@@ -566,7 +572,15 @@ mod tests {
     #[test]
     fn system_groups_cannot_be_renamed_reordered_or_removed_and_custom_groups_have_no_fixed_cap() {
         let mut p = Profile::default();
-        for key in ["locations", "common", "tags", "tools", "footer", "drives"] {
+        for key in [
+            "locations",
+            "common",
+            "icloud",
+            "tags",
+            "tools",
+            "footer",
+            "drives",
+        ] {
             assert!(p.sidebar.rename_group(key, "工作").is_err());
             assert!(p.sidebar.remove_group(key).is_err());
             p.sidebar.shift_group(key, false);

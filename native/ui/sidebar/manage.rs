@@ -197,7 +197,7 @@ impl Files {
             .border_r_1()
             .border_color(p.line);
         for s in &sections {
-            if matches!(s.id.as_str(), "locations" | "tags") {
+            if matches!(s.id.as_str(), "icloud" | "locations" | "tags") {
                 left = left.child(div().h(px(1.)).flex_shrink_0().bg(p.line).mx_1().my_2());
             }
             let id = s.id.clone();
@@ -411,20 +411,7 @@ impl Files {
                 .flex_1()
                 .gap(px(2.))
                 .child(div().truncate().child(link.title.clone()));
-            if let Some(path) = &path {
-                title = title.child(
-                    div()
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(path.display().to_string()),
-                );
-            }
-            if current.id == "locations"
-                && let Action::Go(pth) = &link.action
-                && matches!(link.icon, "hard-drive" | "cloud")
-            {
+            if let Action::Go(pth) = &link.action {
                 title = title.child(
                     div()
                         .truncate()
@@ -444,13 +431,11 @@ impl Files {
                     .focus_visible(move |s| s.border_1().border_color(p.accent))
                     .aria_label(link.title.clone())
                     .aria_selected(visible)
-                    .h(px(
-                        if path.is_some() || matches!(link.icon, "hard-drive" | "cloud") {
-                            46.
-                        } else {
-                            32.
-                        },
-                    ))
+                    .h(px(if matches!(link.action, Action::Go(_)) {
+                        46.
+                    } else {
+                        32.
+                    }))
                     .cursor_pointer()
                     .min_w_0()
                     .flex_1()
@@ -515,6 +500,7 @@ impl Files {
                 .error
                 .as_deref()
                 .unwrap_or("增删收藏会同步到系统。取消勾选只在 Filepace 中隐藏。"),
+            "icloud" => "文稿和桌面开启 iCloud 同步后会在这里显示。「共享」在访达中打开。",
             "locations" => app
                 .system
                 .locations_error

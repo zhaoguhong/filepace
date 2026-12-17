@@ -85,6 +85,10 @@ fn toggle<T: Ord>(set: &mut BTreeSet<T>, value: T) {
 }
 
 fn custom_id(id: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    if id == "icloud" {
+        return false;
+    }
     !matches!(
         id,
         "" | COMMON
@@ -289,6 +293,29 @@ impl Sidebar {
         let mut paths = BTreeSet::new();
         favorites.retain(|f| paths.insert(key(&f.path).into_owned()));
         self.pinned.retain(|p| paths.contains(p));
+        #[cfg(target_os = "macos")]
+        {
+            // Older profiles allowed an imported group to use this identifier.
+            // Keep its contents, name and display state under a fresh local ID.
+            if let Ok(index) = self.index("icloud") {
+                let id = self.fresh_id();
+                self.groups[index].id.clone_from(&id);
+                for group in self.members.values_mut().filter(|g| *g == "icloud") {
+                    group.clone_from(&id);
+                }
+                for keys in [&mut self.hidden, &mut self.collapsed] {
+                    if keys.remove("icloud") {
+                        keys.insert(id.clone());
+                    }
+                }
+            }
+            // The cloud drive used to be a path-keyed entry under Locations.
+            if let Some(root) = dirs::home_dir().map(|home| home.join(crate::cloud::ICLOUD))
+                && self.hidden.remove(&format!("locations:{}", root.display()))
+            {
+                self.hidden.insert("icloud:drive".into());
+            }
+        }
         let mut ids = BTreeSet::new();
         self.groups
             .retain(|g| custom_id(&g.id) && ids.insert(g.id.clone()));

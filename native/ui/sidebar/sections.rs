@@ -36,7 +36,7 @@ impl Section {
     fn push(&mut self, key: &str, title: &str, icon: &'static str, action: Action) {
         self.links.push(Link {
             key: format!("{}:{key}", self.id),
-            bookmark: self.bookmarks,
+            bookmark: false,
             position: self.links.len(),
             title: title.into(),
             icon,
@@ -143,7 +143,14 @@ fn locations(items: &[Location]) -> Section {
                 places.push("computer", name, "laptop", Action::Go("/Volumes".into()))
             }
             #[cfg(target_os = "macos")]
-            Location::Network => places.push("network", "网络", "globe", Action::Network),
+            Location::Network => places.push(
+                "network",
+                "网络",
+                "globe",
+                Action::Finder("Applications/Network.app"),
+            ),
+            #[cfg(target_os = "macos")]
+            Location::ICloud { .. } => continue,
             Location::Cloud(folder) => places.push(
                 &folder.path.to_string_lossy(),
                 &folder.name,
@@ -188,6 +195,78 @@ fn locations(items: &[Location]) -> Section {
     places
 }
 
+#[cfg(target_os = "macos")]
+fn finder_sections(personal: &mut Section, profile: &Profile, items: &[Location]) -> Section {
+    let mut cloud = Section::new("icloud", "iCloud", "cloud");
+    let drive = items.iter().find_map(|item| match item {
+        Location::ICloud {
+            root,
+            documents,
+            desktop,
+        } => Some((root, documents, desktop)),
+        _ => None,
+    });
+    // Native shortcuts are display-only. Never insert them into the list
+    // synchronized with Finder or re-create an explicitly hidden bookmark.
+    let shortcut = |section: &mut Section, key: &str, title: &str, icon, path: PathBuf| {
+        if !profile.has_bookmark(&path) {
+            section.push(key, title, icon, Action::Go(path));
+        }
+    };
+    shortcut(
+        personal,
+        "applications",
+        "应用程序",
+        "grid-2x2",
+        "/Applications".into(),
+    );
+    if let Some(path) = dirs::download_dir() {
+        shortcut(personal, "downloads", "下载", "download", path);
+    }
+    if let Some(path) = dirs::home_dir() {
+        shortcut(personal, "home", &crate::tools::name(&path), "house", path);
+    }
+    if let Some((root, _, _)) = drive {
+        shortcut(&mut cloud, "drive", "iCloud 云盘", "cloud", root.clone());
+    } else {
+        cloud.push(
+            "drive",
+            "iCloud 云盘",
+            "cloud",
+            Action::Finder("Applications/iCloud Drive.app"),
+        );
+    }
+    for (key, title, icon, synced, local) in [
+        (
+            "documents",
+            "文稿",
+            "file-text",
+            drive.and_then(|(_, docs, _)| docs.as_ref()),
+            dirs::document_dir(),
+        ),
+        (
+            "desktop",
+            "桌面",
+            "monitor",
+            drive.and_then(|(_, _, desktop)| desktop.as_ref()),
+            dirs::desktop_dir(),
+        ),
+    ] {
+        if let Some(path) = synced {
+            shortcut(&mut cloud, key, title, icon, path.clone());
+        } else if let Some(path) = local {
+            shortcut(personal, key, title, icon, path);
+        }
+    }
+    cloud.push(
+        "shared",
+        "共享",
+        "users",
+        Action::Finder("Resources/MyLibraries/SharedDocuments.cannedSearch"),
+    );
+    cloud
+}
+
 pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> {
     let profile = &app.profile;
     let mut sections = Vec::new();
@@ -206,6 +285,13 @@ pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> 
         section.bookmarks = true;
         sections.push(section);
     }
+    #[cfg(target_os = "macos")]
+    sections[0].push(
+        "recents",
+        "最近使用",
+        "clock",
+        Action::Finder("Applications/Recents.app"),
+    );
     let locations = locations(&app.system.locations);
     let capacities: std::collections::HashMap<_, _> = locations
         .links
@@ -226,10 +312,16 @@ pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> 
             // A mounted root shown as a favorite suppresses the duplicate
             // location. Keep its meter on the single visible row.
             let link = sections[index].links.last_mut().unwrap();
+            link.bookmark = true;
             link.space = capacities
                 .get(profile::bookmark_key(&fav.path).as_ref())
                 .copied();
         }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let cloud = finder_sections(&mut sections[0], profile, &app.system.locations);
+        sections.push(cloud);
     }
     sections.push(locations);
     let mut labels = Section::new("tags", "标签", "tags");
@@ -297,12 +389,78 @@ mod tests {
             .iter()
             .map(|section| section.id.as_str())
             .collect::<Vec<_>>();
+        #[cfg(windows)]
         assert_eq!(ids, ["common", &id, "locations", "tags", "tools", "footer"]);
-        assert_eq!(list[0].links[0].icon, "folder");
-        assert_eq!(list[0].links[0].space, VolumeSpace::new(100, 40));
-        assert!(!list[2].links[0].visible(&app.profile));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            ids,
+            [
+                "common",
+                &id,
+                "icloud",
+                "locations",
+                "tags",
+                "tools",
+                "footer"
+            ]
+        );
+        let favorite = list[0]
+            .links
+            .iter()
+            .find(|l| l.bookmark().is_some())
+            .unwrap();
+        assert_eq!(favorite.icon, "folder");
+        assert_eq!(favorite.space, VolumeSpace::new(100, 40));
+        let disk = &list.iter().find(|s| s.id == "locations").unwrap().links[0];
+        assert!(!disk.visible(&app.profile));
         app.profile.sidebar.toggle_visible("common");
-        assert!(list[2].links[0].visible(&app.profile));
+        assert!(disk.visible(&app.profile));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_rows_are_separate_from_finder_pins_and_other_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = Desktop::load(dir.path().to_owned()).unwrap();
+        let root = dir.path().join("Drive");
+        let docs = root.join("Documents");
+        app.system.locations = vec![
+            Location::ICloud {
+                root: root.clone(),
+                documents: Some(docs.clone()),
+                desktop: Some(root.join("Desktop")),
+            },
+            Location::Cloud(Favorite {
+                name: "Other".into(),
+                path: dir.path().join("other"),
+            }),
+        ];
+        app.profile.favorites.push(Favorite {
+            name: "应用程序".into(),
+            path: "/Applications".into(),
+        });
+        let list = sections(&app, &Default::default());
+        let personal = &list[0].links;
+        assert_eq!(personal.iter().filter(|l| l.title == "应用程序").count(), 1);
+        let cloud = &list[1];
+        assert_eq!(cloud.id, "icloud");
+        assert_eq!(
+            cloud
+                .links
+                .iter()
+                .map(|l| l.title.as_str())
+                .collect::<Vec<_>>(),
+            ["iCloud 云盘", "文稿", "桌面", "共享"]
+        );
+        assert!(cloud.links.iter().all(|l| l.bookmark().is_none()));
+        assert!(matches!(&cloud.links[1].action,Action::Go(path) if *path==docs));
+        assert!(matches!(cloud.links[3].action, Action::Finder(_)));
+        assert_eq!(list[2].links.len(), 1);
+        assert_eq!(list[2].links[0].title, "Other");
+        app.profile.sidebar.toggle_visible("icloud:documents");
+        assert!(!cloud.links[1].enabled(&app.profile));
+        assert_eq!(app.profile.favorites.len(), 1);
+        assert!(!app.system.writing());
     }
 
     #[cfg(target_os = "macos")]
@@ -329,7 +487,10 @@ mod tests {
         assert_ne!(list.links[1].key, list.links[2].key);
         assert!(matches!(&list.links[0].action,Action::Go(p) if p==Path::new("/Volumes")));
         assert!(matches!(&list.links[2].action,Action::Go(p) if p==Path::new("/Volumes/素材 1")));
-        assert!(matches!(list.links[3].action, Action::Network));
+        assert!(matches!(
+            list.links[3].action,
+            Action::Finder("Applications/Network.app")
+        ));
         profile.sidebar.toggle_visible(&list.links[2].key);
         assert!(list.links[1].visible(&profile));
         assert!(!list.links[2].visible(&profile));

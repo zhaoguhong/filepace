@@ -257,6 +257,12 @@ impl Files {
                 )
             })
             .on_click(cx.listener(move |this, _, w, cx| this.act(action.clone(), w, cx)));
+        #[cfg(target_os = "macos")]
+        if matches!(item.action, Action::Finder(_)) {
+            el = el.tooltip(|w, cx| {
+                gpui::component::tooltip::Tooltip::new("在访达中打开").build(w, cx)
+            });
+        }
         if let Action::Go(path) = &item.action {
             use gpui::component::tooltip::Tooltip;
             let path = path.display().to_string();
@@ -619,7 +625,7 @@ impl Files {
                 .iter()
                 .find(|l| l.key == key && l.enabled(profile))
         };
-        let add = shortcut("footer:new-group");
+        let mut add = shortcut("footer:new-group");
         // Reserve room for the standard colors even when a long list of
         // bookmarks would push the tag section below the fold.
         let mut height = TOOLBAR_HEIGHT + 9. + 8.;
@@ -659,8 +665,8 @@ impl Files {
         let compact = height > f32::from(window.viewport_size().height);
         let mut tag_strip = None;
         for section in &list {
-            if section.id == "locations"
-                && let Some(link) = add
+            if !section.bookmarks
+                && let Some(link) = add.take()
             {
                 let button = self
                     .control(

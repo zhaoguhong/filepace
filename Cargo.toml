@@ -4,11 +4,12 @@ exclude = ["migration"]
 resolver = "3"
 
 [workspace.package]
-version = "0.21.0"
+version = "0.22.0"
 license = "GPL-3.0-only"
 
 [package]
 name = "filepace"
+repository = "https://github.com/zhaoguhong/filepace"
 version.workspace = true
 edition = "2024"
 build = "packaging/build.rs"

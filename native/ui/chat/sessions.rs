@@ -13,6 +13,7 @@ impl From<&Provider> for Connection {
 }
 
 struct Conversation {
+    pinned: Option<PathBuf>,
     input: Entity<TextareaState>,
     mention: Option<String>,
     turns: Vec<Turn>,
@@ -48,6 +49,7 @@ impl Chat {
         cx: &mut Context<Files>,
     ) -> Conversation {
         let next = next.unwrap_or_else(|| Conversation {
+            pinned: None,
             input: Self::composer(w, cx),
             mention: None,
             turns: vec![],
@@ -56,10 +58,12 @@ impl Chat {
             scroll: ScrollHandle::new(),
         });
         self.choosing = false;
+        self.show_tools = false;
         self.show_history = false;
         self.notice = None;
         self.report = None;
         let prior = Conversation {
+            pinned: std::mem::replace(&mut self.pinned, next.pinned),
             input: std::mem::replace(&mut self.input, next.input),
             mention: std::mem::replace(&mut self.mention, next.mention),
             turns: std::mem::replace(&mut self.turns, next.turns),
@@ -90,6 +94,7 @@ impl Chat {
         self.active = i;
         self.disconnected = false;
         self.choosing = false;
+        self.show_tools = false;
         self.show_history = false;
         self.focus(w, cx);
     }
@@ -220,6 +225,7 @@ impl Chat {
         } else if index.is_some() && self.disconnected {
             self.notice = None;
             self.choosing = false;
+            self.show_tools = false;
         }
         self.disconnected = index.is_none() && self.sessions.current.is_some();
     }

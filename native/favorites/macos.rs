@@ -224,6 +224,60 @@ fn volume_space(path: &Path) -> Option<VolumeSpace> {
     VolumeSpace::new(stats.total_space(), stats.available_space())
 }
 
+// Probe only the known folder aliases, on the location worker. Finder can
+// expose Documents and Desktop as symlinks back to the user's home folder.
+fn cloud_location(folder: Favorite) -> Location {
+    let root = folder.path.as_path();
+    if !root.ends_with(crate::cloud::ICLOUD) {
+        return Location::Cloud(folder);
+    }
+    let child = |name: &str| {
+        let path = root.join(name);
+        if !path.is_dir() {
+            return None;
+        }
+        Some(
+            path.read_link()
+                .ok()
+                .filter(|p| p.is_absolute())
+                .unwrap_or(path),
+        )
+    };
+    Location::ICloud {
+        documents: child("Documents"),
+        desktop: child("Desktop"),
+        root: folder.path,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn icloud_aliases_are_resolved_only_when_available() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(crate::cloud::ICLOUD);
+    let docs = home.path().join("Documents");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir(&docs).unwrap();
+    symlink(&docs, root.join("Documents")).unwrap();
+    let folder = |path| Favorite {
+        name: "iCloud 云盘".into(),
+        path,
+    };
+    assert_eq!(
+        cloud_location(folder(root.clone())),
+        Location::ICloud {
+            root,
+            documents: Some(docs),
+            desktop: None,
+        }
+    );
+    assert!(matches!(
+        cloud_location(folder(home.path().join("CloudStorage/Other"))),
+        Location::Cloud(_)
+    ));
+}
+
 /// Include the startup disk even when Finder omits it from the sidebar.
 /// Keep the Finder order for other disks and ignore APFS helper volumes.
 pub(super) fn locations() -> Result<Vec<Location>, String> {
@@ -244,10 +298,10 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
         .filter(|e| !e.hidden)
         .map(|e| e.folder);
     let mut locations = Vec::new();
-    if state.computer.unwrap_or(false) {
+    if state.computer.unwrap_or(true) {
         locations.push(Location::Computer(computer_name()))
     }
-    locations.extend(crate::cloud::locations().into_iter().map(Location::Cloud));
+    locations.extend(crate::cloud::locations().into_iter().map(cloud_location));
     let mut disks = visible_volumes(folders, &mounted);
     if !disks.iter().any(|f| f.path == Path::new("/")) {
         let name = NSFileManager::defaultManager()

@@ -32,6 +32,10 @@ impl Attachment {
         if self.side != b.active_pane || dir != &b.tab(self.side).path {
             return false;
         }
+        // A folder summary doesn't depend on the visible sample or selection.
+        if self.items.is_empty() {
+            return !b.tab(self.side).unavailable;
+        }
         // A single selection and the current list have no rename snapshot.
         // Recheck the disclosed sample and count for them too. Only perform
         // this check on submission, never while rendering the composer.
@@ -86,6 +90,11 @@ impl Files {
         if !self.chat.visible {
             self.toggle_chat(w, cx);
         }
+        if self.detached() {
+            self.chat.notice = Some("请先返回固定目录，或取消固定。".into());
+            cx.notify();
+            return;
+        }
         let side = self.browser.active_pane;
         let count = self.browser.tab(side).selected.len();
         if self.chat.busy() {
@@ -123,7 +132,9 @@ impl Files {
                 return;
             }
         }
+        let pins = self.chat.pinned.clone();
         self.chat.begin_draft(context, idea.detail().2, w, cx);
+        self.chat.pinned = pins;
     }
 
     pub(super) fn references(&self, query: &str, cx: &Context<Self>) -> Div {
@@ -185,6 +196,12 @@ impl Files {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.detached() {
+            self.chat.notice = Some("请先返回固定目录，或取消固定。".into());
+            self.chat.mention = None;
+            cx.notify();
+            return;
+        }
         let Some(q) = &self.chat.mention else { return };
         let Some(e) = reference_candidates(&self.browser, q).nth(index) else {
             return;
@@ -212,6 +229,7 @@ impl Files {
             return false;
         }
         let c = &mut self.chat;
+        c.show_tools = false;
         c.focus(w, cx);
         if c.attachment.as_ref().is_some_and(|a| !a.references) {
             c.notice = Some("请先移除现有清单，再添加单独引用。".into());

@@ -5,10 +5,7 @@ use crate::{
     file_kind::Kind,
     preview::{Body, Formatted, Table},
 };
-use gpui::{
-    TestSupportExt,
-    component::text::{MarkdownExtensions, TextView},
-};
+use gpui::TestSupportExt;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::ui) enum Zoom {
@@ -276,15 +273,14 @@ impl Files {
                         .child("空白文件")
                 } else if !*source && let Some(formatted) = &doc.formatted {
                     match formatted {
-                        Formatted::Markdown => div().p_4().text_base().line_height(px(25.)).child(
-                            TextView::markdown(("markdown", self.preview_serial), doc.text.clone())
-                                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
-                                .link(|_, _| None)
-                                .on_link_click(|_, _, _, cx| cx.stop_propagation())
-                                .image_source(|_| gpui::ImageSource::from("icons/image.svg"))
-                                .selectable(true)
-                                .scrollable(false),
-                        ),
+                        Formatted::Markdown => {
+                            let id = ("markdown", self.preview_serial);
+                            div()
+                                .p_4()
+                                .text_base()
+                                .line_height(px(25.))
+                                .child(read_only_markdown(id, doc.text.clone()))
+                        }
                         Formatted::Table(t) => {
                             if t.clipped {
                                 note = Some("仅显示部分行列或单元格，可切换到原文");

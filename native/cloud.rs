@@ -37,7 +37,7 @@ fn status(online: bool, downloading: bool) -> Option<State> {
 }
 
 #[cfg(target_os = "macos")]
-const ICLOUD: &str = "Library/Mobile Documents/com~apple~CloudDocs";
+pub(crate) const ICLOUD: &str = "Library/Mobile Documents/com~apple~CloudDocs";
 
 #[cfg(target_os = "macos")]
 fn apple_status(path: &Path, directory: bool) -> Option<State> {

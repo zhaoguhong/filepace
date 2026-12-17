@@ -42,7 +42,7 @@ impl Edit {
 pub(super) enum Action {
     Go(PathBuf),
     #[cfg(target_os = "macos")]
-    Network,
+    Finder(&'static str),
     Back,
     Forward,
     Up,
@@ -274,16 +274,16 @@ impl Files {
         let engine = self.engine.clone();
         match action {
             #[cfg(target_os = "macos")]
-            Network => {
+            Finder(resource) => {
                 let task = cx.background_executor().spawn(async move {
-                    open::that(
-                        "/System/Library/CoreServices/Finder.app/Contents/Applications/Network.app",
-                    )
+                    let path = Path::new("/System/Library/CoreServices/Finder.app/Contents")
+                        .join(resource);
+                    open::that(path)
                 });
                 cx.spawn(async move |this, cx| {
                     if let Err(e) = task.await {
                         let _ = this.update(cx, |this, cx| {
-                            this.message = format!("无法打开访达的网络浏览器。{e}");
+                            this.message = format!("无法在访达中打开该项目。{e}");
                             cx.notify();
                         });
                     }

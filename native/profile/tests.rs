@@ -247,3 +247,48 @@ fn legacy_split_layouts_keep_both_selections_history_frame_and_grid_size() {
     profile.save(root).unwrap();
     assert_eq!(Profile::load(root).unwrap().layouts, profile.layouts);
 }
+
+#[test]
+fn old_profiles_get_the_original_assistant_width_and_save_resizes() {
+    let dir = tempdir().unwrap();
+    write(
+        &dir.path().join(PROFILE),
+        json!({"preferences":{"sidebarWidth":194}}),
+    );
+    let mut p = Profile::load(dir.path()).unwrap();
+    assert_eq!(p.preferences.chat_width, 356.);
+    p.preferences.chat_width = 485.;
+    p.save(dir.path()).unwrap();
+    let saved = Profile::load(dir.path()).unwrap();
+    assert_eq!(saved.preferences.chat_width, 485.);
+    assert_eq!(saved.preferences.sidebar_width, 194.);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reserving_icloud_keeps_existing_groups_and_hidden_drive() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let drive = dirs::home_dir().unwrap().join(crate::cloud::ICLOUD);
+    write(
+        &root.join(PROFILE),
+        json!({
+            "favorites":[{"name":"old","path":root}],
+            "sidebar":{"groups":[{"id":"icloud","name":"自建"}],
+                "members":{(root.display().to_string()):"icloud"},
+                "hidden":["icloud",format!("locations:{}",drive.display())],
+                "collapsed":["icloud"]}
+        }),
+    );
+    let mut profile = Profile::load(root).unwrap();
+    let id = profile.sidebar.group_of(root).to_owned();
+    assert_ne!(id, "icloud");
+    assert_eq!(profile.sidebar.groups[1].name, "自建");
+    assert!(!profile.sidebar.visible(&id) && profile.sidebar.collapsed(&id));
+    assert!(profile.sidebar.visible("icloud") && !profile.sidebar.visible("icloud:drive"));
+    assert!(profile.delete_custom_group("icloud", true).is_err());
+    profile.sidebar.reset_display();
+    assert!(profile.sidebar.visible("icloud:drive"));
+    assert_eq!(profile.sidebar.group_of(root), id);
+    assert_eq!(profile.favorites.len(), 1);
+}

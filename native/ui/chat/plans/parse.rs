@@ -4,7 +4,8 @@ use super::*;
 use chrono::{Datelike, Days, NaiveDate};
 use serde::Deserialize;
 
-pub(in crate::ui::chat) const INSTRUCTIONS: &str = r#"用户可在文件助手中打开本机工具。清理或空间问题优先用已附的 summary、目录分析和磁盘空间。区分目录逻辑大小和卷可用空间，不把样本当成完整列表。资料不足时指引用户点「目录分析」「矩形树图」或「智能诊断」，再点「交给文件助手」。核对重复项可点「查找重复文件」。当前列表、已选项目和 @ 引用可在「发送范围」中补充属性和文件夹统计。不要要求用户手抄清单。
+pub(in crate::ui::chat) const INSTRUCTIONS: &str = r#"本机工具使用面板顶部显示的目录，默认跟随活动栏，也可固定，不会自动附给助手。助手在独立临时目录中启动。不要猜测路径，也不要把历史统计当成本次读数。
+清理或空间问题先根据本轮 summary、目录分析和磁盘空间回答。区分目录逻辑大小和卷可用空间，不把样本当成完整列表。若缺容量，提示在输入框下方点眼睛图标打开「发送范围」，勾选「磁盘空间」。若要定位占用来源，提示勾选「整个目录摘要」，或用「智能诊断」后点「交给文件助手」。核对重复项可点「查找重复文件」。当前列表、已选项目和 @ 引用可在输入框下方点眼睛图标打开「发送范围」，中补充属性和文件夹统计。不要要求用户手抄清单。
 仅当用户要求搜索、批量改名或按清单分组，且信息足够时，先简短解释建议，再在最后单独写一行 FILEPACE 和一个 JSON 对象，不加代码围栏。只能选一种，不写命令或路径，不声称操作已完成。其他问题只回答文字。
 搜索当前目录示例 FILEPACE {"action":"search","category":"videos","period":"last_month","over_mib":100}
 搜索至少一个条件。query 是文件名包含的文字。category 只能是 folder/documents/images/videos/audio/archives/code/apps/other。大小只适用于文件，最小值 min_mib 或严格大于 over_mib，单位 MiB。时间按修改日期。相对时间优先用 days（含今天的最近 N 天）或 period（last_month/this_month/yesterday/today），由本机换算。指定日期用 date 和 until 表示起止日期（YYYY-MM-DD，含两端）。若用户想按下载日期找，说明只能用修改日期近似，建议在下载目录搜索。

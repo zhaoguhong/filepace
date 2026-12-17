@@ -1,5 +1,8 @@
 use crate::profile::{ColorTheme, Preferences};
-use gpui::component::{Theme, ThemeMode};
+use gpui::component::{
+    Theme, ThemeMode,
+    text::{MarkdownExtensions, TextView},
+};
 use gpui::{App, Div, ElementId, Hsla, Role, Stateful, Svg, div, prelude::*, px, rgb, svg};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,6 +183,17 @@ pub(super) fn row() -> Div {
 pub(super) fn col() -> Div {
     div().flex().flex_col().min_h_0().min_w_0()
 }
+// Both file previews and assistant responses can contain untrusted markup.
+pub(super) fn read_only_markdown(id: impl Into<ElementId>, text: String) -> TextView {
+    TextView::markdown(id, text)
+        .markdown_extensions(MarkdownExtensions::default().raw_html(false))
+        .link(|_, _| None)
+        .on_link_click(|_, _, _, cx| cx.stop_propagation())
+        .image_source(|_| gpui::ImageSource::from("icons/image.svg"))
+        .selectable(true)
+        .scrollable(false)
+}
+
 pub(super) fn button(
     id: impl Into<ElementId>,
     key: &str,

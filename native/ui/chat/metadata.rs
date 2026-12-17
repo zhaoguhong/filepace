@@ -180,7 +180,101 @@ enum Extra {
     ReadAttributes,
 }
 
+// A capacity question alone never triggers a directory traversal.
+pub(super) fn asks_about_space(question: &str) -> bool {
+    let text = question.to_ascii_lowercase();
+    let mentions = |terms: &[&str]| terms.iter().any(|term| text.contains(term));
+    mentions(&[
+        "剩余空间",
+        "可用空间",
+        "还有多少空间",
+        "还剩多少空间",
+        "释放空间",
+        "腾出空间",
+        "disk space",
+        "disk usage",
+        "free space",
+        "storage space",
+    ]) || (mentions(&["磁盘", "硬盘", "系统盘"])
+        && mentions(&[
+            "空间",
+            "容量",
+            "还剩",
+            "还有多少",
+            "满了",
+            "占用",
+            "使用情况",
+            "使用数据",
+            "使用率",
+            "清理",
+            "分析",
+            "诊断",
+            "看看",
+        ]))
+}
+
+impl Chat {
+    pub(super) fn suggest_space(&self, question: &str) -> bool {
+        // Reports and individual references may belong to another volume.
+        self.attachment
+            .as_ref()
+            .is_none_or(|a| a.directory.is_some() && !a.included(Extra::Disk))
+            && asks_about_space(question)
+    }
+}
+
 impl Attachment {
+    fn folder(browser: &Browser) -> Self {
+        let side = browser.active_pane;
+        Self {
+            side,
+            directory: Some(browser.tab(side).path.clone()),
+            label: "当前目录 · 统计摘要".into(),
+            ..Default::default()
+        }
+    }
+
+    // Cheap UI hint. Full snapshot/order validation still runs at send time.
+    pub(super) fn stale(&self, b: &Browser) -> bool {
+        let Some(dir) = &self.directory else {
+            return false;
+        };
+        let tab = b.tab(b.active_pane);
+        if self.side != b.active_pane || *dir != tab.path || tab.unavailable {
+            return true;
+        }
+        if self.items.is_empty() {
+            return false;
+        }
+        if self.selected {
+            self.total != tab.selected.len()
+                || self.items.iter().any(|s| !tab.selected.contains(&s.path))
+                || self
+                    .selection
+                    .as_ref()
+                    .is_some_and(|all| all.iter().any(|(p, _)| !tab.selected.contains(p)))
+        } else {
+            let entries = b.entries(self.side);
+            self.total != entries.len()
+                || self
+                    .items
+                    .iter()
+                    .zip(entries)
+                    .any(|(s, e)| s.path != e.path || s.modified != e.modified)
+        }
+    }
+
+    pub(super) fn remove_reference(&mut self, index: usize) {
+        if !self.references || index >= self.items.len() {
+            return;
+        }
+        self.items.remove(index);
+        // Counts are indexed by row and volume data belongs to the first item.
+        self.details = Details::default();
+        self.refresh_lines();
+        self.label = format!("文件引用 · {} 项", self.items.len());
+    }
+
     pub(super) fn refresh_lines(&mut self) {
         self.lines = self
             .items
@@ -196,6 +290,18 @@ impl Attachment {
                 line
             })
             .collect();
+    }
+
+    pub(super) fn capacity(disk: (u64, u64)) -> Self {
+        Self {
+            label: "磁盘空间 · 统计摘要".into(),
+            details: Details {
+                disk: Some(space(disk)),
+                report_disk: Some(disk),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
     }
 
     pub(super) fn report(report: &Report) -> Self {
@@ -312,27 +418,41 @@ impl Attachment {
 }
 
 impl Files {
+    pub(super) fn review_space(&mut self, retry: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.show_scope(retry, w, cx);
+        self.change_metadata(Extra::Disk, cx);
+    }
+
     fn change_metadata(&mut self, option: Extra, cx: &mut Context<Self>) {
-        let Some(source) = self.chat.attachment.as_mut() else {
-            return;
-        };
         let Panel::ChatScope { retry } = self.panel else {
             return;
         };
-        self.chat.notice = None;
-        if source.included(option) || matches!(option, Extra::Date | Extra::Names) {
-            self.chat.notice = source.toggle(option, &Cancel::default()).err();
+        if self.detached() && self.chat.attachment.is_none() {
+            self.chat.notice = Some("请先返回固定目录，或取消固定。".into());
             cx.notify();
             return;
         }
-        if !source.matches(&self.browser) {
+        self.chat.notice = None;
+        if let Some(source) = self.chat.attachment.as_mut()
+            && (source.included(option) || matches!(option, Extra::Date | Extra::Names))
+        {
+            self.chat.notice = source.toggle(option, &Cancel::default()).err();
+            if source.lines.is_empty() && source.summary().next().is_none() {
+                self.chat.attachment = None;
+            }
+            cx.notify();
+            return;
+        }
+        let original = self.chat.attachment.clone();
+        let mut draft = original
+            .clone()
+            .unwrap_or_else(|| Attachment::folder(&self.browser));
+        if !draft.matches(&self.browser) {
             self.chat.notice = Some("清单已变化，请返回并更新附件。".into());
             cx.notify();
             return;
         }
-        let original = source.clone();
         let owner = self.chat.input.clone();
-        let mut draft = original.clone();
         self.run_job(
             "正在本机统计文件信息…",
             cx,
@@ -341,7 +461,7 @@ impl Files {
                 Ok(result.map(|_| draft))
             },
             move |this, result, _| {
-                if this.chat.input != owner || this.chat.attachment.as_ref() != Some(&original) {
+                if this.chat.input != owner || this.chat.attachment != original {
                     return;
                 }
                 this.panel = Panel::ChatScope { retry };
@@ -356,9 +476,17 @@ impl Files {
         );
     }
 
-    pub(super) fn metadata_controls(&self, a: &Attachment, cx: &Context<Self>) -> Div {
+    pub(super) fn metadata_controls(&self, cx: &Context<Self>) -> Div {
+        let folder = Attachment::folder(&self.browser);
+        let a = self.chat.attachment.as_ref().unwrap_or(&folder);
         let p = colors(cx);
         let mut choices = row().flex_wrap().gap_1().flex_shrink_0();
+        if self.detached() && self.chat.attachment.is_none() {
+            return choices
+                .text_xs()
+                .text_color(p.muted)
+                .child("返回固定目录后可附上目录信息。");
+        }
         let mut options = Vec::new();
         if a.items.iter().any(|s| s.unknown) {
             options.push(("attributes", "读取拖入项属性", Extra::ReadAttributes));
@@ -411,9 +539,11 @@ impl Files {
             .gap_1()
             .flex_shrink_0()
             .child(choices)
-            .when(!a.items.is_empty(), |el| {
+            .when(a.directory.is_some() || !a.items.is_empty(), |el| {
                 el.child(div().text_xs().text_color(p.muted).child(if a.references {
                     "统计只涉及引用的文件夹。仅一层的大小不含更深层文件。"
+                } else if a.items.is_empty() {
+                    "磁盘空间显示所在卷的容量和可用空间。整个目录摘要会统计所有层级，含隐藏项，默认不附文件名。"
                 } else {
                     "统计只涉及清单中的文件夹。整个目录摘要覆盖当前目录全部层级，含隐藏项和未选项。"
                 }))
@@ -438,6 +568,93 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         b
+    }
+
+    #[test]
+    fn only_space_questions_suggest_a_volume_check() {
+        for text in [
+            "我的磁盘还剩多少？",
+            "帮我分析磁盘使用情况",
+            "Disk Usage",
+            "硬盘的容量",
+        ] {
+            assert!(asks_about_space(text));
+        }
+        for text in ["按文件名分组", "搜索硬盘里的照片", "清理重复文件", ""] {
+            assert!(!asks_about_space(text));
+        }
+    }
+
+    #[test]
+    fn removing_a_reference_discards_row_totals_and_first_volume() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut a = Attachment {
+            references: true,
+            items: ["first", "next"]
+                .map(|name| Source::dropped(&folder.path().join(name), Some(false)).unwrap())
+                .to_vec(),
+            ..Default::default()
+        };
+        a.refresh_lines();
+        a.toggle(Extra::Disk, &Cancel::default()).unwrap();
+        assert!(a.summary().next().is_some());
+        a.remove_reference(0);
+        assert!(a.summary().next().is_none());
+        assert_eq!(a.lines.len(), 1);
+        assert!(a.lines[0].contains("next"));
+        assert!(!a.label.contains("first"));
+    }
+
+    #[test]
+    fn changing_an_unsampled_selection_marks_the_attachment_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..22 {
+            fs::write(dir.path().join(format!("{i:02}")), b"test").unwrap();
+        }
+        let mut b = browser(dir.path());
+        b.select_box(0, 0..21, false);
+        let a = Attachment::entries(&b, true).unwrap();
+        assert_eq!(a.total, 21);
+        assert_eq!(a.items.len(), 20);
+        assert!(!a.stale(&b));
+        b.select(0, 20, false, true);
+        b.select(0, 21, false, true);
+        assert!(a.stale(&b));
+        assert!(!a.matches(&b));
+    }
+
+    #[test]
+    fn folder_summary_tracks_the_pane_without_attaching_a_sample() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("private-folder");
+        fs::create_dir(&dir).unwrap();
+        let mut b = browser(&dir);
+        assert!(Attachment::entries(&b, false).is_none());
+        b.toggle_split();
+        b.focus(1);
+        let mut a = Attachment::folder(&b);
+        let cancel = Cancel::default();
+        a.toggle(Extra::Disk, &cancel).unwrap();
+        assert!(a.needs_review() && a.matches(&b));
+        assert_eq!(a.summary().count(), 1);
+        fs::create_dir(dir.join("private-child")).unwrap();
+        fs::write(dir.join("private-child/private.txt"), b"private-body").unwrap();
+        a.toggle(Extra::Analysis, &cancel).unwrap();
+        let sent = Turn {
+            context: Some(a.clone()),
+            ..Default::default()
+        }
+        .request();
+        assert_eq!(sent["attachment"], json!([]));
+        let text = sent.to_string();
+        assert!(text.contains("所在卷总容量") && text.contains("1 个文件"));
+        assert!(!text.contains("private"));
+        b.focus(0);
+        assert!(!a.matches(&b));
+        b.focus(1);
+        assert!(a.matches(&b));
+        b.go(1, root.path().to_owned());
+        assert!(!a.matches(&b));
     }
 
     #[test]

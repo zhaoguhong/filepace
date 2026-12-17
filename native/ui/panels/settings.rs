@@ -173,7 +173,7 @@ impl Files {
             .child(div().flex_1())
             .when(page == SettingsPage::Sidebar, |footer| {
                 footer.child(
-                    button("reset-sidebar", "rotate-ccw", "恢复默认显示", p)
+                    button("reset-sidebar", "rotate-ccw", "恢复默认侧栏", p)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.change_sidebar(cx, |profile| {
                                 profile.sidebar.reset_display();
@@ -406,6 +406,28 @@ impl Files {
                                     "版本 {}  ·  Rust + GPUI",
                                     env!("CARGO_PKG_VERSION")
                                 ))),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(section_label("GitHub 项目", p))
+                        .child(
+                            button("project-link", "", env!("CARGO_PKG_REPOSITORY"), p)
+                                .text_color(p.accent)
+                                .child(icon("arrow-up-right", 14., p.accent))
+                                .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY")))
+                                .test_support(),
+                        )
+                        .child(
+                            glyph("copy-project-link", "copy", "复制项目地址", p)
+                                .on_click(|_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        env!("CARGO_PKG_REPOSITORY").into(),
+                                    ))
+                                })
+                                .test_support(),
                         ),
                 )
                 .child(section_label("软件更新", p))

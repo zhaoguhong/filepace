@@ -56,6 +56,75 @@ pub(super) async fn check(
         |direction| gpui::test::ClickOptions::new().with_button(MouseButton::Navigate(direction));
     second
         .update(cx, |_, w, cx| {
+            other.update(cx, |v, cx| v.toggle_chat(w, cx));
+            assert_eq!(other.read(cx).dock_width(w), 0.);
+            workspace::check_chat_resize(w, cx, &other);
+            draw(w, cx);
+            w.click("chat-pane", cx);
+            assert_eq!(other.read(cx).browser.active_pane, 1);
+            draw(w, cx);
+            w.click("chat-pin", cx);
+            other.update(cx, |v, cx| {
+                v.focus_pane(0);
+                cx.notify();
+            });
+            draw(w, cx);
+            capture("assistant-pinned.png", w, cx);
+            w.click("chat-return", cx);
+            assert_eq!(other.read(cx).browser.active_pane, 1);
+            assert_eq!(other.read(cx).browser.panes[0].tabs.len(), 2);
+            draw(w, cx);
+            w.click("chat-pin", cx);
+            draw(w, cx);
+            w.click("chat-pane", cx);
+            assert_eq!(other.read(cx).browser.active_pane, 0);
+            draw(w, cx);
+            w.click("idea-largest", cx);
+        })
+        .unwrap();
+    wait_for!(cx, &other, |v| matches!(v.panel, Panel::None));
+    second
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            capture("assistant-largest.png", w, cx);
+            w.click(("local-choose", 0usize), cx);
+            assert_eq!(other.read(cx).browser.tab(0).selected.len(), 2);
+            assert!(other.read(cx).browser.tab(1).selected.is_empty());
+            draw(w, cx);
+            w.click("chat-tools", cx);
+            draw(w, cx);
+            w.click("idea-zip", cx);
+            draw(w, cx);
+            other.update(cx, |v, cx| {
+                v.browser.select(0, 0, false, false);
+                cx.notify();
+            });
+            draw(w, cx);
+            w.click(("local-zip", 1usize), cx);
+            other.update(cx, |v, cx| {
+                v.demo_local_reset(w, cx);
+                v.browser.clear_selection(0);
+            });
+            assert_eq!(fs::read_dir(&child).unwrap().count(), 2);
+            draw(w, cx);
+            w.click("idea-today", cx);
+            assert_eq!(other.read(cx).browser.panes[0].tabs.len(), 3);
+            assert!(!other.read(cx).browser.tab(0).search.is_empty());
+        })
+        .unwrap();
+    wait_for!(cx, &other, |v| !v.browser.tab(0).loading);
+    second
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            assert_eq!(other.read(cx).browser.entries(0).len(), 2);
+            w.click(("local-all", 0usize), cx);
+            assert_eq!(other.read(cx).browser.tab(0).selected.len(), 2);
+            assert!(other.read(cx).browser.panes[0].tabs[0].selected.is_empty());
+            other.update(cx, |v, cx| {
+                v.browser.close_tab(0, 2);
+                v.browser.activate_tab(0, 0);
+                v.toggle_chat(w, cx);
+            });
             // A newly activated tab can be well outside a narrow pane.
             other.update(cx, |v, cx| {
                 for _ in 0..8 {

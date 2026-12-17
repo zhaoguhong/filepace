@@ -86,11 +86,13 @@ Drag a favorite within a group or right-click and choose Move Up or Move Down. T
 
 The first sync keeps unmatched Filepace bookmarks in Local Favorites (本地收藏). Drag one to Personal Favorites to pin it in the system. Refresh or turn off sync under Settings → Sidebar → Personal Favorites. Turning sync off preserves the current bookmarks locally. Temporary profiles and unpackaged macOS binaries do not connect to system favorites.
 
-Personal Favorites and custom groups appear above Locations (位置) and Tags. Bookmarks use folder icons. The star in the address bar toggles the current folder’s favorite status.
+On macOS, Personal Favorites and custom groups appear above iCloud, Locations (位置) and Tags. You can collapse or hide built-in groups and hide individual shortcuts locally. Only custom groups can be renamed or deleted. Choose 恢复默认侧栏 in Settings → Sidebar to restore visibility while keeping your favorites and custom groups.
+
+Recents (最近使用) opens in Finder. Applications, Downloads and your home folder open in the active pane. Pinned folders appear only once.
 
 On macOS, Locations shows the startup disk and other mounted volumes listed in Finder’s sidebar. Click the computer name to browse mount points in the current pane. Network opens Finder’s network browser. Same-name volumes show their mount paths. Hover for the full path. Click the eject icon beside an eligible volume to request a safe eject. Windows lists logical drives. Paths already shown as bookmarks appear only once.
 
-On macOS, open iCloud Drive (iCloud 云盘) under Locations. Filepace also lists available providers under the system CloudStorage directory. On Windows, it looks for personal and work OneDrive folders and iCloudDrive under the user profile. Check Favorites first if you have already pinned the same folder.
+On macOS, open iCloud Drive (iCloud 云盘) under iCloud. Documents and Desktop appear there when synced and under Personal Favorites otherwise. Shared (共享) opens in Finder. Other cloud providers remain under Locations. On Windows, it looks for personal and work OneDrive folders and iCloudDrive under the user profile. Check Favorites first if you have already pinned the same folder.
 
 A cloud marks an online-only item. A down arrow on the cloud means macOS reports an active download. Hover for details. Filepace skips automatic thumbnails and text excerpts for these items. Download the file in Finder or Explorer, then refresh the list to preview it locally.
 
@@ -152,7 +154,25 @@ Ctrl+C interrupts a command. Copy and paste with Command+C and Command+V on macO
 
 Press **Command+J / Ctrl+J** to open the file assistant. In Settings → AI assistant (设置 → AI 助手), set a default assistant, hide tools, specify an executable or choose a model and reasoning effort. Install the CLI and sign in there first. Model and effort options depend on the connected tool.
 
+Drag the left edge of the assistant to resize it. Filepace remembers the width and fits the panel to smaller windows.
+
+The folder at the top follows the active tab and pane. Hover over its name for the full path. Pin the folder for this conversation, or unpin to resume following the active pane. Choose 返回目录 to return to a pinned folder. In split view, switch panes or compare the two folders. Click the assistant name for provider, model and reasoning settings.
+
+### Run local queries
+
+No assistant account is needed. Try these prompts without attachments. When the button reads 本机查询, Enter runs a local query. To send the question to an external assistant instead, choose 改用助手… and review the outgoing information.
+
+- **你在哪个目录？** or **pwd** shows the full path used by local tools. External assistants start in a separate temporary directory.
+- **How much free space is left?** shows capacity and free space for the volume. Choose 分析此目录 to find large files or 分析整盘… to review a volume scan before starting it.
+- **Folder size** scans the current folder recursively. To scan a selected subfolder, choose 统计所选文件夹.
+- **Largest files** shows up to three files with buttons to reveal them. Select the top two together when both are directly inside the current folder.
+- **Files modified today** opens a search tab using local calendar dates. Choose 选中结果 to select the visible results.
+
+Filepace excludes local queries and results from outgoing history. Use 核对摘要并提问 to review a summary before sending it. The grid icon in the folder bar brings back suggested actions during a conversation.
+
 ### Review disk space
+
+The disk icon above the input adds the volume figures for review. Choose 整个目录摘要 to scan the folder. Neither summary requires a file list.
 
 Right-click the drive and choose 智能诊断. For the current folder, use 目录分析 or 矩形树图 in the assistant pane. Filepace scans locally. Choose 交给文件助手 to draft a question with the report. Review the counts, logical sizes, skipped items and free space under 发送范围. Select 附上最多 5 个子目录名 to include up to five subfolder names. Confirm before sending.
 
@@ -160,7 +180,7 @@ Right-click the drive and choose 智能诊断. For the current folder, use 目�
 
 ### Choose what to send
 
-当前列表 and 已选项目 include up to the first 20 items. Use `@` to reference individual items. Lists show names, types and file sizes. Choose optional details under 发送范围.
+Use 附上列表 or 附上所选 to attach up to the first 20 items. Selecting files alone keeps them local. Click the eye icon below the input to review 发送范围. Remove individual references with ×. If the list or selection changes, refresh or remove the attachment. Use `@` to reference individual items. Lists show names, types and file sizes. Choose optional details under 发送范围.
 
 - 修改时间 adds modification times. 磁盘空间 adds total and available space on the volume. For individual references, Filepace uses the first item's parent folder.
 - 仅统计一层 counts direct files and subfolders in each listed folder and sums just the direct files. 递归统计 includes all levels. Both add totals without child names.
@@ -180,15 +200,19 @@ Filepace looks for Codex, Claude Code, OpenCode, Gemini CLI, Qwen Code, Kimi CLI
 
 Press Enter to send or review the draft and Shift+Enter for a new line. You can stop generation, copy replies or regenerate the last answer.
 
-- Use 智能搜索 to describe files, such as “videos larger than 100 MiB modified last month”. Choose 查看搜索条件 to review or edit the filters before searching.
-- Select 2–10,000 items in one folder and choose 批量改名. The assistant receives names and attributes for up to the first 20 items. Filepace previews numbering, find-and-replace or prefix and suffix rules locally for the entire selection. Keep the selection and order unchanged, then review and confirm the rename.
+- Use 自定义搜索条件 to describe files, such as “videos larger than 100 MiB modified last month”. Choose 查看搜索条件 to review or edit the filters before searching.
+- Select 2–10,000 items in one folder and choose 批量改名与预览 to edit the rename rule locally, or 让助手设计改名规则 to draft a question. The assistant receives names and attributes for up to the first 20 items. Filepace previews numbering, find-and-replace or prefix and suffix rules locally for the entire selection. Keep the selection and order unchanged, then review and confirm the rename.
 - 整理文件分组 includes modification dates when available and groups only the items shared. With a selection attached, select a group or choose 移到… to pick a destination and confirm the move. Directory analysis, duplicate results, folder comparisons and ZIP previews can also prepare a summary and question for review before sending.
 
 New chats start without file information. File references and lists omit file contents and full paths. Filepace keeps drafts and conversations separate by connection in each window, with up to 30 turns per chat, and leaves them out of the saved profile. Follow-ups include completed questions and attachments from the last three turns and the first 3,000 characters of each answer by default. Turn off history under 发送范围.
 
+Filepace prompts for review before sending history from another folder or pane. 打包为 ZIP… checks the selection again at confirmation.
+
 Filepace starts assistants in a temporary directory and declines protocol requests for file operations or terminal access. External tools may send data to their services, retain logs and use account quota. ACP assistants retain their own OS permissions. Choose tools you trust.
 
 ## Updates
+
+Under Settings → Updates and About (更新与关于), click the [GitHub project address](https://github.com/zhaoguhong/filepace) to open the repository or use the adjacent button to copy the URL.
 
 Use Settings → Updates & About to check for updates manually or on startup. Confirm the download to verify the signature for a stable native installer, then confirm again to quit Filepace and open the installer. If the check fails, choose **Download stable release manually** to open the release page. Install previews manually.
 

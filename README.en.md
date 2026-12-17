@@ -66,7 +66,7 @@ On first launch, Filepace imports compatible settings, favorites, layouts and ta
 - **Compare folders.** Inspect differences at the current level and optionally compare matching files byte by byte. Select items and review the copy direction before confirming. Matching subfolders are not compared recursively.
 - **Organize files.** Preview a batch rename with numbering, prefixes, suffixes or text replacement. Resolve name conflicts in File Tasks and undo the latest eligible move or rename.
 - **Review disk usage.** Right-click a drive in the sidebar to analyze it or run Smart Diagnosis. Find large files in a treemap, group potential duplicates by size and SHA-256, then verify their contents. Analysis leaves your files untouched.
-- **Browse cloud files.** Open available iCloud Drive or OneDrive folders under Locations (位置). A cloud icon marks online-only files.
+- **Browse cloud files.** Open iCloud Drive under iCloud on macOS or OneDrive under Locations (位置) on Windows. A cloud icon marks online-only files.
 - **Preview files.** Page through images, PDFs, Markdown, spreadsheets, presentations and ZIP listings. Select multiple files to browse just those items.
 
 [File tasks and recovery](docs/guide.en.md#file-tasks-and-recovery) · [Sidebar, favorites and tags](docs/guide.en.md#customize-the-sidebar-and-tags) · [File previews](docs/guide.en.md#icons-and-file-previews)
@@ -76,6 +76,8 @@ On first launch, Filepace imports compatible settings, favorites, layouts and ta
 All file management features work without an AI account. Filepace supports [13 command-line assistants](docs/guide.en.md#ai-assistant), including Codex, Claude Code, DeepSeek Harness and ZCode, plus a custom ACP program. ZCode requires a separate third-party adapter. Choose 检查连接 under 设置 → AI 助手 to see which models and reasoning levels a tool offers. Each tool manages its own login and usage limits.
 
 For example, press **Command+J / Ctrl+J** and ask for “videos larger than 100 MiB modified last month”. Review the dates, type and size filters before running the search. You can also preview a rename or group files by topic. Filepace asks for confirmation before renaming or moving files.
+
+The assistant follows the active folder unless you pin it. Try “How much free space is left?”, “Largest files” or “Files modified today”. When the button reads 本机查询, the query and results stay local and no AI account is needed.
 
 For help deciding what to organize first, choose 交给文件助手 in Directory Analysis. Review the outgoing list and history under 发送范围. You can include modification times, folder counts, disk space or a summary of the whole directory. The list shows at most 20 items. The directory summary also counts hidden and unselected items. Filepace omits file contents and full paths.
 

@@ -5,6 +5,21 @@ use gpui::{Div, ElementId, FontWeight, Stateful, TestSupportExt, relative};
 enum Resize {
     Sidebar,
     Panes,
+    Chat,
+}
+
+// Keep the docking decision independent of the handle position, so a drag
+// never switches the panel between overlay and docked layouts.
+fn chat_layout(window: f32, sidebar: f32, split: bool, requested: f32) -> (f32, bool) {
+    let available = window - sidebar;
+    let floating = available < 940.;
+    let max = if floating {
+        window - 64.
+    } else {
+        available - if split { 536. } else { 400. }
+    }
+    .clamp(1., 840.);
+    (requested.clamp(320_f32.min(max), max), floating)
 }
 
 impl Render for Resize {
@@ -37,14 +52,22 @@ impl Files {
         }
     }
 
+    fn chat_layout(&self, window: &Window, width: f32) -> (f32, bool) {
+        chat_layout(
+            window.viewport_size().width.into(),
+            self.sidebar_width(),
+            self.browser.split,
+            width,
+        )
+    }
+
     pub(super) fn dock_width(&self, window: &Window) -> f32 {
-        if self.chat.visible
-            && f32::from(window.viewport_size().width) - self.sidebar_width() >= 940.
-        {
-            356.
-        } else {
-            0.
+        if !self.chat.visible {
+            return 0.;
         }
+        let (width, floating) =
+            self.chat_layout(window, self.shared.borrow().profile.preferences.chat_width);
+        if floating { 0. } else { width }
     }
     fn workspace_width(&self, window: &Window) -> f32 {
         (f32::from(window.viewport_size().width) - self.sidebar_width() - self.dock_width(window))
@@ -69,18 +92,23 @@ impl Files {
 
     fn separator(&self, mode: Resize, cx: &Context<Self>) -> Stateful<Div> {
         let p = colors(cx);
-        let id = if mode == Resize::Panes {
-            "pane-width"
-        } else {
-            "side-width"
+        let id = match mode {
+            Resize::Panes => "pane-width",
+            Resize::Sidebar => "side-width",
+            Resize::Chat => "chat-width",
         };
         div()
             .id(id)
             .absolute()
             .top_0()
-            .right_0()
+            .map(|el| {
+                if mode == Resize::Chat {
+                    el.left_0().w(px(7.))
+                } else {
+                    el.right_0().w(px(5.))
+                }
+            })
             .h_full()
-            .w(px(5.))
             .cursor_col_resize()
             .hover(move |style| style.bg(p.selected))
             .on_drag(mode, |kind, _, _, cx| cx.new(|_| *kind))
@@ -94,6 +122,12 @@ impl Files {
                         Resize::Sidebar => {
                             this.shared.borrow_mut().profile.preferences.sidebar_width =
                                 x.clamp(154., 280.);
+                            cx.refresh_windows();
+                        }
+                        Resize::Chat => {
+                            let requested = f32::from(window.viewport_size().width) - x;
+                            let (width, _) = this.chat_layout(window, requested);
+                            this.shared.borrow_mut().profile.preferences.chat_width = width;
                             cx.refresh_windows();
                         }
                         Resize::Panes => {
@@ -859,7 +893,12 @@ impl Render for Files {
             })
             .child(work)
             .when(self.chat.visible && !expanded, |el| {
-                el.child(self.chat_panel(self.dock_width(window) == 0., cx))
+                let (width, floating) =
+                    self.chat_layout(window, self.shared.borrow().profile.preferences.chat_width);
+                el.child(
+                    self.chat_panel(width, floating, cx)
+                        .child(self.separator(Resize::Chat, cx).test_support()),
+                )
             });
         let mut root = col()
             .id("filepace")
@@ -973,4 +1012,14 @@ impl Render for Files {
         }
         root.child(self.marquee_layer(window, cx))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn chat_resize_keeps_the_file_panes_usable_and_the_handle_on_screen() {
+    assert_eq!(chat_layout(1160., 210., false, 356.), (356., false));
+    assert_eq!(chat_layout(1160., 210., false, 900.), (550., false));
+    assert_eq!(chat_layout(1160., 210., true, 900.), (414., false));
+    assert_eq!(chat_layout(800., 210., true, 900.), (736., true));
+    assert_eq!(chat_layout(800., 210., true, 0.), (320., true));
 }

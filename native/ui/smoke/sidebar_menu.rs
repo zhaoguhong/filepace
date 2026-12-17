@@ -155,11 +155,16 @@ pub(super) fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui
             ));
             assert!(!saved(cx).sidebar.favorite_visible(&brand));
             capture("sidebar-restore.png", w, cx);
-            w.click(("toggle-link", 1usize), cx);
+            let index = if cfg!(target_os = "macos") {
+                2usize
+            } else {
+                1usize
+            };
+            w.click(("toggle-link", index), cx);
             assert!(saved(cx).sidebar.favorite_visible(&brand));
             w.click("system-order", cx);
             assert!(!saved(cx).sidebar.local_order);
-            w.click("forget-fav-1", cx);
+            w.click(format!("forget-fav-{index}"), cx);
             assert!(matches!(
                 view.read(cx).panel,
                 Panel::SystemFavorite { manage: true, .. }

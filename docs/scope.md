@@ -1,5 +1,28 @@
 # Native desktop verification
 
+## Filepace 0.22.0 · local file assistant · 2026-12-18
+
+On macOS 15.6.1 with Apple Silicon, 281 workspace tests passed and seven opt-in tests were skipped. Both exporter tests passed. Checked formatting, the optimized build, Clippy on macOS and the Windows GNU target, and the native UI harness with temporary data.
+
+- **Local results.** Asked for available space, inspected the used-space bar, reviewed the outgoing summary and confirmed that the mock assistant received a single aggregate line without file entries. Scanned a selected folder and reopened its report. Checked that local questions and results stay out of outgoing history.
+- **Scope.** Switched panes, pinned the right folder, focused the other pane, returned without adding a tab and unpinned. In a narrow dark window, selected the two largest files from a result without touching the other pane. Opened today's search in a new tab, selected its results and checked the original tab’s selection.
+- **Attachments and actions.** Changed a selection after attaching it, refreshed the stale list and removed it. Changed the selection during ZIP review and checked that no archive was created. Tests also covered changes outside the 20-item sample and resetting per-row and volume statistics after removing a reference. No live model request was used in these checks.
+
+## Finder sidebar, assistant resizing and project link · 2026-12-18
+
+On Apple Silicon macOS, 277 workspace tests passed with seven opt-in checks skipped. The standalone exporter passed both tests. Formatting, the release build and Clippy passed. Clippy also checked the Windows GNU target, including the UI harness. Verified the local app signature and the app in the read-only disk image.
+
+- **Sidebar.** In the native window with temporary fixtures, checked Personal Favorites, the four iCloud entries, Locations and Tags. Hid and restored the iCloud group and Shared separately, checked the saved visibility and verified that the group has no delete button. Tests covered folder aliases, missing synced folders, duplicate pins, another provider, a legacy group ID and a previously hidden drive. The harness did not open live Finder views or change system favorites.
+- **File assistant.** Dragged the left edge in both directions in a docked panel and in a floating panel over a smaller split window. Checked the default width with an older profile and saved and reloaded a different width.
+- **About.** Matched the displayed GitHub address to the Git remote and checked the open and copy controls in the native window. The harness did not launch a browser or replace the clipboard for this check.
+
+## File assistant directory and disk space · 2026-12-18
+
+On Apple Silicon macOS, 272 workspace tests passed with seven opt-in checks skipped. Formatting, Clippy and the release build passed. Verified the disk image and checked the app signature in the local bundle and on the mounted image.
+
+- **Disk space.** In a temporary profile, opened the volume summary from the composer, unchecked it, then asked about free space without a file list. The native window showed the active directory and the capacity figures before confirmation. The mock request had one summary line and no file entries. The reply displayed bold text and a list.
+- **Folder scope.** Tests covered an empty folder, a recursive summary without file or subfolder names, and rejection of the summary after switching panes or directories. Switching panes invalidated it even when both panes showed the same path.
+
 ## Filepace 0.21.0 release · 2026-12-17
 
 The [release workflow](https://github.com/zhaoguhong/filepace/actions/runs/50038724958) built commit `37409d8`. macOS passed 270 workspace tests with seven opt-in checks skipped. Windows passed 242 with five skipped. The separate exporter passed two on each system. GitHub could not assign a Mac on the first attempt. The rerun used the same commit and the original Windows artifact.
