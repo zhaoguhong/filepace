@@ -1,0 +1,35 @@
+name: Sign tested Universal DMG for v0.20.2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main' && github.repository == 'zhaoguhong/filepace'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify the exact Universal DMG
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y minisign
+          file=Filepace_0.20.2_universal.dmg
+          curl -fsSL --retry 3 "https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/$file" -o "$file"
+          echo "97b93c43a656b11ab8ecc9c729b5b8292a57d077d54cd05722fa05bd5108088f  $file" | sha256sum -c -
+      - name: Sign and verify the Universal DMG
+        env:
+          FILEPACE_UPDATE_SIGNING_KEY: ${{ secrets.FILEPACE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$FILEPACE_UPDATE_SIGNING_KEY" | base64 --decode > "$key"
+          unset FILEPACE_UPDATE_SIGNING_KEY
+          bash packaging/sign-update.sh "$key" Filepace_0.20.2_universal.dmg <<< ""
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Universal-0.20.2-signature
+          path: Filepace_0.20.2_universal.dmg.sig
+          if-no-files-found: error

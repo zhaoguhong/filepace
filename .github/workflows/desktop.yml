@@ -98,6 +98,19 @@ jobs:
           intel="$target/x86_64-apple-darwin"
           CARGO_TARGET_DIR="$intel" bash packaging/macos.sh
           mv "$intel"/release/bundle/Filepace_*_x64.dmg "$target/release/bundle/"
+      - name: Combine and verify the Universal Mac app and DMG
+        if: runner.os == 'macOS'
+        working-directory: ${{ steps.source.outputs.root || '.' }}
+        run: |
+          target="$GITHUB_WORKSPACE/target"
+          universal="$(mktemp -d "$RUNNER_TEMP/universal.XXXXXXXX")"
+          mkdir "$universal/release"
+          lipo -create "$target/release/filepace" "$target/x86_64-apple-darwin/release/filepace" \
+            -output "$universal/release/filepace"
+          CARGO_TARGET_DIR="$universal" bash packaging/macos.sh
+          bundle="$universal/release/bundle"
+          lipo "$bundle/Filepace.app/Contents/MacOS/filepace" -verify_arch arm64 x86_64
+          mv "$bundle"/Filepace_*_universal.dmg "$target/release/bundle/"
       - name: Package the current-user Windows installer
         if: runner.os == 'Windows'
         shell: powershell

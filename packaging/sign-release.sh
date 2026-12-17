@@ -5,7 +5,9 @@ version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 bundle=$1
 win="Filepace_${version}_x64-setup.exe"
-installers=("Filepace_${version}_aarch64.dmg" "Filepace_${version}_x64.dmg" "$win")
+# The native updater requests the smaller installer for its running architecture.
+updates=("Filepace_${version}_aarch64.dmg" "Filepace_${version}_x64.dmg" "$win")
+installers=("${updates[@]}" "Filepace_${version}_universal.dmg")
 archive=Filepace.app.tar.gz
 public=$(cat packaging/update.pub)
 umask 077
@@ -27,7 +29,7 @@ mkdir "$bundle/updates"
 for name in "${installers[@]}"; do
     mv "$bundle/$name.sig" "$bundle/updates/"
 done
-python3 - "$version" "$temp" "$bundle/updates" "${installers[@]}" <<'PY'
+python3 - "$version" "$temp" "$bundle/updates" "${updates[@]}" <<'PY'
 import base64, json, pathlib, sys
 version, private, output, *installers = sys.argv[1:]
 release = f'https://github.com/zhaoguhong/filepace/releases/download/v{version}'

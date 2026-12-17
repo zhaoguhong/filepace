@@ -12,7 +12,7 @@ fi
 key=$1
 installer=$2
 name=${installer##*/}
-if [[ ! "$name" =~ ^Filepace_([0-9]+\.[0-9]+\.[0-9]+)_(aarch64\.dmg|x64\.dmg|x64-setup\.exe)$ ]]; then
+if [[ ! "$name" =~ ^Filepace_([0-9]+\.[0-9]+\.[0-9]+)_((aarch64|x64|universal)\.dmg|x64-setup\.exe)$ ]]; then
     echo "Expected a final native Filepace installer with a stable version" >&2
     exit 2
 fi
