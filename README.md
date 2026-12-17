@@ -11,14 +11,14 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 ## 安装与升级
 
-[**Filepace 0.20.2**](https://github.com/zhaoguhong/filepace/releases/tag/v0.20.2) 支持鼠标侧键前进和后退，改进了 Windows 覆盖安装和更新检查，修复了仅更改文件名大小写后无法撤销的问题。两端均使用 Rust 和 GPUI 构建，无需 WebView。
+[**Filepace 0.21.0**](https://github.com/zhaoguhong/filepace/releases/tag/v0.21.0) 支持在文件助手中核对文件夹统计和磁盘空间，新增云盘入口、DeepSeek 模型选择、ZCode 和自定义 ACP。两端均使用 Rust 和 GPUI 构建，无需 WebView。
 
 | 下载 | 大小 | 适用设备 |
 | --- | ---: | --- |
-| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_universal.dmg) | 33.0 MB | Apple 芯片和 Intel 处理器均可使用。不确定选哪个时，下载这个版本。 |
-| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | 15.4 MB | 适用于搭载 Apple 芯片的 Mac，例如 M 系列。 |
-| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64.dmg) | 16.5 MB | 适用于搭载 Intel 处理器的 Mac，需 macOS 12 或更高版本和支持 Metal 的显卡。 |
-| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | 9.5 MB | 适用于 64 位 Windows，需要 Direct3D 11。 |
+| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_universal.dmg) | 32.9 MB | Apple 芯片和 Intel 处理器均可使用。不确定选哪个时，下载这个版本。 |
+| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_aarch64.dmg) | 15.5 MB | 适用于搭载 Apple 芯片的 Mac，例如 M 系列。 |
+| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_x64.dmg) | 16.6 MB | 适用于搭载 Intel 处理器的 Mac，需 macOS 12 或更高版本和支持 Metal 的显卡。 |
+| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/Filepace_0.21.0_x64-setup.exe) | 9.6 MB | 适用于 64 位 Windows，需要 Direct3D 11。 |
 
 **Mac**　打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。想下载更小的安装包，可以在苹果菜单 →「关于本机」中查看芯片或处理器。Intel 版已通过 Rosetta 测试，尚未在 Intel Mac 上实测。应用内更新会按当前运行架构下载单独版。要保留通用版，请手动下载 macOS Universal。
 
@@ -26,7 +26,7 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 **从 0.20.0 或 0.20.1 升级**　打开「设置 → 更新与关于」，点击「检查更新」。如果遇到 GitHub 限流（403），请直接下载上表中的安装包，手动升级一次。从 0.20.2 起，Filepace 优先读取带签名的更新清单。开启启动检查后，下载和安装仍需确认。
 
-手动安装前，请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/SHA256SUMS.txt)，并等文件任务完成。Mac 上请先退出 Filepace。Windows 安装程序会请求正在运行的 Filepace 正常退出。若旧版开着多个窗口，请按 **Ctrl+Q** 保存工作区并退出，然后点「重试」。
+手动安装前，请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/download/v0.21.0/SHA256SUMS.txt)，并等文件任务完成。Mac 上请先退出 Filepace。Windows 安装程序会请求正在运行的 Filepace 正常退出。若旧版开着多个窗口，请按 **Ctrl+Q** 保存工作区并退出，然后点「重试」。
 
 <details>
 <summary>从 0.14.0 或候选版升级</summary>
@@ -37,7 +37,7 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 </details>
 
-## 0.20 系列有哪些变化
+## 文件整理与终端
 
 - **框选和整理文件**　从空白处拖动框选多个项目，右键选「用所选项目新建文件夹」，就能把它们一起移入新目录。要给单个文件改名，选中后稍等一下，再点文件名即可。
 - **[内置终端](docs/guide.md#终端)**　按 <kbd>Ctrl</kbd> + <kbd>&#96;</kbd> 在当前目录打开终端。每个标签页有独立会话，收起面板后命令继续运行。
