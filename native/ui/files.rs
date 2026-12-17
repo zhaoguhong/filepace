@@ -496,13 +496,15 @@ impl Files {
         let path = item.path.clone();
         let is_dir = item.navigable();
         let click_path = path.clone();
-        let tag_dots =
-            if !item.is_link && self.shared.borrow().profile.sidebar.visible("badges:tags") {
-                self.tag_cache.dots(&item.path, item.modified, p)
-            } else {
-                None
-            };
-        let full_name = item.path.display().to_string();
+        let tag_dots = if !item.is_link
+            && item.cloud.is_none()
+            && self.shared.borrow().profile.sidebar.visible("badges:tags")
+        {
+            self.tag_cache.dots(&item.path, item.modified, p)
+        } else {
+            None
+        };
+        let full_name = item.tooltip();
         let entries = self.browser.entries(side);
         let neighbors = [index.checked_sub(1), Some(index + 1)]
             .into_iter()
@@ -700,7 +702,26 @@ impl Files {
             .when_some(tag_dots, |el, dots| {
                 el.child(dots.when(grid, |el| el.absolute().top_1().right_1()))
             })
-            .when(item.is_link, |el| {
+            .when_some(item.cloud, |el, state| {
+                el.aria_description(state.label()).child(
+                    row()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .when(grid, |el| {
+                            el.absolute()
+                                .top_1()
+                                .left_1()
+                                .rounded_md()
+                                .bg(p.surface)
+                                .p_1()
+                        })
+                        .child(icon(state.icon(), 15., p.accent))
+                        .when(detailed && !self.browser.split, |el| {
+                            el.child(div().text_xs().text_color(p.muted).child(state.label()))
+                        }),
+                )
+            })
+            .when(item.is_link && item.cloud.is_none(), |el| {
                 el.child(
                     div()
                         .when(grid, |el| el.absolute().top_1().right_1())

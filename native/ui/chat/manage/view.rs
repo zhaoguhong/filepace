@@ -27,11 +27,16 @@ impl Files {
             let method = preferred(idx, prefs, found);
             let seen = found.iter().any(|a| a.method == method);
             let selected = idx == selected_product;
+            let title = if item.id == "custom-acp" && !prefs.custom_name.is_empty() {
+                format!("{} · ACP", prefs.custom_name)
+            } else {
+                item.label.to_string()
+            };
             let label = button(("assistant-item", idx), "", "", p)
-                .aria_label(item.label)
+                .aria_label(title.clone())
                 .h(px(28.))
                 .justify_start()
-                .child(div().flex_1().truncate().child(item.label))
+                .child(div().flex_1().truncate().child(title))
                 .when(!seen && !selected, |b| b.text_color(p.muted))
                 .child(if prefs.hidden.contains(item.id) {
                     icon("eye-off", 14., p.muted)
@@ -92,20 +97,62 @@ impl Files {
             .management
             .checks
             .get(provider.method)
-            .filter(|c| c.provider.executable == provider.executable)
-            .map_or(&[][..], |c| &c.models[..]);
+            .filter(|c| {
+                c.provider.executable == provider.executable && c.provider.args == provider.args
+            })
+            .map(|c| &c.models);
+        let value = edit.model.read(cx).value().to_string();
+        let title = models.map_or_else(|| assistant::model_label(&value), |m| m.label(&value));
+        let show_title = provider.external_tools() && !value.is_empty() && value != title;
         let mut field = row()
             .flex_shrink_0()
             .gap_2()
-            .child(div().text_xs().text_color(p.muted).child("模型"))
-            .child(
+            .child(div().text_xs().text_color(p.muted).child("模型"));
+        if show_title {
+            let tip = value.clone();
+            field = field.child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded_md()
+                    .bg(p.sidebar)
+                    .pl_2()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("chosen-model")
+                            .flex_1()
+                            .truncate()
+                            .child(title)
+                            .tooltip(move |w, cx| {
+                                gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            }),
+                    )
+                    .child(
+                        glyph("clear-model", "x", "清空并使用默认模型", p)
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                if let Some(editor) = &mut this.chat.management.editor {
+                                    editor
+                                        .model
+                                        .update(cx, |field, cx| field.set_value("", w, cx));
+                                    editor.effort.clear();
+                                    editor.choosing_model = false;
+                                    cx.notify();
+                                }
+                            }))
+                            .test_support(),
+                    ),
+            );
+        } else {
+            field = field.child(
                 div().flex_1().min_w_0().child(
                     Input::new(&edit.model)
                         .cleanable(true)
                         .aria_label("默认模型 ID"),
                 ),
             );
-        if !models.is_empty() {
+        }
+        if models.is_some_and(|m| !m.ids.is_empty()) {
             field = field.child(
                 button(
                     "assistant-models",
@@ -127,7 +174,9 @@ impl Files {
             );
         }
         let mut body = col().gap_1().flex_shrink_0().child(field);
-        if edit.choosing_model && !models.is_empty() {
+        if edit.choosing_model
+            && let Some(models) = models.filter(|m| !m.ids.is_empty())
+        {
             let mut menu = col()
                 .id("assistant-model-menu")
                 .flex_shrink_0()
@@ -136,9 +185,12 @@ impl Files {
                 .rounded_md()
                 .bg(p.sidebar);
             let current = edit.model.read(cx).value();
-            for (i, id) in models.iter().enumerate() {
+            for (i, id) in models.ids.iter().enumerate() {
                 let model = id.clone();
-                let selected = current.as_str() == id.as_str();
+                let selected =
+                    current.as_str() == id.as_str() || current.is_empty() && models.current == *id;
+                let provider_is_acp = provider.external_tools();
+                let title = models.label(id);
                 menu = menu.child(
                     button(
                         ("assistant-model", i),
@@ -146,12 +198,15 @@ impl Files {
                         "",
                         p,
                     )
-                    .child(div().flex_1().truncate().child(id.clone()))
-                    .aria_label(id.clone())
+                    .child(div().flex_1().truncate().child(title.clone()))
+                    .aria_label(title)
                     .aria_selected(selected)
                     .when(selected, |el| el.bg(p.selected).text_color(p.accent))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if let Some(editor) = &mut this.chat.management.editor {
+                            if provider_is_acp && editor.model.read(cx).value().as_str() != model {
+                                editor.effort.clear();
+                            }
                             editor
                                 .model
                                 .update(cx, |field, cx| field.set_value(model.clone(), w, cx));
@@ -209,6 +264,14 @@ impl Files {
             if let Some(check) = manager.checked(&a) {
                 if let Some(info) = &check.probe {
                     body = body.child(hint(info.clone()).text_color(p.accent));
+                }
+                if !check.models.current.is_empty() {
+                    let mut active =
+                        format!("当前模型 · {}", check.models.label(&check.models.current));
+                    if !check.models.current_effort.is_empty() {
+                        active.push_str(&format!(" · 推理 {}", check.models.current_effort));
+                    }
+                    body = body.child(hint(active));
                 }
                 if let Some(error) = &check.error {
                     body = body.child(hint(error.clone()).text_color(p.danger));
@@ -295,6 +358,8 @@ impl Files {
             manager.status(a)
         } else if prefs.paths.contains_key(method) {
             "路径不可用"
+        } else if id == "custom-acp" {
+            "待设置"
         } else {
             "未找到"
         };
@@ -385,10 +450,35 @@ impl Files {
         } else {
             method
         };
+        if id == "custom-acp" {
+            body = body
+                .child(hint(
+                    "仅连接你信任的 ACP 程序。参数会明文保存在本机，请勿填写密钥。".into(),
+                ))
+                .child(
+                    row()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(hint("名称".into()))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&edit.name)
+                                    .cleanable(true)
+                                    .aria_label("自定义 ACP 名称"),
+                            ),
+                        ),
+                );
+        }
         let path = provider
             .as_ref()
             .map(|a| a.executable.display().to_string())
-            .unwrap_or_else(|| format!("找不到 {command}，安装后请重新检测或选择程序。"));
+            .unwrap_or_else(|| {
+                if id == "custom-acp" {
+                    "选择支持 ACP 标准输入输出的可执行文件。".into()
+                } else {
+                    format!("找不到 {command}，安装后请重新检测或选择程序。")
+                }
+            });
         body = body
             .child(
                 row()
@@ -422,22 +512,91 @@ impl Files {
                         gpui::component::tooltip::Tooltip::new(path.clone()).build(w, cx)
                     }),
             );
+        if id == "custom-acp" {
+            body = body.child(
+                row()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(hint("参数".into()))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&edit.args)
+                                .cleanable(true)
+                                .aria_label("ACP 启动参数"),
+                        ),
+                    ),
+            );
+            if !edit.initial.path.is_empty() {
+                body = body.child(
+                    button("assistant-clear-custom", "x", "清空自定义配置", p).on_click(
+                        cx.listener(|this, _, w, cx| {
+                            if let Some(e) = &mut this.chat.management.editor {
+                                for input in [&e.name, &e.path, &e.args, &e.model] {
+                                    input.update(cx, |field, cx| field.set_value("", w, cx));
+                                }
+                                e.effort.clear();
+                                e.choosing_model = false;
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                );
+            }
+        } else if id == "zcode" {
+            body=body.child(hint("请先登录 ZCode，再配置可信的第三方适配器 zcode-acp-server。Filepace 仅使用 plan 模式。".into()));
+        } else if id == "deepseek" && provider.is_none() {
+            body=body.child(hint(if cfg!(windows) {
+                r"选择 dsh.cmd 或 dsh.exe，例如 npm-cache\_npx\…\node_modules\.bin\dsh.cmd。"
+            } else {"选择 dsh 可执行文件，例如 ~/.npm/_npx/…/node_modules/.bin/dsh 或 pnpm 全局目录中的 dsh。"}.into()));
+            if let Some(path) = manager
+                .cached_dsh
+                .as_ref()
+                .and_then(|p| p.to_str())
+                .map(str::to_owned)
+            {
+                let hint_path = path.clone();
+                body = body.child(
+                    button(
+                        "assistant-use-npx",
+                        "folder-open",
+                        "填入检测到的 npx 路径",
+                        p,
+                    )
+                    .tooltip(move |w, cx| {
+                        gpui::component::tooltip::Tooltip::new(hint_path.clone()).build(w, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        if let Some(e) = &mut this.chat.management.editor {
+                            e.path
+                                .update(cx, |field, cx| field.set_value(path.clone(), w, cx));
+                        }
+                    }))
+                    .test_support(),
+                );
+            }
+        }
         if let Some(a) = &provider {
             if a.supports_model() {
                 body = body.child(self.assistant_model(edit, a, cx));
             }
-            if !a.efforts().is_empty() {
+            let mut levels: Vec<&str> = a.efforts().to_vec();
+            if a.external_tools()
+                && let Some(check) = manager.checks.get(a.method).filter(|check| {
+                    check.provider.executable == a.executable && check.provider.args == a.args
+                })
+            {
+                levels.extend(check.models.efforts.iter().map(String::as_str));
+            }
+            if !levels.is_empty() || !edit.effort.is_empty() {
                 let mut modes = row()
                     .gap_1()
                     .flex_shrink_0()
                     .flex_wrap()
                     .child(hint("推理强度".into()));
-                for (i, level) in std::iter::once("")
-                    .chain(a.efforts().iter().copied())
-                    .enumerate()
-                {
+                for (i, level) in std::iter::once("").chain(levels).enumerate() {
                     let label = match level {
                         "" => "默认",
+                        "off" => "关闭",
                         "low" => "低",
                         "medium" => "中",
                         "high" => "高",
@@ -445,6 +604,7 @@ impl Files {
                         "max" => "最高",
                         other => other,
                     };
+                    let value = level.to_owned();
                     modes = modes.child(
                         active(
                             level == edit.effort,
@@ -452,7 +612,7 @@ impl Files {
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(e) = &mut this.chat.management.editor {
-                                e.effort = level.to_owned();
+                                e.effort = value.clone();
                                 e.error = None;
                                 this.chat.management.confirm = None;
                                 cx.notify();
@@ -462,6 +622,16 @@ impl Files {
                     );
                 }
                 body = body.child(modes);
+            }
+            if a.external_tools() && (pending || manager.checked(a).is_none()) {
+                body = body.child(hint(
+                    if !edit.initial.model.is_empty() || !edit.model.read(cx).value().is_empty() {
+                        "切换模型后，应用并检查连接可刷新支持的推理强度。"
+                    } else {
+                        "点「检查连接」可读取默认模型和支持的推理强度。"
+                    }
+                    .into(),
+                ));
             }
         }
         if let Some(error) = edit.error.as_ref().or(desktop.flush_error.as_ref()) {
@@ -500,18 +670,29 @@ impl Files {
             row()
                 .gap_1()
                 .flex_shrink_0()
-                .child(hint(format!("在终端运行 {} 完成登录", product.login)))
+                .when(!matches!(id, "custom-acp" | "zcode"), |row| {
+                    row.child(hint(format!("在终端运行 {} 完成登录", product.login)))
+                })
                 .child(
-                    button("assistant-help", "external-link", "安装说明", p)
-                        .text_color(p.accent)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(error) = open::that_detached(product.help)
-                                && let Some(e) = &mut this.chat.management.editor
-                            {
-                                e.error = Some(format!("无法打开安装说明。{error}"));
-                                cx.notify();
-                            }
-                        })),
+                    button(
+                        "assistant-help",
+                        "external-link",
+                        if id == "custom-acp" {
+                            "ACP 协议说明"
+                        } else {
+                            "安装说明"
+                        },
+                        p,
+                    )
+                    .text_color(p.accent)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(error) = open::that_detached(product.help)
+                            && let Some(e) = &mut this.chat.management.editor
+                        {
+                            e.error = Some(format!("无法打开安装说明。{error}"));
+                            cx.notify();
+                        }
+                    })),
                 ),
         );
         if manager.testing.is_some() || (provider.is_some() && !pending && !scanning) {

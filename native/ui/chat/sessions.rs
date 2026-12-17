@@ -4,11 +4,11 @@ use super::*;
 use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Connection(&'static str, PathBuf);
+pub(super) struct Connection(&'static str, PathBuf, Vec<String>);
 
 impl From<&Provider> for Connection {
     fn from(p: &Provider) -> Self {
-        Self(p.method, p.executable.clone())
+        Self(p.method, p.executable.clone(), p.args.clone())
     }
 }
 
@@ -232,13 +232,26 @@ impl Files {
         self.chat.scanning = true;
         self.chat.scan_id = self.chat.scan_id.wrapping_add(1);
         let id = self.chat.scan_id;
-        let lookup = cx
-            .background_executor()
-            .spawn(async move { assistant::discover_with(&prefs.paths) });
+        let settings = matches!(self.panel, Panel::Settings(SettingsPage::Assistants));
+        let lookup = cx.background_executor().spawn(async move {
+            let mut all = assistant::discover_with(&prefs.paths);
+            if let Some(path) = prefs.paths.get("custom-acp")
+                && let Ok(provider) = Provider::custom(&prefs.custom_name, path, &prefs.custom_args)
+            {
+                all.push(provider);
+            }
+            let cached = if settings && !all.iter().any(|p| p.id == "deepseek") {
+                assistant::npx_deepseek()
+            } else {
+                None
+            };
+            (all, cached)
+        });
         cx.spawn(async move |this, cx| {
-            let all = lookup.await;
+            let (all, cached) = lookup.await;
             let _ = this.update(cx, |this, cx| {
                 if this.chat.scan_id == id {
+                    this.chat.management.cached_dsh = cached;
                     this.chat.finish_scan(all);
                     cx.notify();
                 }
@@ -266,7 +279,7 @@ impl Files {
         let mut second = first.clone();
         second.id = "other";
         second.method = "other";
-        second.label = "独立助手";
+        second.label = "独立助手".into();
         // Invalidate a stale discovery result even if a Settings job finished first.
         c.sessions = Default::default();
         c.finish_scan(vec![]);

@@ -18,12 +18,14 @@ use std::{
 };
 use walkdir::WalkDir;
 
+#[cfg_attr(feature = "ui-smoke", derive(Clone))]
 #[derive(Debug)]
 pub struct Entry {
     pub path: PathBuf,
     pub name: String,
     pub is_dir: bool,
     pub is_link: bool,
+    pub cloud: Option<crate::cloud::State>,
     pub size: u64,
     pub modified: u64,
     pub hidden: bool,
@@ -31,14 +33,15 @@ pub struct Entry {
 }
 
 impl Entry {
-    fn read(path: PathBuf, meta: &fs::Metadata) -> Self {
+    pub(crate) fn read(path: PathBuf, meta: &fs::Metadata) -> Self {
         let name = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
         let is_link = is_link(meta);
-        let is_dir = if is_link {
+        let cloud = crate::cloud::state(&path, meta);
+        let is_dir = if is_link && cloud.is_none() {
             path.is_dir()
         } else {
             meta.is_dir()
@@ -49,6 +52,7 @@ impl Entry {
             name,
             path,
             is_link,
+            cloud,
             is_dir,
             size: if is_dir { 0 } else { meta.len() },
             modified: meta
@@ -57,6 +61,15 @@ impl Entry {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |t| t.as_secs()),
         }
+    }
+
+    pub fn tooltip(&self) -> String {
+        let mut tip = self.path.display().to_string();
+        if let Some(state) = self.cloud {
+            tip.push('\n');
+            tip.push_str(state.label());
+        }
+        tip
     }
 
     pub fn package(&self) -> bool {

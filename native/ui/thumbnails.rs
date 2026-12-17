@@ -370,13 +370,14 @@ impl Files {
             ArtSize::Grid(size) => size.art(),
             ArtSize::Inspector(width) => (INSPECTOR, width, width * 0.72),
         };
-        let picture = if item.is_link || (kind == Kind::Folder && p.themed_folders) {
-            None
-        } else {
-            let result = self.thumbnails.borrow_mut().request(item, bounds, kind);
-            self.load_thumbnail(cx);
-            result
-        };
+        let picture =
+            if item.cloud.is_some() || item.is_link || (kind == Kind::Folder && p.themed_folders) {
+                None
+            } else {
+                let result = self.thumbnails.borrow_mut().request(item, bounds, kind);
+                self.load_thumbnail(cx);
+                result
+            };
         Self::paint_art(&item.path, kind, picture, (bounds, w, h), p)
     }
 

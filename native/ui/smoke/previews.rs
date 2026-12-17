@@ -204,13 +204,9 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
                 });
                 capture(file, w, cx);
             }
-            view.update(cx, |this, cx| {
-                if let Panel::Analysis(report, _) = &this.panel {
-                    let snapshot = report.clone();
-                    this.chat_analysis(&snapshot, w, cx);
-                }
-                assert!(this.chat.visible && !this.chat.busy());
-            });
+            draw(w, cx);
+            w.click("ask-analysis", cx);
+            assert!(view.read(cx).chat.visible && !view.read(cx).chat.busy());
             capture("assistant-analysis.png", w, cx);
             w.click("open-biggest", cx);
             assert!(matches!(

@@ -130,7 +130,7 @@ async fn wait_for_layout(
     handle: AnyWindowHandle,
     cx: &mut gpui::AsyncApp,
     view: &Entity<Files>,
-    ready: impl Fn(&Files) -> bool,
+    mut ready: impl FnMut(&Files) -> bool,
     condition: &str,
 ) {
     for _ in 0..400 {
@@ -174,18 +174,40 @@ pub(super) async fn check(
         })
         .unwrap();
     wait_for!(cx, view, |v| !v.browser.tab(0).loading);
-    // On an occluded CI desktop, no platform frame is guaranteed between
-    // completion of enumeration and the first thumbnail request.
-    handle.update(cx, |_, w, cx| draw(w, cx)).unwrap();
-    wait_for!(cx, view, |v| !v.browser.tab(0).loading
-        && available(v, PHOTO, TILE, true)
-        && available(v, PDF, TILE, true)
-        && available(v, "蓝调.svg", TILE, true)
-        && available(v, "湖岸.jpg", TILE, true));
+    // Directory refreshes replace entry identities. Keep driving layout
+    // until all the thumbnails belong to the same, current set of rows.
+    let common = |v: &Files| {
+        !v.browser.tab(0).loading
+            && [PHOTO, PDF, "蓝调.svg", "湖岸.jpg"]
+                .iter()
+                .all(|name| available(v, name, TILE, true))
+    };
     #[cfg(target_os = "macos")]
-    wait_for!(cx, view, |v| available(v, BUNDLE, TILE, false)
-        && available(v, "山景.heic", TILE, true)
-        && v.thumbnails.borrow().idle());
+    let mut previous = None;
+    wait_for_layout(
+        handle,
+        cx,
+        view,
+        |v| {
+            let ready = common(v);
+            #[cfg(target_os = "macos")]
+            {
+                let icon = available(v, BUNDLE, TILE, false);
+                let heic = available(v, "山景.heic", TILE, true);
+                let idle = v.thumbnails.borrow().idle();
+                let current = (ready, icon, heic, idle);
+                if previous != Some(current) {
+                    eprintln!("Grid previews: common={ready} app={icon} heic={heic} idle={idle}");
+                    previous = Some(current);
+                }
+                ready && icon && heic && idle
+            }
+            #[cfg(not(target_os = "macos"))]
+            ready
+        },
+        "initial grid thumbnails",
+    )
+    .await;
     handle
         .update(cx, |_, w, cx| {
             select(view, w, cx, PHOTO);

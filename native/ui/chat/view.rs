@@ -16,7 +16,7 @@ impl Files {
             let mut caption = if a.model.is_empty() {
                 "默认模型".to_string()
             } else {
-                a.model.clone()
+                assistant::model_label(&a.model)
             };
             if !a.effort.is_empty() {
                 caption.push_str(&format!(" · {}", a.effort));
@@ -29,13 +29,16 @@ impl Files {
             } else {
                 "选择助手"
             },
-            |a| a.label,
+            |a| a.label.as_str(),
         );
         bar = bar.child(
             row()
                 .gap_1()
                 .child(
-                    button("providers", "terminal", label, p)
+                    button("providers", "terminal", "", p)
+                        .aria_label(label.to_owned())
+                        .max_w(px(174.))
+                        .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
                         .text_color(p.accent)
                         .bg(p.sidebar)
                         .child(icon(
@@ -83,12 +86,13 @@ impl Files {
                         } else {
                             "terminal"
                         },
-                        a.label,
+                        "",
                         p,
                     )
+                    .aria_label(a.label.clone())
                     .justify_start()
                     .when(chat.active == i, |el| el.bg(p.selected))
-                    .child(div().flex_1())
+                    .child(div().flex_1().min_w_0().truncate().child(a.label.clone()))
                     .child(
                         div()
                             .text_xs()
@@ -202,9 +206,7 @@ impl Files {
             [Idea::Search, Idea::Organize, Idea::Explain, Idea::Rename]
         };
         for (i, idea) in tasks.into_iter().enumerate() {
-            if matches!(idea, Idea::Rename) && total < 2
-                || matches!(idea, Idea::Organize) && total == 1
-            {
+            if matches!(idea, Idea::Rename) && total < 2 {
                 continue;
             }
             let (key, label, _) = idea.detail();
@@ -222,6 +224,62 @@ impl Files {
             );
         }
         body
+    }
+
+    fn local_tools(&self, cx: &Context<Self>) -> Div {
+        let p = colors(cx);
+        let path = &self.browser.tab(self.browser.active_pane).path;
+        let action = |id, glyph, label, command: Action| {
+            button(id, glyph, label, p)
+                .bg(p.sidebar)
+                .justify_start()
+                .flex_1()
+                .on_click(cx.listener(move |this, _, w, cx| this.act(command.clone(), w, cx)))
+                .test_support()
+        };
+        let mut tools = col()
+            .flex_shrink_0()
+            .gap_1()
+            .text_xs()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("本机工具 · 当前目录"),
+            )
+            .child(
+                row()
+                    .gap_1()
+                    .child(action("chat-usage", "chart-pie", "目录分析", Action::Usage))
+                    .child(action(
+                        "chat-map",
+                        "panels-top-left",
+                        "矩形树图",
+                        Action::Analyze(path.clone(), analysis::Section::Treemap),
+                    )),
+            )
+            .child(
+                row()
+                    .gap_1()
+                    .child(action(
+                        "chat-diagnosis",
+                        "hard-drive",
+                        "智能诊断",
+                        Action::Analyze(path.clone(), analysis::Section::Diagnosis),
+                    ))
+                    .child(action(
+                        "chat-duplicates",
+                        "copy",
+                        "查找重复文件",
+                        Action::Duplicates,
+                    )),
+            );
+        if self.chat.turns.is_empty() {
+            tools = tools.child(div().line_height(px(18.)).text_color(p.muted)
+                .child("想清理磁盘？打开「智能诊断」，再将摘要交给助手。查重会在本机读取文件并核对内容。"))
+                .child(div().mt_1().line_height(px(18.)).text_color(p.muted)
+                    .child("助手可解释清单、建议分组和改名。Filepace 不自动发送文件正文，也不会按回答改动文件。"));
+        }
+        tools
     }
 
     fn feed(&self, cx: &Context<Self>) -> Div {
@@ -270,7 +328,10 @@ impl Files {
                     })
                     .child(t.question.clone()),
             );
-            let caption = chat.providers.get(chat.active).map_or("助手", |p| p.label);
+            let caption = chat
+                .providers
+                .get(chat.active)
+                .map_or_else(|| "助手".to_owned(), |p| p.label.clone());
             let heading = row()
                 .gap_1()
                 .child(icon("sparkles", 15., p.accent))
@@ -310,6 +371,9 @@ impl Files {
                         el.child(div().text_color(p.danger).child(e))
                     }),
             );
+        }
+        if !chat.busy() && chat.report.is_none() {
+            feed = feed.child(self.local_tools(cx));
         }
         feed
     }
@@ -364,6 +428,7 @@ impl Files {
                         .children(
                             a.lines
                                 .iter()
+                                .chain(a.summary())
                                 .map(|line| div().truncate().flex_shrink_0().child(line.clone())),
                         ),
                 );
@@ -452,11 +517,20 @@ impl Files {
                 }))
                 .test_support()
         } else {
-            button("send-chat", "arrow-up", "发送", p)
-                .bg(p.selected)
-                .text_color(p.accent)
-                .on_click(cx.listener(|this, _, w, cx| this.send_chat(w, cx)))
-                .test_support()
+            let review = chat
+                .attachment
+                .as_ref()
+                .is_some_and(Attachment::needs_review);
+            button(
+                "send-chat",
+                if review { "eye" } else { "arrow-up" },
+                if review { "核对" } else { "发送" },
+                p,
+            )
+            .bg(p.selected)
+            .text_color(p.accent)
+            .on_click(cx.listener(|this, _, w, cx| this.send_chat(w, cx)))
+            .test_support()
         };
         let external = chat
             .providers
@@ -487,15 +561,13 @@ impl Files {
                             .flex_1()
                             .text_xs()
                             .child(
-                                button("chat-disclosure", "eye", &chat.disclosure(), p)
+                                button("chat-disclosure", "eye", &self.disclosure(), p)
                                     .text_color(p.accent)
                                     .justify_start()
                                     .px_0()
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        this.panel = Panel::ChatScope;
-                                        this.focus.focus(w, cx);
-                                        cx.notify();
-                                    }))
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.show_scope(false, w, cx)),
+                                    )
                                     .test_support(),
                             )
                             .child(div().text_color(p.muted).child(if external {

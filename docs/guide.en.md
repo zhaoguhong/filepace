@@ -90,7 +90,11 @@ Personal Favorites and custom groups appear above Locations (位置) and Tags. B
 
 On macOS, Locations shows the startup disk and other mounted volumes listed in Finder’s sidebar. Click the computer name to browse mount points in the current pane. Network opens Finder’s network browser. Same-name volumes show their mount paths. Hover for the full path. Click the eject icon beside an eligible volume to request a safe eject. Windows lists logical drives. Paths already shown as bookmarks appear only once.
 
-The thin bar under a drive shows how much of its capacity is in use. Hover over the drive for the used space, percentage, available space and total capacity. Drives with unknown capacity appear without a bar.
+On macOS, open iCloud Drive (iCloud 云盘) under Locations. Filepace also lists available providers under the system CloudStorage directory. On Windows, it looks for personal and work OneDrive folders and iCloudDrive under the user profile. Check Favorites first if you have already pinned the same folder.
+
+A cloud marks an online-only item. A down arrow on the cloud means macOS reports an active download. Hover for details. Filepace skips automatic thumbnails and text excerpts for these items. Download the file in Finder or Explorer, then refresh the list to preview it locally.
+
+The thin bar under a drive shows how much of its capacity is in use. Hover over the drive for the used space, percentage, available space and total capacity. Drives with unknown capacity appear without a bar. Right-click a drive to open Directory Analysis (目录分析) or Smart Diagnosis (智能诊断) for that drive. Both panes keep their locations and selections.
 
 ### Custom groups
 
@@ -148,10 +152,34 @@ Ctrl+C interrupts a command. Copy and paste with Command+C and Command+V on macO
 
 Press **Command+J / Ctrl+J** to open the file assistant. In Settings → AI assistant (设置 → AI 助手), set a default assistant, hide tools, specify an executable or choose a model and reasoning effort. Install the CLI and sign in there first. Model and effort options depend on the connected tool.
 
-Filepace looks for Codex, Claude Code, OpenCode, Gemini CLI, Qwen Code, Kimi CLI, DeepSeek Harness, CodeBuddy Code, Qoder, Qoder CN, Cursor Agent and GitHub Copilot CLI. Codex and Claude Code prefer their native connections and can use installed ACP adapters. The others require an ACP-compatible version.
+### Review disk space
+
+Right-click the drive and choose 智能诊断. For the current folder, use 目录分析 or 矩形树图 in the assistant pane. Filepace scans locally. Choose 交给文件助手 to draft a question with the report. Review the counts, logical sizes, skipped items and free space under 发送范围. Select 附上最多 5 个子目录名 to include up to five subfolder names. Confirm before sending.
+
+查找重复文件 reads candidate files locally. The AI 分析 action on the results page prepares a summary without attaching file contents.
+
+### Choose what to send
+
+当前列表 and 已选项目 include up to the first 20 items. Use `@` to reference individual items. Lists show names, types and file sizes. Choose optional details under 发送范围.
+
+- 修改时间 adds modification times. 磁盘空间 adds total and available space on the volume. For individual references, Filepace uses the first item's parent folder.
+- 仅统计一层 counts direct files and subfolders in each listed folder and sums just the direct files. 递归统计 includes all levels. Both add totals without child names.
+- 整个目录摘要 covers the entire current directory, including hidden, unselected and filtered items, even if the list contains only 20 rows. Skipped items are counted separately. On macOS, scans skip other volumes. A startup disk scan also skips `/Volumes` and `/System/Volumes` to avoid counting the Data volume twice.
+- Use 读取拖入项属性 to add properties to dropped references. Choose 返回编辑 to edit again. For enriched lists and reports, choose 核对, then 确认发送. Refresh the attachment if the location, selection or list changes.
+
+### Connect an assistant
+
+Filepace looks for Codex, Claude Code, OpenCode, Gemini CLI, Qwen Code, Kimi CLI, DeepSeek Harness, CodeBuddy Code, Qoder, Qoder CN, Cursor Agent, GitHub Copilot CLI and ZCode. Codex and Claude Code prefer their native connections and can use installed ACP adapters. The others require an ACP-compatible version.
 
 - Rescan (重新检测) only looks for programs. Check connection (检查连接) starts the selected tool without sending a prompt. Pick a model if the tool supplies a list, or enter its ID. After confirmation, Test reply (测试回复) sends a fixed message without attachments or history and may use account quota.
-- Type `@` to reference an item in the current list, or drag files into the pane. Review the question, attachments and history under 发送范围. Press Enter to send or Shift+Enter for a new line. You can stop generation, copy replies or regenerate the last answer.
+- **DeepSeek Harness** connects through `dsh --profile acp`. Choose 检查连接, then 选择 next to the model. Choose the provider and model and use the reasoning levels advertised for the session. Apply the change and check again to refresh them. If a saved model is unavailable, choose another or clear the model and restore default effort. Enter only the full path to `dsh` or `dsh.cmd` on Windows. Filepace checks global pnpm directories. If it finds only a cached npx installation, review the suggested path before using it.
+- **ZCode** requires a signed-in ZCode installation and a separately installed third-party [zcode-acp-server](https://github.com/william0wang/zcode-acp) adapter. Select the adapter executable. Filepace requests `plan` mode and stops if the session does not confirm it.
+- **Custom ACP** (自定义 ACP) stores one name, executable path and argument list. Use a trusted ACP program that supports standard input and output. Separate arguments with spaces, as in `--profile acp`. Use a JSON array for arguments containing spaces, as in `["--name","my agent"]`. Names and arguments are saved locally in plain text. Keep credentials out of these fields.
+
+### Search and organize
+
+Press Enter to send or review the draft and Shift+Enter for a new line. You can stop generation, copy replies or regenerate the last answer.
+
 - Use 智能搜索 to describe files, such as “videos larger than 100 MiB modified last month”. Choose 查看搜索条件 to review or edit the filters before searching.
 - Select 2–10,000 items in one folder and choose 批量改名. The assistant receives names and attributes for up to the first 20 items. Filepace previews numbering, find-and-replace or prefix and suffix rules locally for the entire selection. Keep the selection and order unchanged, then review and confirm the rename.
 - 整理文件分组 includes modification dates when available and groups only the items shared. With a selection attached, select a group or choose 移到… to pick a destination and confirm the move. Directory analysis, duplicate results, folder comparisons and ZIP previews can also prepare a summary and question for review before sending.

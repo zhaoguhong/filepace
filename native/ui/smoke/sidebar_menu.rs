@@ -339,3 +339,49 @@ pub(super) fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui
         })
         .unwrap();
 }
+
+pub(super) async fn disk(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui::AsyncApp) {
+    use crate::favorites::{Location, VolumeSpace};
+    let (root, path, selection) = view.update(cx, |v, cx| {
+        let mut app = v.shared.borrow_mut();
+        let root = app.dir.join("临时磁盘");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("example.txt"), b"disk").unwrap();
+        app.system.locations.insert(
+            0,
+            Location::Volume {
+                folder: profile::Favorite {
+                    path: root.clone(),
+                    name: "临时磁盘".into(),
+                },
+                space: VolumeSpace::new(2048, 512),
+                #[cfg(target_os = "macos")]
+                target: None,
+            },
+        );
+        cx.notify();
+        (
+            root,
+            v.browser.tab(0).path.clone(),
+            v.browser.tab(0).selected.clone(),
+        )
+    });
+    popup(
+        handle,
+        cx,
+        format!("sidebar-link-locations:{}", root.display()),
+        |w, cx| {
+            capture("assistant-disk-menu.png", w, cx);
+            click(w, 5, cx);
+        },
+    );
+    wait_for!(cx, view, |v| !matches!(v.panel, Panel::Loading(..)));
+    handle.update(cx,|_,w,cx| {
+        let v = view.read(cx);
+        assert!(matches!(&v.panel,Panel::Analysis(report,analysis::Section::Children) if report.bytes==4 && report.root==root));
+        assert_eq!(v.browser.tab(0).path,path);
+        assert_eq!(v.browser.tab(0).selected,selection);
+        key("escape",w,cx);
+        view.update(cx,|v,cx|{v.shared.borrow_mut().system.locations.remove(0);cx.notify();});
+    }).unwrap();
+}

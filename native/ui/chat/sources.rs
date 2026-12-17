@@ -24,17 +24,6 @@ fn reference_candidates<'a>(browser: &'a Browser, query: &str) -> impl Iterator<
         .take(6)
 }
 
-pub(super) fn entry_line(e: &Entry) -> String {
-    let kind = if e.is_link {
-        "链接".into()
-    } else if e.is_dir {
-        "文件夹".into()
-    } else {
-        display_size(e.size)
-    };
-    format!("{}  ·  {kind}", json!(e.name))
-}
-
 impl Attachment {
     pub(super) fn matches(&self, b: &Browser) -> bool {
         let Some(dir) = &self.directory else {
@@ -49,7 +38,11 @@ impl Attachment {
         let tab = b.tab(self.side);
         !tab.loading
             && !tab.unavailable
-            && Self::snapshot(b, self.selected, self.include_date).as_ref() == Some(self)
+            && Self::snapshot(b, self.selected, self.include_date).is_some_and(|now| {
+                now.items == self.items
+                    && now.label == self.label
+                    && now.selection == self.selection
+            })
     }
 }
 
@@ -196,7 +189,7 @@ impl Files {
         let Some(e) = reference_candidates(&self.browser, q).nth(index) else {
             return;
         };
-        let line = entry_line(e);
+        let line = Source::entry(e);
         let text = self.chat.input.read(cx).value();
         let prefix = if mention_query(&text) == Some(q) {
             text.rsplit_once('@').unwrap().0
@@ -210,7 +203,7 @@ impl Files {
 
     fn add_references(
         &mut self,
-        lines: Vec<String>,
+        lines: Vec<Source>,
         total: usize,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -233,7 +226,9 @@ impl Files {
             c.notice = Some("单次最多引用 20 项。".into());
             return false;
         }
-        a.lines.extend(lines.into_iter().take(available));
+        a.items.extend(lines.into_iter().take(available));
+        a.details = Details::default();
+        a.refresh_lines();
         a.label = format!("文件引用 · {} 项", a.lines.len());
         c.notice = (total > available).then(|| format!("本次只添加前 {available} 项。"));
         c.mention = None;
@@ -261,13 +256,7 @@ impl Files {
                 let lines = items
                     .iter()
                     .take(20)
-                    .map(|(path, folder)| {
-                        format!(
-                            "{}  ·  {}",
-                            json!(name(path)),
-                            if *folder { "文件夹" } else { "文件" }
-                        )
-                    })
+                    .filter_map(|(path, folder)| Source::dropped(path, Some(*folder)))
                     .collect();
                 this.add_references(lines, items.len(), w, cx);
             }))
@@ -277,8 +266,7 @@ impl Files {
                     .paths()
                     .iter()
                     .take(20)
-                    .filter_map(|p| p.file_name())
-                    .map(|n| json!(n.to_string_lossy()).to_string())
+                    .filter_map(|p| Source::dropped(p, None))
                     .collect();
                 this.add_references(lines, external.paths().len(), w, cx);
             }))

@@ -5,6 +5,7 @@ extern crate gpui_kit as gpui;
 mod assistant;
 mod browser;
 mod clipboard;
+mod cloud;
 mod favorites;
 mod file_kind;
 mod preview;

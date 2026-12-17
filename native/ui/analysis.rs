@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::panels::button;
 use crate::usage::Report;
-use gpui::{Div, FontWeight, relative};
+use gpui::{Div, FontWeight, TestSupportExt, relative};
 mod layout;
 mod map;
 
@@ -32,6 +32,20 @@ fn delta(now: u64, then: u64, format: impl Fn(u64) -> String) -> String {
 }
 
 impl Files {
+    pub(super) fn analyze_folder(
+        &mut self,
+        path: PathBuf,
+        section: Section,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_cancellable(
+            "正在统计目录…",
+            cx,
+            move |cancel| crate::usage::scan(&path, cancel),
+            move |usage| Panel::Analysis(Box::new(usage), section),
+        );
+    }
+
     pub(super) fn locate_result(&mut self, path: &Path, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(w, cx);
         let side = self.browser.active_pane;
@@ -102,7 +116,15 @@ impl Files {
                 .child(format!(
                     "{} 个文件   ·   跳过 {} 项",
                     report.files, report.skipped
-                )),
+                ))
+                .child(div().flex_1())
+                .child(
+                    button("ask-analysis", "sparkles", "交给文件助手", p)
+                        .bg(p.selected)
+                        .text_color(p.accent)
+                        .on_click(cx.listener(|this, _, w, cx| this.chat_analysis(w, cx)))
+                        .test_support(),
+                ),
         );
         if let Some((capacity, free)) = report.disk {
             top = top.child(
@@ -284,28 +306,10 @@ impl Files {
 fn diagnosis(report: &Report, cx: &Context<Files>) -> Div {
     let p = colors(cx);
     let mut body = col().gap_2().child(
-        row()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child("本机按文件信息分组。占比 ≥ 25% 为高优先级，≥ 5% 为中优先级。"),
-            )
-            .child(
-                button("ask-analysis", "sparkles", "用 AI 继续分析", p)
-                    .bg(p.selected)
-                    .text_color(p.accent)
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        if let Panel::Analysis(report, _) = &this.panel {
-                            let mut snapshot = report.clone();
-                            snapshot.previous = None;
-                            snapshot.warning = None;
-                            this.chat_analysis(&snapshot, w, cx);
-                        }
-                    })),
-            ),
+        div()
+            .text_xs()
+            .text_color(p.muted)
+            .child("本机按文件信息分组。占比 ≥ 25% 为高优先级，≥ 5% 为中优先级。"),
     );
     if let Some((total, free)) = report.disk
         && total > 0

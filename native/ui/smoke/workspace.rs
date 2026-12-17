@@ -71,12 +71,36 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
                         },
                     }];
                 }
+                let cloud = app.dir.join("Cloud");
+                std::fs::create_dir_all(&cloud).unwrap();
+                app.system.locations.insert(
+                    0,
+                    Location::Cloud(profile::Favorite {
+                        name: if cfg!(windows) {
+                            "OneDrive"
+                        } else {
+                            "iCloud 云盘"
+                        }
+                        .into(),
+                        path: cloud,
+                    }),
+                );
                 assert!(!app.profile.sidebar.visible("tools"));
             });
             capture("files.png", window, cx);
+            view.update(cx, |v, cx| {
+                v.browser.demo_cloud(true);
+                cx.notify();
+            });
+            capture("assistant-cloud.png", window, cx);
+            view.update(cx, |v, cx| {
+                v.browser.demo_cloud(false);
+                cx.notify();
+            });
         })
         .unwrap();
     super::appearance::check(handle, view, cx).await;
+    sidebar_menu::disk(handle, view, cx).await;
     sidebar_menu::check(handle, view, cx);
     // The menu checks close a tab and start a new directory read. The old
     // rows can still be on screen, but they cannot be sent to an assistant.
@@ -155,6 +179,26 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             window.click(("assistant-model", 1usize), cx);
             window.click(("assistant-effort", 2usize), cx);
             window.click("assistant-reset", cx);
+            view.update(cx, |v, cx| v.demo_model_list(window, cx));
+            draw(window, cx);
+            window.click("assistant-models", cx);
+            capture("assistant-deepseek.png", window, cx);
+            window.click(("assistant-model", 1usize), cx);
+            window.click(("assistant-effort", 1usize), cx);
+            view.read(cx).demo_model_chosen(cx);
+            capture("assistant-deepseek-chosen.png", window, cx);
+            window.click("assistant-reset", cx);
+            for (id, shot) in [
+                ("zcode", "assistant-zcode.png"),
+                ("custom-acp", "assistant-custom.png"),
+            ] {
+                let i = crate::assistant::CATALOG
+                    .iter()
+                    .position(|p| p.id == id)
+                    .unwrap();
+                window.click(("assistant-item", i), cx);
+                capture(shot, window, cx);
+            }
             window.click("settings-general", cx);
             window.click("label-thumbnails", cx);
             assert!(
@@ -316,6 +360,47 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             assert!(view.read(cx).chat.has_focus(window, cx));
             key("delete", window, cx);
             assert!(matches!(view.read(cx).panel, Panel::None));
+            window.click("chat-map", cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| !matches!(v.panel, Panel::Loading(..)));
+    handle
+        .update(cx, |_, window, cx| {
+            assert!(matches!(
+                view.read(cx).panel,
+                Panel::Analysis(_, analysis::Section::Treemap)
+            ));
+            key("escape", window, cx);
+            view.update(cx, |this, cx| this.demo_question(window, cx));
+            draw(window, cx);
+            window.click("chat-disclosure", cx);
+            window.click("modified", cx);
+        })
+        .unwrap();
+    for id in ["direct", "recursive", "volume", "analysis"] {
+        handle
+            .update(cx, |_, window, cx| {
+                draw(window, cx);
+                window.click(id, cx);
+            })
+            .unwrap();
+        wait_for!(cx, view, |v| !matches!(v.panel, Panel::Loading(..)));
+        assert!(view.read_with(cx, |v, _| matches!(v.panel, Panel::ChatScope { .. })));
+    }
+    handle
+        .update(cx, |_, window, cx| {
+            draw(window, cx);
+            window.click("folder-names", cx);
+            capture("assistant-metadata.png", window, cx);
+            window.click("back-chat", cx);
+            assert!(!view.read(cx).chat.busy());
+            draw(window, cx);
+            window.click("send-chat", cx);
+            assert!(matches!(view.read(cx).panel, Panel::ChatScope { .. }));
+            assert!(!view.read(cx).chat.busy());
+            draw(window, cx);
+            window.click("scope-send", cx);
+            view.update(cx, |v, cx| v.demo_enriched_sent(window, cx));
             view.update(cx, |this, cx| this.demo_question(window, cx));
             draw(window, cx);
             key("enter", window, cx);
@@ -331,7 +416,7 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             view.update(cx, |this, cx| this.demo_answer(window, cx));
             capture("assistant-reply.png", window, cx);
             window.click("chat-disclosure", cx);
-            assert!(matches!(view.read(cx).panel, Panel::ChatScope));
+            assert!(matches!(view.read(cx).panel, Panel::ChatScope { .. }));
             capture("assistant-history.png", window, cx);
             view.read(cx).demo_disclosure(true);
             window.click("include-history", cx);

@@ -15,7 +15,10 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
     if mask == 0 {
         return Err("无法读取系统驱动器".into());
     }
-    let mut rows = Vec::new();
+    let mut rows: Vec<_> = crate::cloud::locations()
+        .into_iter()
+        .map(Location::Cloud)
+        .collect();
     for i in 0..26 {
         if mask & (1 << i) == 0 {
             continue;

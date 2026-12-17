@@ -1,12 +1,23 @@
 use super::*;
 
-impl Chat {
+impl Files {
+    pub(super) fn outgoing_turns(&self) -> &[Turn] {
+        let turns = &self.chat.turns;
+        if matches!(self.panel, Panel::ChatScope { retry: true })
+            && let Some((_, earlier)) = turns.split_last()
+        {
+            return earlier;
+        }
+        turns
+    }
+
     pub(super) fn disclosure(&self) -> String {
         let mut count = 0;
-        let mut lines = self.attachment.as_ref().map_or(0, |a| a.lines.len());
-        for turn in recent(&self.turns, self.include_history) {
+        let disclosed = |a: &Attachment| a.lines.len() + a.summary().count();
+        let mut lines = self.chat.attachment.as_ref().map_or(0, disclosed);
+        for turn in recent(self.outgoing_turns(), self.chat.include_history) {
             count += 1;
-            lines += turn.context.as_ref().map_or(0, |a| a.lines.len());
+            lines += turn.context.as_ref().map_or(0, disclosed);
         }
         match (count, lines) {
             (0, 0) => "发送范围 · 仅当前问题".into(),
@@ -15,16 +26,20 @@ impl Chat {
             _ => format!("发送范围 · {count} 轮历史 · {lines} 行清单"),
         }
     }
-}
 
-impl Files {
-    pub(in crate::ui) fn chat_scope(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn show_scope(&mut self, retry: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.panel = Panel::ChatScope { retry };
+        self.dialog_focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn chat_scope(&self, window: &Window, cx: &Context<Self>) -> Div {
         let p = colors(cx);
         let chat = &self.chat;
         let label = chat
             .providers
             .get(chat.active)
-            .map_or("尚未选择助手", |p| p.label);
+            .map_or_else(|| "尚未选择助手".to_owned(), |p| p.label.clone());
         let request = |question: &str, attachment: Option<&Attachment>| {
             let mut card = col()
                 .flex_shrink_0()
@@ -38,18 +53,31 @@ impl Files {
                     question.to_owned()
                 });
             if let Some(attachment) = attachment {
-                card = card
-                    .child(div().text_color(p.accent).child(attachment.label.clone()))
-                    .children(
-                        attachment
-                            .lines
-                            .iter()
-                            .map(|line| div().flex_shrink_0().text_xs().child(line.clone())),
-                    );
+                let line = |s: &String| div().flex_shrink_0().text_xs().child(s.clone());
+                if attachment.items.is_empty() {
+                    card = card
+                        .child(div().text_color(p.accent).child(attachment.label.clone()))
+                        .children(
+                            attachment
+                                .lines
+                                .iter()
+                                .chain(attachment.summary())
+                                .map(line),
+                        );
+                } else {
+                    if attachment.summary().next().is_some() {
+                        card = card
+                            .child(div().text_color(p.accent).child("附加摘要"))
+                            .children(attachment.summary().map(line));
+                    }
+                    card = card
+                        .child(div().text_color(p.accent).child(attachment.label.clone()))
+                        .children(attachment.lines.iter().map(line));
+                }
             }
             card
         };
-        let toggle = button(
+        let toggle = crate::ui::panels::button(
             "include-history",
             if chat.include_history {
                 "square-check"
@@ -67,22 +95,24 @@ impl Files {
             cx.notify();
         }))
         .test_support();
-        let mut body = col()
+        let height = (window.viewport_size().height - px(150.)).clamp(px(350.), px(650.));
+        let body = col()
+            .max_h(height)
             .p_3()
             .gap_2()
             .child(
                 row()
                     .gap_2()
                     .child(icon("sparkles", 16., p.accent))
-                    .child(label)
-                    .child(div().flex_1())
+                    .flex_shrink_0()
+                    .child(div().flex_1().truncate().child(label))
                     .child(toggle),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(p.muted)
-                    .child("下方列出下一次提问会附带的内容。历史回答每条最多 3,000 字。清单仅含显示的文字，不附文件内容。"),
+                    .child("下方是本次要发送的内容。历史回答每条最多 3,000 字。清单仅含显示的文字，不附文件正文。"),
             )
             .child(
                 div()
@@ -91,13 +121,27 @@ impl Files {
                     .child("第三方助手可能联网并使用账号额度。ACP 助手还可能以自己的权限调用本机工具。"),
             )
             .child(div().font_weight(FontWeight::SEMIBOLD).child("当前问题"))
-            .child(request(
-                chat.input.read(cx).value().trim(),
-                chat.attachment.as_ref(),
-            ));
-        for (index, t) in recent(&chat.turns, chat.include_history).enumerate() {
+            .when_some(chat.attachment.as_ref(), |el,a|el.child(self.metadata_controls(a,cx)))
+            .when(chat.attachment.is_none(), |el| {
+                let mut bar = row().gap_1();
+                for (id, selected, label) in [("scope-list",false,"附加当前列表"),("scope-selection",true,"附加已选项目")] {
+                    bar = bar.child(crate::ui::panels::button(id,"paperclip",label,p)
+                        .on_click(cx.listener(move |this,_,w,cx| {
+                            this.attach_chat(selected,w,cx);
+                            this.dialog_focus.focus(w,cx);
+                        })).test_support());
+                }
+                el.child(bar)
+            })
+            .when_some(chat.notice.clone(),|el,message| el.child(div().text_xs().text_color(p.danger).child(message)))
+            ;
+        let mut content = col().gap_2().child(request(
+            chat.input.read(cx).value().trim(),
+            chat.attachment.as_ref(),
+        ));
+        for (index, t) in recent(self.outgoing_turns(), chat.include_history).enumerate() {
             let answer = t.history_excerpt();
-            body = body
+            content = content
                 .child(
                     div()
                         .mt_1()
@@ -108,11 +152,36 @@ impl Files {
                 .child(div().flex_shrink_0().text_color(p.muted).child(answer));
         }
         body.child(
-            row().justify_end().child(
-                button("back-chat", "", "返回编辑", p)
-                    .bg(p.selected)
-                    .on_click(cx.listener(|this, _, w, cx| this.cancel_overlay(w, cx))),
-            ),
+            div()
+                .id("scope-preview")
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content),
+        )
+        .child(
+            row()
+                .flex_shrink_0()
+                .justify_end()
+                .gap_2()
+                .child(
+                    crate::ui::panels::button("back-chat", "", "返回编辑", p)
+                        .on_click(cx.listener(|this, _, w, cx| this.cancel_overlay(w, cx)))
+                        .test_support(),
+                )
+                .when(
+                    !chat.busy()
+                        && !chat.input.read(cx).value().trim().is_empty()
+                        && chat.providers.get(chat.active).is_some(),
+                    |el| {
+                        el.child(
+                            crate::ui::panels::button("scope-send", "arrow-up", "确认发送", p)
+                                .bg(p.selected)
+                                .text_color(p.accent)
+                                .on_click(cx.listener(|this, _, w, cx| this.send_chat(w, cx)))
+                                .test_support(),
+                        )
+                    },
+                ),
         )
     }
 

@@ -101,15 +101,13 @@ fn comparison(data: &Comparison, visible: &[usize]) -> Attachment {
 }
 
 impl Files {
-    pub(in crate::ui) fn chat_analysis(
-        &mut self,
-        report: &crate::usage::Report,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::ui) fn chat_analysis(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Panel::Analysis(report, _) = &self.panel else {
+            return;
+        };
         self.discuss(
             Attachment::report(report),
-            "按占用空间列出最值得检查的类别和检查顺序。说明统计中无法判断的部分，不直接建议删除。",
+            "结合磁盘可用空间和目录统计给出清理建议。按优先级说明先检查哪些项目、如何核对。区分逻辑大小和实际可释放空间，不直接建议删除。",
             w,
             cx,
         );

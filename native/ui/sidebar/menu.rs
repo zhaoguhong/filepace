@@ -115,6 +115,18 @@ pub(super) fn link_menu(
         .accessibility_label(link.title.clone());
     if let Action::Go(path) = &link.action {
         menu = folder_actions(owner, path, menu).separator();
+        if link.space.is_some() || link.icon == "hard-drive" {
+            for (label, section) in [
+                ("目录分析", analysis::Section::Children),
+                ("智能诊断", analysis::Section::Diagnosis),
+            ] {
+                let root = path.clone();
+                menu = menu.item(item(owner, label, move |v, w, cx| {
+                    v.act(Action::Analyze(root.clone(), section), w, cx);
+                }));
+            }
+            menu = menu.separator();
+        }
     }
     let Some(path) = link.bookmark() else {
         if !matches!(link.action, Action::Go(_)) {

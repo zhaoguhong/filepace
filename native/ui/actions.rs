@@ -85,6 +85,7 @@ pub(super) enum Action {
     Preview,
     Compare,
     Usage,
+    Analyze(PathBuf, analysis::Section),
     Duplicates,
     Tasks,
     Commands,
@@ -420,12 +421,8 @@ impl Files {
                     self.message = "请先打开双栏并选择要对比的目录".into();
                 }
             }
-            Usage => self.prepare_cancellable(
-                "正在统计目录…",
-                cx,
-                move |cancel| crate::usage::scan(&path, cancel),
-                |usage| Panel::Analysis(Box::new(usage), super::analysis::Section::Children),
-            ),
+            Usage => self.analyze_folder(path, analysis::Section::Children, cx),
+            Analyze(root, section) => self.analyze_folder(root, section, cx),
             Duplicates => {
                 self.input
                     .update(cx, |field, cx| field.set_value("", window, cx));

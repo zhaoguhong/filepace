@@ -1,6 +1,6 @@
 //! One ACP v1 turn, over JSON-RPC 2.0. The transport owns framing, timeouts
 //! and process isolation. This client exposes neither files nor terminals.
-use super::{Provider, Step, connection_status, model_ids};
+use super::{ModelOptions, Provider, Step, catalog::validate_model, connection_status};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -21,7 +21,8 @@ pub(super) struct Acp {
     model: String,
     effort: String,
     version: String,
-    models: Vec<String>,
+    require_plan: bool,
+    pub(super) options: Option<ModelOptions>,
 }
 
 impl Acp {
@@ -29,6 +30,7 @@ impl Acp {
         Self {
             model: provider.model.clone(),
             effort: provider.effort.clone(),
+            require_plan: provider.method == "zcode",
             ..Self::new()
         }
     }
@@ -41,7 +43,8 @@ impl Acp {
             model: String::new(),
             effort: String::new(),
             version: String::new(),
-            models: Vec::new(),
+            require_plan: false,
+            options: None,
         }
     }
 
@@ -109,6 +112,26 @@ impl Acp {
             });
         }
         let result = event.get("result").ok_or("ACP 响应缺少结果")?;
+        if self.require_plan
+            && matches!(
+                self.phase,
+                Phase::NewSession | Phase::Model | Phase::LegacyModel | Phase::Effort
+            )
+        {
+            let mut modes = result["configOptions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|o| o["category"] == "mode" || o["id"] == "mode")
+                .map(|o| &o["currentValue"])
+                .chain(result.get("modes").map(|m| &m["currentModeId"]))
+                .peekable();
+            if (matches!(self.phase, Phase::NewSession) && modes.peek().is_none())
+                || modes.any(|mode| mode != "plan")
+            {
+                return Err("请将 ZCode ACP 的会话模式设为 plan，确认后再连接。".into());
+            }
+        }
         match self.phase {
             Phase::Initialize => {
                 if result["protocolVersion"].as_u64() != Some(1) {
@@ -137,7 +160,7 @@ impl Acp {
                 self.expected += 1;
                 self.session = id.to_owned();
                 if prompt.is_none() {
-                    self.models = offered_models(result);
+                    self.options = Some(offered_options(result));
                 }
                 if !self.model.is_empty() {
                     if let Some(option) = selection(result, Setting::Model) {
@@ -166,6 +189,9 @@ impl Acp {
             }
             Phase::Model => {
                 self.expected += 1;
+                if prompt.is_none() {
+                    self.options = Some(offered_options(result));
+                }
                 if !selection(result, Setting::Model)
                     .is_some_and(|o| o["currentValue"] == self.model)
                 {
@@ -175,12 +201,30 @@ impl Acp {
             }
             Phase::LegacyModel => {
                 self.expected += 1;
+                if prompt.is_none() {
+                    let mut options = offered_options(result);
+                    if options.ids.is_empty()
+                        && let Some(old) = self.options.take()
+                    {
+                        options.ids = old.ids;
+                        options.labels = old.labels;
+                    }
+                    if options.current.is_empty() {
+                        options.current.clone_from(&self.model);
+                    } else if options.current != self.model {
+                        return Err(Setting::Model.unavailable());
+                    }
+                    self.options = Some(options);
+                }
                 // A legacy set_model response need not report fresh options.
                 // Never guess an effort setting after changing the model.
                 self.configure_effort(result, prompt)
             }
             Phase::Effort => {
                 self.expected += 1;
+                if prompt.is_none() {
+                    self.options = Some(offered_options(result));
+                }
                 if !selection(result, Setting::Effort)
                     .is_some_and(|o| o["currentValue"] == self.effort)
                 {
@@ -255,9 +299,7 @@ impl Acp {
     fn begin(&mut self, prompt: Option<&str>) -> Result<Step, String> {
         let Some(prompt) = prompt else {
             self.phase = Phase::Closed;
-            let mut status = connection_status("ACP v1 会话已建立", &self.version);
-            status.models = std::mem::take(&mut self.models);
-            return Ok(status);
+            return Ok(connection_status("ACP v1 会话已建立", &self.version));
         };
         self.phase = Phase::Prompt;
         Ok(Step::reply(json!({
@@ -321,27 +363,120 @@ impl Setting {
     }
 }
 
-fn offered_models(result: &Value) -> Vec<String> {
-    if let Some(options) = selection(result, Setting::Model).and_then(|o| o["options"].as_array()) {
-        return model_ids(
-            options
-                .iter()
-                .flat_map(|entry| {
-                    entry["options"]
-                        .as_array()
-                        .map(Vec::as_slice)
-                        .unwrap_or_else(|| std::slice::from_ref(entry))
-                })
-                .filter_map(|v| v["value"].as_str()),
-        );
+// DeepSeek Harness uses a JSON pair, ZCode uses provider\model. Keep
+// the original string for set_config_option, including its exact escaping.
+// These opaque IDs must never reach a CLI argument (notably Claude).
+fn model_pair(id: &str) -> Option<[String; 2]> {
+    if id.len() > 512 || id.chars().any(char::is_control) {
+        return None;
     }
-    model_ids(
-        result["models"]["availableModels"]
+    let pair: [String; 2] = if id.starts_with('[') {
+        serde_json::from_str(id).ok()?
+    } else {
+        let (provider, model) = id.split_once('\\')?;
+        [provider.to_owned(), model.to_owned()]
+    };
+    pair.iter()
+        .all(|s| !s.is_empty() && validate_model(s).is_ok())
+        .then_some(pair)
+}
+
+pub(super) fn valid_model(id: &str) -> bool {
+    !id.is_empty() && (validate_model(id).is_ok() || model_pair(id).is_some())
+}
+
+pub fn model_label(id: &str) -> String {
+    model_pair(id).map_or_else(
+        || id.to_owned(),
+        |[provider, model]| format!("{provider} · {model}"),
+    )
+}
+
+pub(super) fn valid_effort(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && validate_model(value).is_ok()
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+}
+
+fn offered_options(result: &Value) -> ModelOptions {
+    fn choices(option: &Value) -> impl Iterator<Item = &str> {
+        option["options"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|v| v["modelId"].as_str()),
-    )
+            .flat_map(|entry| {
+                entry["options"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_else(|| std::slice::from_ref(entry))
+            })
+            .filter_map(|v| v["value"].as_str())
+    }
+    let mut info = ModelOptions::default();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |id: &str, label: Option<String>| {
+        if info.ids.len() < 128 && valid_model(id) && seen.insert(id.to_owned()) {
+            info.ids.push(id.to_owned());
+            if let Some(label) = label {
+                info.labels.insert(id.to_owned(), label);
+            }
+        }
+    };
+    let current = if let Some(opt) = selection(result, Setting::Model) {
+        for group in opt["options"].as_array().into_iter().flatten() {
+            let items = group["options"].as_array();
+            let name = items.and_then(|_| display_name(group));
+            for item in items
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(group))
+            {
+                if let Some(id) = item["value"].as_str() {
+                    let label = name
+                        .zip(display_name(item))
+                        .map(|(group, model)| format!("{group} · {model}"));
+                    add(id, label);
+                }
+            }
+        }
+        opt["currentValue"].as_str()
+    } else {
+        let models = &result["models"];
+        if let Some(items) = models["availableModels"].as_array() {
+            items
+                .iter()
+                .filter_map(|v| v["modelId"].as_str())
+                .for_each(|id| add(id, None));
+        }
+        models["currentModelId"].as_str()
+    };
+    if let Some(id) = current.filter(|id| valid_model(id)) {
+        info.current = id.to_owned();
+    }
+    if let Some(opt) = selection(result, Setting::Effort) {
+        let mut seen = std::collections::HashSet::new();
+        info.efforts = choices(opt)
+            .filter(|s| valid_effort(s) && seen.insert(*s))
+            .take(16)
+            .map(str::to_owned)
+            .collect();
+        if let Some(id) = opt["currentValue"].as_str().filter(|s| valid_effort(s)) {
+            info.current_effort = id.to_owned();
+        }
+    }
+    info
+}
+
+fn display_name(item: &Value) -> Option<&str> {
+    item["name"].as_str().map(str::trim).filter(|s| {
+        !s.is_empty()
+            && s.len() <= 128
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || " .-_/:@+()[]".contains(c))
+            && !super::catalog::looks_like_key(s)
+    })
 }
 
 // ACP v1 permits opaque config IDs. A semantic category wins over a
@@ -648,6 +783,76 @@ mod tests {
     }
 
     #[test]
+    fn keeps_provider_ids_opaque_and_effort_choices_fresh() {
+        let old = r#"["api","model"]"#;
+        let new = r#"["other", "model"]"#;
+        let mut client = Acp::new();
+        client.model = new.to_owned();
+        client.effort = "off".into();
+        let run = |c: &mut Acp, id, result| c.receive(&response(id, result), cwd(), None).unwrap();
+        run(&mut client, 1, json!({"protocolVersion":1}));
+        let options = |id, effort, levels: &[&str]| {
+            json!({
+            "sessionId":"s","configOptions":[
+                {"id":"model","category":"model","type":"select","currentValue":id,"options":[
+                    {"name":"API","options":[{"value":old, "name":"Model 1"}]},
+                    {"name":"Account","options":[{"value":new,"name":"Model 1"},{"value":old},{"value":"sk-private"}]}
+                ]},
+                {"id":"reasoning_effort","category":"thought_level","type":"select","currentValue":effort,
+                 "options":levels.iter().map(|v|json!({"value":v})).collect::<Vec<_>>()}
+            ]})
+        };
+        let set = run(&mut client, 2, options(old, "max", &["max"]))
+            .reply
+            .unwrap();
+        assert_eq!(set["params"]["value"], new);
+        let set = run(&mut client, 3, options(new, "high", &["off", "high"]))
+            .reply
+            .unwrap();
+        assert_eq!(set["params"]["value"], "off");
+        let done = run(&mut client, 4, options(new, "off", &["off", "high", "-x"]));
+        assert!(done.done && done.reply.is_none());
+        let actual = client.options.unwrap();
+        assert_eq!(actual.ids, [old, new]);
+        assert_eq!(actual.label(new), "Account · Model 1");
+        assert_eq!(actual.current, new);
+        assert_eq!(actual.current_effort, "off");
+        assert_eq!(actual.efforts, ["off", "high"]);
+        assert_eq!(
+            model_label(r"builtin:bigmodel\GLM-5.3"),
+            "builtin:bigmodel · GLM-5.3"
+        );
+        for bad in [
+            r#"["user","sk-example"]"#,
+            r#"["x","--flag"]"#,
+            r#"["x","a","b"]"#,
+            r"x\--flag",
+            r#"["x","a\nb"]"#,
+        ] {
+            assert!(!valid_model(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn zcode_stops_before_prompt_if_plan_mode_is_not_confirmed() {
+        for mode in ["yolo", "guarded", "plan", ""] {
+            let mut client = Acp::new();
+            client.require_plan = true;
+            receive(&mut client, response(1, json!({"protocolVersion":1}))).unwrap();
+            let mut result = json!({"sessionId":"s"});
+            if !mode.is_empty() {
+                result["modes"] = json!({"currentModeId":mode});
+            }
+            let step = receive(&mut client, response(2, result));
+            if mode == "plan" {
+                assert_eq!(step.unwrap().reply.unwrap()["method"], "session/prompt");
+            } else {
+                assert!(step.unwrap_err().contains("plan"));
+            }
+        }
+    }
+
+    #[test]
     fn probes_legacy_model_without_sending_a_prompt() {
         let mut client = Acp::new();
         client.model = "abc".into();
@@ -669,7 +874,9 @@ mod tests {
         let last = client
             .receive(&response(3, json!({})), cwd(), None)
             .unwrap();
-        assert_eq!(last.models, ["abc"]);
+        let options = client.options.unwrap();
+        assert_eq!(options.ids, ["abc"]);
+        assert_eq!(options.current, "abc");
         assert!(last.done && last.reply.is_none());
         assert_eq!(last.text, "ACP v1 会话已建立 · 版本 1.2.3");
     }

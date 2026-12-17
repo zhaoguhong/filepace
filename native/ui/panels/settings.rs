@@ -205,7 +205,12 @@ impl Files {
                 }))
                 .test_support(),
             );
-        let height = (window.viewport_size().height - px(196.)).clamp(px(274.), px(416.));
+        let max_height = if page == SettingsPage::Assistants {
+            476.
+        } else {
+            416.
+        };
+        let height = (window.viewport_size().height - px(196.)).clamp(px(274.), px(max_height));
         col()
             .child(col().h(height).flex_shrink_0().child(content))
             .child(footer)

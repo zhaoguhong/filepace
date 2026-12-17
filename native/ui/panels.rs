@@ -132,7 +132,7 @@ impl Files {
             self.exit_group_editor(window, cx);
             return;
         }
-        if matches!(self.panel, Panel::ChatScope) {
+        if matches!(self.panel, Panel::ChatScope { .. }) {
             self.dismiss(window, cx);
             self.chat.focus(window, cx);
             return;
@@ -404,8 +404,8 @@ impl Files {
                 body = self.group_move_panel(cx);
                 ("核对分组移动", "panel-group-move")
             }
-            Panel::ChatScope => {
-                body = self.chat_scope(cx);
+            Panel::ChatScope { .. } => {
+                body = self.chat_scope(window, cx);
                 ("本次发送内容", "panel-scope")
             }
             Panel::Settings(page) => {

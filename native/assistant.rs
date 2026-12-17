@@ -3,8 +3,9 @@
 mod acp;
 mod catalog;
 mod codex;
+pub use acp::model_label;
 use catalog::locations;
-pub use catalog::{CATALOG, discover_with, validate_model, validate_path};
+pub use catalog::{CATALOG, custom_arguments, discover_with, npx_deepseek, validate_path};
 mod transport;
 
 use crate::tools::Cancel;
@@ -30,10 +31,28 @@ pub struct Provider {
     pub method: &'static str,
     pub model: String,
     pub effort: String,
-    pub label: &'static str,
+    pub label: String,
     pub executable: PathBuf,
     driver: Driver,
-    args: &'static [&'static str],
+    pub(crate) args: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ModelOptions {
+    pub ids: Vec<String>,
+    pub labels: std::collections::HashMap<String, String>,
+    pub current: String,
+    pub efforts: Vec<String>,
+    pub current_effort: String,
+}
+
+impl ModelOptions {
+    pub fn label(&self, id: &str) -> String {
+        self.labels
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| model_label(id))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -83,7 +102,7 @@ impl Claude {
 }
 
 pub enum Event {
-    Models(Vec<String>),
+    Models(ModelOptions),
     Delta(String),
     Finished(Result<(), String>),
 }
@@ -104,10 +123,27 @@ pub fn fixture() -> Provider {
         method: "fixture",
         model: String::new(),
         effort: String::new(),
-        label: "模拟助手",
+        label: "模拟助手".into(),
         executable: PathBuf::new(),
         driver: Driver::Codex,
-        args: &[],
+        args: vec![],
+    }
+}
+
+#[cfg(feature = "ui-smoke")]
+pub fn fixture_deepseek() -> Provider {
+    Provider {
+        id: "deepseek",
+        method: "deepseek",
+        label: "DeepSeek Harness".into(),
+        executable: if cfg!(windows) {
+            r"C:\Tests\dsh.cmd".into()
+        } else {
+            "/opt/homebrew/bin/dsh".into()
+        },
+        driver: Driver::Acp,
+        args: vec!["--profile".into(), "acp".into()],
+        ..fixture()
     }
 }
 
@@ -115,7 +151,7 @@ pub fn fixture() -> Provider {
 fn model_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     ids.filter(|id| {
-        !id.is_empty() && id.len() <= 100 && validate_model(id).is_ok() && seen.insert(*id)
+        !id.is_empty() && id.len() <= 100 && catalog::validate_model(id).is_ok() && seen.insert(*id)
     })
     .take(32)
     .map(str::to_owned)

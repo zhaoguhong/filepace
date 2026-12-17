@@ -105,7 +105,9 @@ enum Panel {
     Commands(Box<panels::Commands>),
     Tasks,
     Settings(SettingsPage),
-    ChatScope,
+    ChatScope {
+        retry: bool,
+    },
     GroupMove(Box<chat::GroupMove>),
     TerminalPicker(PathBuf),
     EndTerminals(terminals::End),

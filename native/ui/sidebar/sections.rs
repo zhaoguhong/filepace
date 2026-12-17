@@ -144,6 +144,12 @@ fn locations(items: &[Location]) -> Section {
             }
             #[cfg(target_os = "macos")]
             Location::Network => places.push("network", "网络", "globe", Action::Network),
+            Location::Cloud(folder) => places.push(
+                &folder.path.to_string_lossy(),
+                &folder.name,
+                "cloud",
+                Action::Go(folder.path.clone()),
+            ),
             Location::Volume {
                 folder,
                 space,

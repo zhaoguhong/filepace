@@ -19,7 +19,8 @@ struct Excerpt {
 }
 
 fn text_file(entry: &Entry) -> bool {
-    !entry.is_link
+    entry.cloud.is_none()
+        && !entry.is_link
         && !entry.is_dir
         && entry.size > 0
         && crate::file_kind::Kind::for_path(&entry.path, false).is_text()
@@ -96,7 +97,10 @@ impl Files {
             if visible && (!show_child || self.pane_width(side, window) >= 620.) {
                 paths[side * 2] = path.parent().map(Path::to_owned);
             }
-            if let Some(entry) = selected.as_ref().filter(|e| e.navigable() && !e.is_link) {
+            if let Some(entry) = selected
+                .as_ref()
+                .filter(|e| e.navigable() && !e.is_link && e.cloud.is_none())
+            {
                 paths[side * 2 + 1] = Some(entry.path.clone());
             }
             if visible && self.columns.current[side].as_ref() != Some(path) {
@@ -156,7 +160,7 @@ impl Files {
         let active = item.path == self.browser.tab(side).path;
         let p = colors(cx);
         let path = item.path.clone();
-        let full = path.display().to_string();
+        let full = item.tooltip();
         let is_dir = item.navigable();
         let link = row()
             .id((
@@ -182,6 +186,10 @@ impl Files {
                     .text_ellipsis_middle()
                     .child(item.name.clone()),
             )
+            .when_some(item.cloud, |el, state| {
+                el.aria_description(state.label())
+                    .child(icon(state.icon(), 14., p.accent))
+            })
             .when(is_dir, |el| el.child(icon("chevron-right", 12., p.muted)))
             .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(full.clone()).build(w, cx))
             .on_click(cx.listener(move |this, _, w, cx| {
@@ -325,7 +333,7 @@ impl Files {
             return col();
         };
         let p = colors(cx);
-        let full = entry.path.display().to_string();
+        let full = entry.tooltip();
         let kind = crate::file_kind::Kind::for_path(&entry.path, entry.is_dir).label(&entry.path);
         let mut body = col()
             .w(self.column_width(side * 2 + 1, window))
@@ -378,6 +386,16 @@ impl Files {
                         format!("{} · {}", kind, display_size(entry.size))
                     }),
             )
+            .when_some(entry.cloud, |el, state| {
+                el.child(
+                    row()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(icon(state.icon(), 14., p.accent))
+                        .child(state.label()),
+                )
+            })
             .child(
                 button(("column-preview", side), "eye", "预览", p)
                     .bg(p.selected)

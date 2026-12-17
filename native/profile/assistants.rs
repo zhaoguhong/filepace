@@ -16,6 +16,8 @@ pub(crate) struct AssistantPrefs {
     pub paths: HashMap<String, String>,
     pub models: HashMap<String, String>,
     pub efforts: HashMap<String, String>,
+    pub custom_name: String,
+    pub custom_args: String,
 }
 
 impl AssistantPrefs {

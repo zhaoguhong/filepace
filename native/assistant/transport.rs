@@ -44,6 +44,11 @@ fn next_line(reader: &mut impl BufRead) -> Result<Option<Value>, String> {
 
 fn command_for(provider: &Provider, cwd: &Path) -> Command {
     let mut command = Command::new(&provider.executable);
+    // The ZCode bridge's default can permit unattended tool use. Request
+    // plan mode for this child only and verify the negotiated mode in ACP.
+    if provider.method == "zcode" {
+        command.env("ZCODE_ACP_MODE", "plan");
+    }
     if let Ok(path) = env::join_paths(locations()) {
         command.env("PATH", path);
     }
@@ -125,7 +130,7 @@ pub(super) fn run(
         };
     }
     let mut command = command_for(provider, cwd);
-    command.args(provider.args);
+    command.args(&provider.args);
     if provider.driver == Driver::Claude {
         if !provider.model.is_empty() {
             command.args(["--model", &provider.model]);
@@ -208,7 +213,18 @@ pub(super) fn run(
             }
         };
         let step = match provider.driver {
-            Driver::Acp => acp.receive(&event, cwd, prompt)?,
+            Driver::Acp => {
+                let answer = acp.receive(&event, cwd, prompt);
+                // Return the actual choices even if an old preference was rejected.
+                // This lets the user recover without guessing a valid model ID.
+                if (answer.is_err() || answer.as_ref().is_ok_and(|step| step.done))
+                    && let Some(options) = acp.options.take()
+                    && !emit(Event::Models(options))
+                {
+                    return Err("已停止".into());
+                }
+                answer?
+            }
             Driver::Claude => claude.receive(&event)?,
             Driver::Codex => {
                 let step = codex.receive(&event, cwd, prompt)?;
@@ -221,7 +237,13 @@ pub(super) fn run(
         if let Some(value) = step.reply {
             write(value.to_string())?;
         }
-        if prompt.is_none() && !step.models.is_empty() && !emit(Event::Models(step.models)) {
+        if prompt.is_none()
+            && !step.models.is_empty()
+            && !emit(Event::Models(ModelOptions {
+                ids: step.models,
+                ..Default::default()
+            }))
+        {
             return Err("已停止".into());
         }
         if !step.text.is_empty() {
@@ -280,12 +302,12 @@ esac
         let provider = Provider {
             id: "claude",
             method: "claude",
-            label: "fixture",
+            label: "fixture".into(),
             model: "sonnet".into(),
             effort: "medium".into(),
             executable,
             driver: Driver::Claude,
-            args: &[],
+            args: vec![],
         };
         for (prompt, expected) in [(None, "已登录 · 版本 2.1.22"), (Some("synthetic"), "OK")]
         {
@@ -324,10 +346,10 @@ printf '%s\n' '{"method":"turn/completed","params":{"threadId":"local","turn":{"
             method: "fixture",
             model: String::new(),
             effort: String::new(),
-            label: "fixture",
+            label: "fixture".into(),
             executable,
             driver: Driver::Codex,
-            args: &[],
+            args: vec![],
         };
         let stop = Cancel::default();
         let mut result = String::new();
@@ -371,12 +393,12 @@ echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
         let provider = Provider {
             id: "qwen",
             method: "qwen",
-            label: "fixture",
+            label: "fixture".into(),
             model: String::new(),
             effort: String::new(),
             executable,
             driver: Driver::Acp,
-            args: &["--acp"],
+            args: vec!["--acp".into()],
         };
         for prompt in [None, Some("synthetic")] {
             let mut models = Vec::new();
@@ -384,7 +406,7 @@ echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
             run(&provider, prompt, &Cancel::default(), |event| {
                 match event {
                     Event::Delta(chunk) => text.push_str(&chunk),
-                    Event::Models(items) => models.extend(items),
+                    Event::Models(items) => models.extend(items.ids),
                     _ => panic!("unexpected transport event"),
                 }
                 true
@@ -397,6 +419,73 @@ echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
                 assert!(models.is_empty());
                 assert_eq!(text, "OK");
             }
+        }
+        let mut stale = provider;
+        stale.model = "no-longer-offered".into();
+        let mut current = String::new();
+        let result = run(&stale, None, &Cancel::default(), |event| {
+            if let Event::Models(options) = event {
+                assert_eq!(options.ids, ["local"]);
+                current = options.current;
+            }
+            true
+        });
+        assert!(result.unwrap_err().contains("模型"));
+        assert_eq!(current, "local");
+    }
+
+    #[test]
+    #[ignore = "requires isolated DeepSeek and ZCode ACP fixtures, never sends a prompt"]
+    fn installed_acp_model_and_effort_probes() {
+        for (method, path, effort) in [
+            ("deepseek", "FILEPACE_TEST_DSH", "off"),
+            ("zcode", "FILEPACE_TEST_ZCODE", "low"),
+        ] {
+            let path = env::var(path).expect("set fixture path");
+            let mut provider = Provider::custom(
+                method,
+                &path,
+                if method == "deepseek" {
+                    "--profile acp"
+                } else {
+                    ""
+                },
+            )
+            .unwrap();
+            provider.method = method;
+            let probe = |p: &Provider| {
+                let mut options = None;
+                run(p, None, &Cancel::default(), |event| {
+                    if let Event::Models(list) = event {
+                        options = Some(list);
+                    }
+                    true
+                })
+                .unwrap();
+                options.unwrap()
+            };
+            let first = probe(&provider);
+            assert!(first.ids.contains(&first.current));
+            assert!(first.efforts.iter().any(|level| level == effort));
+            if method == "deepseek" {
+                assert_eq!(first.efforts, ["off", "low", "high", "max"]);
+                assert!(first.ids.len() > 1);
+            }
+            provider.model = first
+                .ids
+                .iter()
+                .rev()
+                .find(|id| **id != first.current)
+                .unwrap_or(&first.current)
+                .clone();
+            provider.effort = effort.into();
+            let changed = probe(&provider);
+            assert_eq!(changed.current, provider.model);
+            assert_eq!(changed.current_effort, effort);
+            println!(
+                "{method} · {} models · switched to {effort}",
+                first.ids.len()
+            );
         }
     }
 }

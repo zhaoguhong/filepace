@@ -247,6 +247,7 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
     if state.computer.unwrap_or(false) {
         locations.push(Location::Computer(computer_name()))
     }
+    locations.extend(crate::cloud::locations().into_iter().map(Location::Cloud));
     let mut disks = visible_volumes(folders, &mounted);
     if !disks.iter().any(|f| f.path == Path::new("/")) {
         let name = NSFileManager::defaultManager()

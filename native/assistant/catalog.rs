@@ -1,5 +1,5 @@
 //! File discovery never starts commands, reads credentials or loads shell profiles.
-use super::{Driver, Provider};
+use super::{Driver, Provider, acp};
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -194,9 +194,37 @@ pub const CATALOG: &[Product] = &[
         args: &["--acp", "--stdio"],
         aliases: &[],
     },
+    Product {
+        id: "zcode",
+        label: "ZCode",
+        command: "zcode-acp-server",
+        login: "ZCode",
+        help: "https://github.com/william0wang/zcode-acp",
+        driver: Driver::Acp,
+        args: &[],
+        aliases: &["zcode-acp"],
+    },
+    Product {
+        id: "custom-acp",
+        label: "自定义 ACP",
+        command: "",
+        login: "",
+        help: "https://agentclientprotocol.com/",
+        driver: Driver::Acp,
+        args: &[],
+        aliases: &[],
+    },
 ];
 
 impl Product {
+    pub fn validate_model(&self, method: &str, model: &str) -> Result<(), String> {
+        if (self.driver == Driver::Acp || self.adapter() == Some(method)) && acp::valid_model(model)
+        {
+            return Ok(());
+        }
+        validate_model(model)
+    }
+
     pub fn adapter(&self) -> Option<&'static str> {
         match self.id {
             "codex" => Some("codex-acp"),
@@ -218,24 +246,27 @@ impl Provider {
     pub fn efforts(&self) -> &'static [&'static str] {
         match self.driver {
             Driver::Codex => &["low", "medium", "high", "xhigh"],
-            // Only sent to ACP agents if explicitly advertised by the session.
-            Driver::Claude | Driver::Acp => &["low", "medium", "high", "xhigh", "max"],
+            Driver::Claude => &["low", "medium", "high", "xhigh", "max"],
+            Driver::Acp => &[],
         }
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
-        validate_model(&self.model)?;
-        if !self.effort.is_empty() && !self.efforts().contains(&self.effort.as_str()) {
+        if self.driver != Driver::Acp || !acp::valid_model(&self.model) {
+            validate_model(&self.model)?;
+        }
+        if !self.effort.is_empty()
+            && !self.efforts().contains(&self.effort.as_str())
+            && !(self.driver == Driver::Acp && acp::valid_effort(&self.effort))
+        {
             return Err("不支持该推理强度，请恢复默认设置".into());
         }
         Ok(())
     }
 }
 
-// Claude takes the model as a CLI argument. Enforce the same bounded,
-// flag-free model identifiers everywhere, including Windows npm shims.
-pub fn validate_model(model: &str) -> Result<(), String> {
-    if [
+pub(super) fn looks_like_key(value: &str) -> bool {
+    [
         "sk-",
         "ghp_",
         "github_pat_",
@@ -245,8 +276,12 @@ pub fn validate_model(model: &str) -> Result<(), String> {
         "xoxb-",
     ]
     .iter()
-    .any(|prefix| model.starts_with(prefix))
-    {
+    .any(|prefix| value.starts_with(prefix))
+}
+
+// Only plain IDs can reach CLI arguments, including Windows npm shims.
+pub fn validate_model(model: &str) -> Result<(), String> {
+    if looks_like_key(model) {
         return Err("这里只能填写模型 ID，请勿粘贴密钥或访问令牌".into());
     }
     if model.len() > 192
@@ -287,6 +322,9 @@ pub(super) fn locations() -> Vec<PathBuf> {
     if let Some(path) = env::var_os("PATH") {
         dirs.extend(env::split_paths(&path).filter(|p| p.is_absolute()));
     }
+    if let Some(pnpm) = env::var_os("PNPM_HOME") {
+        dirs.push(pnpm.into());
+    }
     if let Some(home) = dirs::home_dir() {
         for dir in [
             ".local/bin",
@@ -301,6 +339,8 @@ pub(super) fn locations() -> Vec<PathBuf> {
             ".cursor/bin",
             ".dsh/bin",
             ".local/share/pnpm",
+            #[cfg(target_os = "macos")]
+            "Library/pnpm",
         ] {
             dirs.push(home.join(dir));
         }
@@ -406,6 +446,108 @@ pub fn validate_path(path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+// Never interpolate a command line. Spaces inside an argument require JSON
+// array syntax. Keep credentials out of the plain-text session profile.
+pub fn custom_arguments(name: &str, input: &str) -> Result<Vec<String>, String> {
+    if name.trim().is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
+        return Err("请填写 1 至 48 个字符的助手名称".into());
+    }
+    if input.len() > 4096 {
+        return Err("启动参数过长".into());
+    }
+    let args: Vec<String> = if input.trim_start().starts_with('[') {
+        serde_json::from_str(input).map_err(|_| "参数格式示例：[\"--profile\", \"acp\"]")?
+    } else {
+        input.split_whitespace().map(str::to_owned).collect()
+    };
+    if args.len() > 32
+        || args.iter().any(|arg| {
+            arg.is_empty()
+                || arg.len() > 1024
+                || arg.chars().any(char::is_control)
+                || arg.contains(['"', '\'', '`', '$', '|', '&', ';', '<', '>', '^', '%', '!'])
+                || matches!(arg.as_str(), "-c" | "-e" | "--eval" | "--command" | "/c")
+        })
+    {
+        return Err(
+            "请只填写程序参数，不支持命令、脚本或重定向。含空格的参数请用 JSON 数组。".into(),
+        );
+    }
+    if args.iter().map(String::as_str).chain([name]).any(|value| {
+        let key = value.to_ascii_lowercase().replace('_', "-");
+        [
+            "api-key",
+            "apikey",
+            "token",
+            "password",
+            "secret",
+            "authorization",
+        ]
+        .iter()
+        .any(|flag| {
+            key.split('=')
+                .next()
+                .is_some_and(|s| s == *flag || s.ends_with(&format!("-{flag}")))
+        }) || value.split(['=', ' ', ':']).any(looks_like_key)
+    }) {
+        return Err("名称和参数会保存在本机，请勿填写密钥、密码或访问令牌".into());
+    }
+    Ok(args)
+}
+
+impl Provider {
+    pub fn custom(name: &str, path: &str, args: &str) -> Result<Self, String> {
+        Ok(Self {
+            id: "custom-acp",
+            method: "custom-acp",
+            label: name.trim().to_owned(),
+            executable: validate_path(path)?,
+            driver: Driver::Acp,
+            args: custom_arguments(name, args)?,
+            model: String::new(),
+            effort: String::new(),
+        })
+    }
+}
+
+// A package cache may contain multiple or stale versions. Offer a path in
+// Settings for review, never choose one as the active agent automatically.
+pub fn npx_deepseek() -> Option<PathBuf> {
+    let cache = env::var_os("npm_config_cache")
+        .or_else(|| env::var_os("NPM_CONFIG_CACHE"))
+        .map(PathBuf::from)
+        .or_else(|| {
+            #[cfg(windows)]
+            return dirs::data_local_dir().map(|p| p.join("npm-cache"));
+            #[cfg(not(windows))]
+            return dirs::home_dir().map(|p| p.join(".npm"));
+        })?;
+    cached_dsh(&cache.join("_npx"))
+}
+
+fn cached_dsh(root: &Path) -> Option<PathBuf> {
+    if !local_path(root) {
+        return None;
+    }
+    root.read_dir()
+        .ok()?
+        .take(128)
+        .flatten()
+        .filter_map(|dir| {
+            if !dir.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let modules = dir.path().join("node_modules");
+            if !modules.join("@deepseek-ai/dsh/package.json").is_file() {
+                return None;
+            }
+            let path = find(&[modules.join(".bin")], "dsh")?;
+            Some((path.metadata().ok()?.modified().ok()?, path))
+        })
+        .max()
+        .map(|(_, path)| path)
+}
+
 fn find(dirs: &[PathBuf], command: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     let suffixes = [".exe", ".cmd"];
@@ -438,6 +580,9 @@ fn scan(
 ) -> Vec<Provider> {
     let mut providers = Vec::new();
     for product in CATALOG {
+        if product.id == "custom-acp" {
+            continue;
+        }
         let mut add = |method: &'static str,
                        driver: Driver,
                        args: &'static [&'static str],
@@ -458,10 +603,10 @@ fn scan(
                 providers.push(Provider {
                     id: product.id,
                     method,
-                    label: product.label,
+                    label: product.label.to_owned(),
                     executable,
                     driver,
-                    args,
+                    args: args.iter().map(|s| s.to_string()).collect(),
                     model: String::new(),
                     effort: String::new(),
                 });
@@ -520,10 +665,10 @@ mod tests {
     }
 
     #[test]
-    fn discovers_twelve_products_once_and_keeps_alternate_methods_separate() {
+    fn discovers_builtin_products_once_and_keeps_alternate_methods_separate() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        for product in CATALOG {
+        for product in CATALOG.iter().filter(|p| p.id != "custom-acp") {
             binary(dir, product.command);
             for alias in product.aliases {
                 binary(dir, alias);
@@ -532,8 +677,8 @@ mod tests {
         binary(dir, "codex-acp");
         binary(dir, "claude-agent-acp");
         let found = scan(&[dir.to_owned(), dir.to_owned()], &HashMap::new(), &[]);
-        assert_eq!(found.len(), 14);
-        assert_eq!(found.iter().map(|p| p.id).collect::<HashSet<_>>().len(), 12);
+        assert_eq!(found.len(), 15);
+        assert_eq!(found.iter().map(|p| p.id).collect::<HashSet<_>>().len(), 13);
         let methods: Vec<_> = found.iter().map(|p| p.method).collect();
         assert_eq!(
             methods[..4],
@@ -543,7 +688,7 @@ mod tests {
             let args: &[&str] = match p.method {
                 "codex" => CODEX_ARGS,
                 "claude" => CLAUDE_ARGS,
-                "codex-acp" | "claude-agent-acp" => &[],
+                "codex-acp" | "claude-agent-acp" | "zcode" => &[],
                 "deepseek" => &["--profile", "acp"],
                 "kimi" | "opencode" | "cursor" => &["acp"],
                 "copilot" => &["--acp", "--stdio"],
@@ -600,6 +745,66 @@ mod tests {
             assert!(!local_path(Path::new(path)));
         }
         assert!(local_path(Path::new(r"C:\Program Files\Qwen\qwen.exe")));
+    }
+
+    #[test]
+    fn only_suggests_identifiable_npx_packages_and_does_not_launch_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let modules = tmp.path().join("123/node_modules");
+        let dir = modules.join(".bin");
+        fs::create_dir_all(&dir).unwrap();
+        let exe = binary(&dir, "dsh");
+        assert!(cached_dsh(tmp.path()).is_none());
+        fs::create_dir_all(modules.join("@deepseek-ai/dsh")).unwrap();
+        fs::write(modules.join("@deepseek-ai/dsh/package.json"), "{}").unwrap();
+        assert_eq!(cached_dsh(tmp.path()), Some(exe));
+        assert!(scan(&[tmp.path().to_owned()], &HashMap::new(), &[]).is_empty());
+        let path = binary(&dir, "zcode-acp");
+        let found = scan(&[dir], &HashMap::new(), &[]);
+        assert!(
+            found
+                .iter()
+                .any(|p| p.method == "zcode" && p.executable == path)
+        );
+    }
+
+    #[test]
+    fn custom_acp_accepts_literal_arguments_only_and_never_passes_model_pairs_to_native_tools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = binary(tmp.path(), "tool name");
+        let p = Provider::custom(
+            "本地工具",
+            exe.to_str().unwrap(),
+            r#"["--profile", "one two"]"#,
+        )
+        .unwrap();
+        assert_eq!(p.args, ["--profile", "one two"]);
+        assert_eq!(
+            custom_arguments("local", "--profile acp").unwrap(),
+            ["--profile", "acp"]
+        );
+        assert!(custom_arguments("", "").is_err());
+        for invalid in [
+            "--api-key secret",
+            "--auth-token=x",
+            "--flag=sk-private",
+            "--eval",
+            "a;b",
+            "-c ls",
+            "$(echo)",
+            "a|b",
+            r#"["x\n"]"#,
+        ] {
+            assert!(custom_arguments("local", invalid).is_err(), "{invalid}");
+        }
+        for id in [r#"["api","model"]"#, r"builtin:bigmodel\GLM-5.3"] {
+            for product in CATALOG {
+                assert_eq!(
+                    product.validate_model(product.id, id).is_ok(),
+                    product.driver == Driver::Acp
+                );
+            }
+        }
     }
 
     #[test]
@@ -662,7 +867,7 @@ mod tests {
                     .recv_timeout(Duration::from_secs(25))
                     .expect("no status")
                 {
-                    Event::Models(models) => count = models.len(),
+                    Event::Models(models) => count = models.ids.len(),
                     Event::Delta(status) => summary = status,
                     Event::Finished(Ok(())) => {
                         println!("{command}: {summary}, {count} models");

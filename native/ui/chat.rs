@@ -1,6 +1,8 @@
 use super::*;
 mod disclosure;
 mod manage;
+mod metadata;
+use metadata::{Details, Source};
 mod plans;
 mod reports;
 mod sessions;
@@ -25,6 +27,8 @@ struct Attachment {
     references: bool,
     selected: bool,
     include_date: bool,
+    items: Vec<Source>,
+    details: Details,
     label: String,
     lines: Vec<String>,
     // Only the displayed lines are serialized. Keep exact local paths
@@ -36,19 +40,6 @@ impl Attachment {
     fn entries(browser: &Browser, selected: bool) -> Option<Self> {
         Self::snapshot(browser, selected, false)
     }
-    fn entry_line(&self, e: &crate::browser::Entry) -> String {
-        let mut line = sources::entry_line(e);
-        if self.include_date
-            && e.modified > 0
-            && let Some(stamp) = chrono::DateTime::from_timestamp(e.modified as i64, 0)
-        {
-            line.push_str(&format!(
-                " · 修改于 {}",
-                stamp.with_timezone(&chrono::Local).format("%Y-%m-%d")
-            ));
-        }
-        line
-    }
     fn snapshot(browser: &Browser, selected: bool, include_date: bool) -> Option<Self> {
         let side = browser.active_pane;
         let tab = browser.tab(side);
@@ -59,12 +50,12 @@ impl Attachment {
             directory: Some(tab.path.clone()),
             ..Default::default()
         };
-        let lines = browser
+        let items = browser
             .entries(side)
             .iter()
             .filter(|e| !selected || tab.selected.contains(&e.path))
             .take(20)
-            .map(|e| snapshot.entry_line(e))
+            .map(|e| Source::entry(e))
             .collect::<Vec<_>>();
         let source = if selected {
             "已选项目"
@@ -88,37 +79,22 @@ impl Attachment {
         } else {
             ""
         };
-        let count = if total > lines.len() {
-            format!("{total} 项 · 发前 {} 项", lines.len())
+        let count = if total > items.len() {
+            format!("{total} 项 · 发前 {} 项", items.len())
         } else {
             format!("{total} 项")
         };
-        (!lines.is_empty()).then(|| Self {
+        if items.is_empty() {
+            return None;
+        }
+        let mut data = Self {
             label: format!("{pane}{source} · {count}"),
             selection,
-            lines,
+            items,
             ..snapshot
-        })
-    }
-
-    fn report(report: &crate::usage::Report) -> Self {
-        let mut lines = vec![format!(
-            "{} 个文件，共 {}，跳过 {} 项",
-            report.files,
-            display_size(report.bytes),
-            report.skipped
-        )];
-        lines.extend(
-            report
-                .categories
-                .iter()
-                .map(|(k, n)| format!("{k}  ·  {}", display_size(*n))),
-        );
-        Self {
-            label: "目录统计".into(),
-            lines,
-            ..Default::default()
-        }
+        };
+        data.refresh_lines();
+        Some(data)
     }
 }
 
@@ -140,7 +116,16 @@ impl Turn {
     }
 
     fn request(&self) -> Value {
-        json!({"question":self.question,"attachment":self.context.as_ref().map(|a|&a.lines)})
+        let mut request =
+            json!({"question":self.question,"attachment":self.context.as_ref().map(|a|&a.lines)});
+        if let Some(a) = &self.context {
+            request["scope"] = json!(a.label);
+            let summary: Vec<_> = a.summary().collect();
+            if !summary.is_empty() {
+                request["summary"] = json!(summary);
+            }
+        }
+        request
     }
 }
 
@@ -331,22 +316,29 @@ impl Files {
             cx.notify();
             return;
         }
-        let last = chat.turns.pop().unwrap();
+        let last = chat.turns.last().unwrap();
+        let same_place = self.browser.active_pane == last.side
+            && self.browser.tab(last.side).path == last.directory;
+        let question = last.question.clone();
         chat.attachment = last.context.clone();
-        chat.draft(&last.question, w, cx);
-        if self.browser.active_pane == last.side
-            && self.browser.tab(last.side).path == last.directory
-        {
-            self.send_chat(w, cx);
+        chat.draft(&question, w, cx);
+        if same_place {
+            self.submit_chat(true, w, cx);
         } else {
             self.chat.notice = Some("所在目录已变化，请核对草稿后重新发送。".into());
-        }
-        if !self.chat.busy() {
-            self.chat.turns.push(last);
         }
     }
 
     fn send_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let retry = matches!(self.panel, Panel::ChatScope { retry: true });
+        self.submit_chat(retry, w, cx);
+    }
+
+    fn submit_chat(&mut self, retry: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let reviewed = matches!(self.panel, Panel::ChatScope { .. });
+        if reviewed {
+            self.cancel_overlay(w, cx);
+        }
         let chat = &mut self.chat;
         if chat.busy() {
             return;
@@ -392,6 +384,16 @@ impl Files {
             cx.notify();
             return;
         }
+        if !reviewed
+            && chat
+                .attachment
+                .as_ref()
+                .is_some_and(Attachment::needs_review)
+        {
+            chat.notice = None;
+            self.show_scope(retry, w, cx);
+            return;
+        }
         chat.notice = None;
         chat.choosing = false;
         chat.show_history = false;
@@ -405,6 +407,11 @@ impl Files {
             answer: String::new(),
             error: None,
         };
+        // Keep the previous answer while reviewing or editing a retry.
+        // It is neither lost on cancellation nor included in its own prompt.
+        if retry {
+            chat.turns.pop();
+        }
         chat.respondent = Some(provider.clone());
         chat.running = Some(assistant::ask_with_instructions(
             provider,
@@ -455,6 +462,43 @@ impl Files {
         );
         self.chat.draft("请根据清单建议文件分组。", w, cx);
     }
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn demo_enriched_sent(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.chat.poll();
+        assert_eq!(self.chat.turns.len(), 1);
+        let request = self.chat.turns[0].request();
+        assert_eq!(request["attachment"].as_array().unwrap().len(), 13);
+        let sent = request.to_string();
+        for phrase in [
+            "修改时间",
+            "递归共 3 项",
+            "所在卷总容量",
+            "子文件夹",
+            "智能诊断",
+        ] {
+            assert!(sent.contains(phrase), "{phrase}");
+        }
+        assert!(!sent.contains("草稿.psd") && !sent.contains("工作资料"));
+        let answer = self.chat.turns[0].answer.clone();
+        assert!(!answer.is_empty());
+        self.retry_chat(w, cx);
+        assert!(matches!(self.panel, Panel::ChatScope { retry: true }));
+        assert!(self.outgoing_turns().is_empty());
+        self.cancel_overlay(w, cx);
+        assert_eq!(self.chat.turns[0].answer, answer);
+        assert!(!self.chat.busy());
+        self.chat.attachment = None;
+        self.chat.draft("", w, cx);
+        self.retry_chat(w, cx);
+        assert!(matches!(self.panel, Panel::ChatScope { retry: true }));
+        self.send_chat(w, cx);
+        assert!(self.chat.busy());
+        self.chat.poll();
+        assert_eq!(self.chat.turns.len(), 1);
+        assert_eq!(self.chat.turns[0].request(), request);
+        self.chat.reset(w, cx);
+    }
+
     #[cfg(feature = "ui-smoke")]
     pub(super) fn demo_answer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.chat.poll();

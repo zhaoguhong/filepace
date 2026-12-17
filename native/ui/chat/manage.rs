@@ -8,6 +8,7 @@ mod view;
 #[derive(Default)]
 pub(super) struct Management {
     editor: Option<Editor>,
+    pub(super) cached_dsh: Option<PathBuf>,
     checks: HashMap<&'static str, Check>,
     testing: Option<Testing>,
     confirm: Option<Provider>,
@@ -18,13 +19,13 @@ struct Testing {
     live: bool,
     run: Running,
     reply: String,
-    models: Vec<String>,
+    models: assistant::ModelOptions,
 }
 
 struct Check {
     provider: Provider,
     probe: Option<String>,
-    models: Vec<String>,
+    models: assistant::ModelOptions,
     replied: bool,
     error: Option<String>,
 }
@@ -63,15 +64,19 @@ impl Management {
         let result = self.checks.entry(provider.method).or_insert_with(|| Check {
             provider: provider.clone(),
             probe: None,
-            models: vec![],
+            models: Default::default(),
             replied: false,
             error: None,
         });
         if result.provider != *provider {
-            if result.provider.executable != provider.executable {
-                result.models.clear();
-                result.probe = None;
+            if result.provider.executable != provider.executable
+                || result.provider.args != provider.args
+            {
+                result.models = Default::default();
             }
+            result.probe = None;
+            result.models.current.clear();
+            result.models.current_effort.clear();
             result.provider = provider.clone();
             result.replied = false;
             result.error = None;
@@ -131,6 +136,8 @@ impl Management {
 
 #[derive(Clone, Default, PartialEq)]
 struct Options {
+    name: String,
+    args: String,
     path: String,
     model: String,
     effort: String,
@@ -138,7 +145,18 @@ struct Options {
 
 impl Options {
     fn load(prefs: &AssistantPrefs, method: &str) -> Self {
+        let custom = method == "custom-acp";
         Self {
+            name: if custom {
+                prefs.custom_name.clone()
+            } else {
+                String::new()
+            },
+            args: if custom {
+                prefs.custom_args.clone()
+            } else {
+                String::new()
+            },
             path: prefs.paths.get(method).cloned().unwrap_or_default(),
             model: prefs.models.get(method).cloned().unwrap_or_default(),
             effort: prefs.efforts.get(method).cloned().unwrap_or_default(),
@@ -146,6 +164,10 @@ impl Options {
     }
 
     fn save(self, prefs: &mut AssistantPrefs, method: &str) {
+        if method == "custom-acp" {
+            prefs.custom_name = self.name;
+            prefs.custom_args = self.args;
+        }
         for (map, value) in [
             (&mut prefs.paths, self.path),
             (&mut prefs.models, self.model),
@@ -166,6 +188,8 @@ struct Editor {
     original_method: &'static str,
     saved_method: Option<String>,
     initial: Options,
+    name: Entity<InputState>,
+    args: Entity<InputState>,
     path: Entity<InputState>,
     model: Entity<InputState>,
     effort: String,
@@ -177,6 +201,8 @@ struct Editor {
 impl Editor {
     fn read(&self, cx: &App) -> Options {
         Options {
+            name: self.name.read(cx).value().trim().to_string(),
+            args: self.args.read(cx).value().trim().to_string(),
             path: self.path.read(cx).value().trim().to_string(),
             model: self.model.read(cx).value().trim().to_string(),
             effort: self.effort.clone(),
@@ -207,7 +233,7 @@ impl Files {
         let mut program = assistant::fixture();
         program.id = "codex";
         program.method = "codex";
-        program.label = "Codex";
+        program.label = "Codex".into();
         program.executable = PathBuf::from(if cfg!(windows) {
             r"C:\FilepaceTests\codex.exe"
         } else {
@@ -218,7 +244,7 @@ impl Files {
         self.select_assistant(0, Some("codex"), w, cx);
         self.check_assistant(program.clone(), false, cx);
         assert!(self.chat.management.poll());
-        self.chat.management.update_check(&program).models =
+        self.chat.management.update_check(&program).models.ids =
             vec!["example-small".into(), "example-large".into()];
         assert_eq!(self.chat.management.status(&program), "已验证程序");
         self.check_assistant(program.clone(), true, cx);
@@ -228,6 +254,40 @@ impl Files {
         assert_eq!(self.chat.management.status(&program), "已回复");
         program.model = "changed-model".into();
         assert_eq!(self.chat.management.status(&program), "已检测到");
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(in crate::ui) fn demo_model_list(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let provider = assistant::fixture_deepseek();
+        let i = assistant::CATALOG
+            .iter()
+            .position(|p| p.id == provider.id)
+            .unwrap();
+        self.chat.scan_id += 1;
+        self.chat.scanning = false;
+        self.chat.all_providers = vec![provider.clone()];
+        self.select_assistant(i, None, w, cx);
+        let options = self.chat.management.update_check(&provider);
+        options.probe = Some("ACP v1 会话已建立".into());
+        let first = r#"["deepseek-official","deepseek-v4-flash"]"#.to_owned();
+        let second = r#"["deepseek-official","deepseek-v4-pro"]"#.to_owned();
+        options.models = assistant::ModelOptions {
+            ids: vec![first.clone(), second.clone()],
+            labels: HashMap::from([
+                (first.clone(), "DeepSeek API · DeepSeek-V4-Flash".into()),
+                (second, "DeepSeek API · DeepSeek-V4-Pro".into()),
+            ]),
+            current: first,
+            efforts: ["off", "low", "high", "max"].map(str::to_owned).to_vec(),
+            current_effort: "high".into(),
+        };
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(in crate::ui) fn demo_model_chosen(&self, cx: &App) {
+        let options = self.chat.management.editor.as_ref().unwrap().read(cx);
+        assert_eq!(options.model, r#"["deepseek-official","deepseek-v4-pro"]"#);
+        assert_eq!(options.effort, "off");
     }
 
     pub(in crate::ui) fn open_assistants(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -296,7 +356,16 @@ impl Files {
             method,
             original_method,
             saved_method,
-            path: field("留空自动检测，或填入程序的绝对路径", &initial.path),
+            name: field("例如 我的本地助手", &initial.name),
+            args: field("例如 --profile acp，或输入 JSON 字符串数组", &initial.args),
+            path: field(
+                if method == "custom-acp" {
+                    "本机 ACP 程序的绝对路径"
+                } else {
+                    "留空自动检测，或填入程序的绝对路径"
+                },
+                &initial.path,
+            ),
             model: field("留空使用默认模型，或填写模型 ID", &initial.model),
             effort: initial.effort.clone(),
             initial,
@@ -379,7 +448,20 @@ impl Files {
             }
             return;
         }
-        if let Err(e) = assistant::validate_model(&options.model) {
+        if edit.method == "custom-acp" && options != Options::default() {
+            if options.path.is_empty() {
+                edit.error = Some("请选择本机的 ACP 程序。".into());
+                cx.notify();
+                return;
+            }
+            if let Err(e) = assistant::custom_arguments(&options.name, &options.args) {
+                edit.error = Some(e);
+                cx.notify();
+                return;
+            }
+        }
+        if let Err(e) = assistant::CATALOG[edit.product].validate_model(edit.method, &options.model)
+        {
             edit.error = Some(e);
             cx.notify();
             return;
@@ -446,6 +528,12 @@ impl Files {
                     if assistant::CATALOG[product].adapter().is_some() {
                         prefs.methods.insert(id.into(), method.into());
                     }
+                    if method == "custom-acp" && options == Options::default() {
+                        if prefs.default == id {
+                            prefs.default.clear();
+                        }
+                        prefs.hidden.remove(id);
+                    }
                     options.save(prefs, method);
                 });
                 if close {
@@ -488,7 +576,7 @@ impl Files {
                 live,
                 run,
                 reply: String::new(),
-                models: vec![],
+                models: Default::default(),
             });
         }
         cx.notify();
@@ -528,6 +616,7 @@ mod tests {
             path: "/bin/tool".to_owned(),
             model: "custom-model".to_owned(),
             effort: "high".to_owned(),
+            ..Options::default()
         };
         options.save(&mut prefs, "codex-acp");
         prefs.default = "claude".to_owned();
@@ -543,6 +632,38 @@ mod tests {
         assert!(prefs.visible(&gone).is_empty());
         Options::default().save(&mut prefs, "codex-acp");
         assert!(prefs.paths.is_empty() && prefs.models.is_empty() && prefs.efforts.is_empty());
+    }
+
+    #[test]
+    fn custom_preferences_round_trip_and_process_changes_clear_diagnostics() {
+        let mut prefs = AssistantPrefs::default();
+        let config = Options {
+            name: "我的助手".into(),
+            path: "/bin/tool".into(),
+            args: r#"["--name","demo agent"]"#.into(),
+            model: r#"["local","model"]"#.into(),
+            effort: "off".into(),
+        };
+        config.clone().save(&mut prefs, "custom-acp");
+        let encoded = serde_json::to_string(&prefs).unwrap();
+        prefs = serde_json::from_str(&encoded).unwrap();
+        assert!(config == Options::load(&prefs, "custom-acp"));
+        Options::default().save(&mut prefs, "custom-acp");
+        assert_eq!(prefs, AssistantPrefs::default());
+        let mut p = programs().remove(0);
+        let mut manager = Management::default();
+        let check = manager.update_check(&p);
+        check.models.ids.push("local".to_owned());
+        check.models.current = "local".into();
+        check.probe = Some("OK".into());
+        p.model = "new".into();
+        let check = manager.update_check(&p);
+        assert!(check.models.current.is_empty() && check.probe.is_none());
+        assert_eq!(check.models.ids, ["local"]);
+        let old = sessions::Connection::from(&p);
+        p.args.push("another-profile".into());
+        assert_ne!(old, sessions::Connection::from(&p));
+        assert!(manager.update_check(&p).models.ids.is_empty());
     }
 
     #[test]

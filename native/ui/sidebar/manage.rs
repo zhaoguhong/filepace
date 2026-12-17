@@ -423,7 +423,7 @@ impl Files {
             }
             if current.id == "locations"
                 && let Action::Go(pth) = &link.action
-                && link.icon == "hard-drive"
+                && matches!(link.icon, "hard-drive" | "cloud")
             {
                 title = title.child(
                     div()
@@ -444,11 +444,13 @@ impl Files {
                     .focus_visible(move |s| s.border_1().border_color(p.accent))
                     .aria_label(link.title.clone())
                     .aria_selected(visible)
-                    .h(px(if path.is_some() || link.icon == "hard-drive" {
-                        46.
-                    } else {
-                        32.
-                    }))
+                    .h(px(
+                        if path.is_some() || matches!(link.icon, "hard-drive" | "cloud") {
+                            46.
+                        } else {
+                            32.
+                        },
+                    ))
                     .cursor_pointer()
                     .min_w_0()
                     .flex_1()

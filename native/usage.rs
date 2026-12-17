@@ -22,6 +22,7 @@ pub struct Report {
     pub root: PathBuf,
     pub bytes: u64,
     pub files: u64,
+    pub folders: u64,
     pub skipped: usize,
     pub disk: Option<(u64, u64)>,
     pub children: Vec<Item>,
@@ -94,6 +95,41 @@ fn rank(rows: &mut Vec<Item>, item: Item, limit: usize) {
 }
 
 pub fn scan(path: &Path, cancel: &Cancel) -> Result<Report, String> {
+    collect(path, cancel, Scan::Analysis)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    Direct,
+    Recursive,
+}
+
+enum Scan {
+    Analysis,
+    Counts(Depth),
+}
+
+pub fn count(path: &Path, depth: Depth, cancel: &Cancel) -> Result<Report, String> {
+    collect(path, cancel, Scan::Counts(depth))
+}
+
+pub fn volume_space(path: &Path) -> Option<(u64, u64)> {
+    fs2::statvfs(path)
+        .ok()
+        .map(|d| (d.total_space(), d.available_space()))
+        .filter(|&(total, free)| total > 0 && free <= total)
+}
+
+#[cfg(target_os = "macos")]
+fn outside_volume(root: &Path, device: u64, path: &Path, other: u64) -> bool {
+    // APFS presents parts of the Data volume through firmlinks at the
+    // startup root. Visiting the original mount as well counts them twice.
+    device != other
+        || (root == Path::new("/")
+            && (path == Path::new("/System/Volumes") || path == Path::new("/Volumes")))
+}
+
+fn collect(path: &Path, cancel: &Cancel, mode: Scan) -> Result<Report, String> {
     let check = || {
         if cancel.load(Ordering::Relaxed) {
             Err("已取消")
@@ -108,10 +144,32 @@ pub fn scan(path: &Path, cancel: &Cancel) -> Result<Report, String> {
     if !meta.is_dir() || is_link(&meta) {
         return Err("请选择普通文件夹，无法分析链接或文件".into());
     }
+    if filepace_engine::is_placeholder(&meta) {
+        return Err("文件夹尚未下载，无法统计".into());
+    }
     let mut report = Report {
         root,
         ..Report::default()
     };
+    // WalkDir opens a directory before applying its depth limit. For an
+    // explicitly one-level request, never even open a child directory.
+    if matches!(mode, Scan::Counts(Depth::Direct)) {
+        for entry in fs::read_dir(&report.root).map_err(|e| e.to_string())? {
+            check()?;
+            match entry.and_then(|item| item.metadata()) {
+                Ok(info) if !is_link(&info) && info.is_dir() => report.folders += 1,
+                Ok(info) if !is_link(&info) && info.is_file() => {
+                    report.files += 1;
+                    report.bytes = report.bytes.saturating_add(info.len());
+                }
+                _ => report.skipped += 1,
+            }
+        }
+        check()?;
+        return Ok(report);
+    }
+    #[cfg(target_os = "macos")]
+    let device = std::os::unix::fs::MetadataExt::dev(&meta);
     let mut totals = HashMap::<&str, u64>::new();
     let now = std::time::SystemTime::now();
     // WalkDir visits each subtree consecutively. Retain only the active
@@ -138,7 +196,13 @@ pub fn scan(path: &Path, cancel: &Cancel) -> Result<Report, String> {
             rank(&mut report.children, previous, 100);
         }
         let meta = match entry.metadata() {
-            Ok(meta) if !is_link(&meta) && (meta.is_dir() || meta.is_file()) => meta,
+            Ok(meta)
+                if !is_link(&meta)
+                    && (meta.is_file()
+                        || (meta.is_dir() && !filepace_engine::is_placeholder(&meta))) =>
+            {
+                meta
+            }
             _ => {
                 if entry.file_type().is_dir() {
                     walker.skip_current_dir();
@@ -148,7 +212,19 @@ pub fn scan(path: &Path, cancel: &Cancel) -> Result<Report, String> {
             }
         };
         if meta.is_dir() {
-            if direct {
+            #[cfg(target_os = "macos")]
+            if outside_volume(
+                &report.root,
+                device,
+                entry.path(),
+                std::os::unix::fs::MetadataExt::dev(&meta),
+            ) {
+                walker.skip_current_dir();
+                report.skipped += 1;
+                continue;
+            }
+            report.folders += 1;
+            if direct && matches!(mode, Scan::Analysis) {
                 folder = Some(Item {
                     path: entry.into_path(),
                     bytes: 0,
@@ -160,6 +236,9 @@ pub fn scan(path: &Path, cancel: &Cancel) -> Result<Report, String> {
         let bytes = meta.len();
         report.bytes = report.bytes.saturating_add(bytes);
         report.files += 1;
+        if matches!(mode, Scan::Counts(_)) {
+            continue;
+        }
         let category = category(entry.path());
         let total = totals.entry(category).or_default();
         *total = total.saturating_add(bytes);
@@ -193,9 +272,9 @@ pub fn scan(path: &Path, cancel: &Cancel) -> Result<Report, String> {
     report
         .categories
         .sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    report.disk = fs2::statvfs(&report.root)
-        .ok()
-        .map(|d| (d.total_space(), d.available_space()));
+    if matches!(mode, Scan::Analysis) {
+        report.disk = volume_space(&report.root);
+    }
     check()?;
     Ok(report)
 }
@@ -203,6 +282,52 @@ pub fn scan(path: &Path, cancel: &Cancel) -> Result<Report, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn startup_scan_excludes_other_mounts_and_the_duplicate_data_tree() {
+        let root = Path::new("/");
+        for path in ["/System/Volumes", "/Volumes"] {
+            assert!(outside_volume(root, 1, Path::new(path), 1));
+        }
+        for path in ["/Users", "/Applications", "/System", "/System/Library"] {
+            assert!(!outside_volume(root, 1, Path::new(path), 1));
+        }
+        let external = Path::new("/Volumes/Photos");
+        assert!(outside_volume(root, 1, external, 2));
+        assert!(!outside_volume(external, 2, &external.join("Library"), 2));
+        assert!(outside_volume(external, 2, &external.join("Other"), 3));
+    }
+
+    #[test]
+    fn assistant_counts_respect_depth_and_never_follow_links_or_collect_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let d = temp.path().join("sample");
+        fs::create_dir_all(d.join("one/two")).unwrap();
+        fs::write(d.join("a"), b"123").unwrap();
+        fs::write(d.join("one/two/b"), b"45678").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(temp.path(), d.join("cycle")).unwrap();
+        let cancel = Cancel::default();
+        for (depth, expected) in [(Depth::Direct, (1, 1, 3)), (Depth::Recursive, (2, 2, 8))] {
+            let r = count(&d, depth, &cancel).unwrap();
+            assert_eq!((r.files, r.folders, r.bytes), expected);
+            assert!(
+                r.disk.is_none()
+                    && r.largest.is_empty()
+                    && r.children.is_empty()
+                    && r.findings.is_empty()
+            );
+            #[cfg(unix)]
+            assert_eq!(r.skipped, 1);
+        }
+        #[cfg(unix)]
+        assert!(count(&d.join("cycle"), Depth::Recursive, &cancel).is_err());
+        assert!(count(&d.join("a"), Depth::Direct, &cancel).is_err());
+        cancel.store(true, Ordering::Relaxed);
+        assert!(count(&d, Depth::Recursive, &cancel).is_err());
+        assert_eq!(fs::read(d.join("one/two/b")).unwrap(), b"45678");
+    }
 
     #[test]
     fn refresh_preserves_drill_down_history_and_failed_scan_keeps_last_snapshot() {

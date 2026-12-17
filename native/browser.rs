@@ -267,6 +267,18 @@ impl Browser {
         self.directories.events.clone()
     }
 
+    #[cfg(feature = "ui-smoke")]
+    pub fn demo_cloud(&mut self, enabled: bool) {
+        use crate::cloud::State;
+        for (row, state) in self.rows[0]
+            .iter_mut()
+            .filter(|e| !e.is_dir)
+            .zip([State::OnlineOnly, State::Downloading])
+        {
+            Arc::make_mut(row).cloud = enabled.then_some(state);
+        }
+    }
+
     pub fn entries(&self, side: usize) -> &[Arc<Entry>] {
         &self.rows[side]
     }

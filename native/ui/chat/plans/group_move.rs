@@ -88,7 +88,7 @@ impl Files {
         let mut paths = Vec::new();
         for (&row, &number) in rows.iter().zip(&group.items) {
             let entry = &entries[row];
-            if context.entry_line(entry) != context.lines[number - 1] {
+            if context.items.get(number - 1) != Some(&Source::entry(entry)) {
                 return None;
             }
             paths.push(entry.path.clone());

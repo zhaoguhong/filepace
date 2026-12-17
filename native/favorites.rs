@@ -51,6 +51,7 @@ impl VolumeSpace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
+    Cloud(Favorite),
     #[cfg(target_os = "macos")]
     Computer(String),
     #[cfg(target_os = "macos")]
