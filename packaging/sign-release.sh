@@ -4,8 +4,8 @@ set -euo pipefail
 version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 bundle=$1
-mac="Filepace_${version}_aarch64.dmg"
 win="Filepace_${version}_x64-setup.exe"
+installers=("Filepace_${version}_aarch64.dmg" "Filepace_${version}_x64.dmg" "$win")
 archive=Filepace.app.tar.gz
 public=$(cat packaging/update.pub)
 umask 077
@@ -13,7 +13,7 @@ temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
 printf '%s' "$FILEPACE_UPDATE_SIGNING_KEY" | base64 --decode > "$temp/key"
 unset FILEPACE_UPDATE_SIGNING_KEY
-for name in "$mac" "$win"; do
+for name in "${installers[@]}"; do
     bash packaging/sign-update.sh "$temp/key" "$bundle/$name" <<< ""
 done
 # Tauri requires a base64 envelope and TAB-delimited authenticated version.
@@ -24,15 +24,17 @@ for name in "$archive" "$win"; do
     minisign -V -P "$public" -m "$bundle/$name" -x "$temp/$name.sig"
 done
 mkdir "$bundle/updates"
-mv "$bundle/$mac.sig" "$bundle/$win.sig" "$bundle/updates/"
-python3 - "$version" "$temp" "$bundle/updates" "$mac" "$win" <<'PY'
+for name in "${installers[@]}"; do
+    mv "$bundle/$name.sig" "$bundle/updates/"
+done
+python3 - "$version" "$temp" "$bundle/updates" "${installers[@]}" <<'PY'
 import base64, json, pathlib, sys
-version, private, output, mac, win = sys.argv[1:]
+version, private, output, *installers = sys.argv[1:]
 release = f'https://github.com/zhaoguhong/filepace/releases/download/v{version}'
 # Mirror only the fields validated by the native release selector.
 folder = pathlib.Path(output)
 assets = []
-for name in (mac, win):
+for name in installers:
     for path in (folder.parent / name, folder / (name + '.sig')):
         assets.append(dict(name=path.name, size=path.stat().st_size, state='uploaded',
                            browser_download_url=f'{release}/{path.name}'))

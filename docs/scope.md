@@ -1,5 +1,13 @@
 # Native desktop verification
 
+## Intel Mac packaging · 2026-12-17
+
+On Apple Silicon with macOS 15.6.1, both the native workspace and the x86_64 release tests under Rosetta passed 257 tests with five skipped each. The Intel executable reports a macOS 12.0 deployment target. Both DMGs passed read-only mount, signature and content checks. The Intel app copied from its DMG opened two windows twice from a temporary profile with single-pane and split sessions. The profile and sample file stayed unchanged.
+
+The native graphical suite passed. The first Rosetta run timed out waiting for the app icon, HEIC thumbnail and idle queue. Two unchanged reruns passed, including a captured grid showing both images. The timeout cause remains unknown. Intel hardware, older Metal GPUs and macOS 12 still need hands-on checks.
+
+Local packaging checks used both Mac DMGs, a placeholder Windows installer and a disposable signing key. All three native signatures and the signed manifest verified. The updater selected the matching installer for each target and rejected the other Mac architecture. The legacy manifest retained its Apple Silicon and Windows entries.
+
 ## Filepace 0.20.2 release · 2026-12-15
 
 The [release workflow](https://github.com/zhaoguhong/filepace/actions/runs/49504687278) built commit `684dc0d`. The macOS workspace passed 257 tests with five skipped. Windows passed 231 with four skipped. Both platforms passed the two separate exporter tests. Both passed the case-only rename, undo, replacement protection, Unicode batch rename and hidden file checks.

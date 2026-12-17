@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 const MAC: &str = "aarch64.dmg";
+const INTEL_MAC: &str = "x64.dmg";
 const WINDOWS: &str = "x64-setup.exe";
 const TEST_KEY: &str = "RWRmaXh0dXJlMfmWzOqyZo+s6l/ac8745tUF6IZpDgG+Z4vvQT+VugpU";
 const NAME: &str = "Filepace_0.16.0_aarch64.dmg";
@@ -68,6 +69,8 @@ fn requires_higher_stable_semver_and_project_native_channel() {
 #[test]
 fn requires_exact_platform_name_size_and_repository_url() {
     let mut data = release("0.16.0", MAC);
+    assert!(parse(&data, INTEL_MAC).is_none());
+    assert!(parse(&release("0.16.0", INTEL_MAC), MAC).is_none());
     assert!(parse(&data, WINDOWS).is_none());
     let signed = parse(&data, MAC).unwrap();
     assert!(signed.can_install());
@@ -118,13 +121,13 @@ fn rejects_replays_and_unsigned_changes_to_channel_version_or_platform() {
 }
 
 // Packaging fixture signed with an ephemeral test key, not the release key.
-const FEED_KEY: &str = "RWR7bNKE6oHqmcldd+Tl2PiV9/6g90uYMbWydx0NcgVChykI7urttntZ";
+const FEED_KEY: &str = "RWS5o/DxQw4QzpVsF53I7sPU5R4gyDr6in+aGLSegoLFuP68a96526FC";
 const FEED: &[u8] = include_bytes!("fixtures/native-latest.json");
 const FEED_SIG: &[u8] = include_bytes!("fixtures/native-latest.json.sig");
 
 #[test]
-fn direct_downloads_find_both_installers_without_api_access() {
-    for target in [WINDOWS, MAC] {
+fn direct_downloads_find_each_signed_installer_without_api_access() {
+    for (target, size) in [(WINDOWS, 17), (MAC, 17), (INTEL_MAC, 13)] {
         for current in ["0.20.1", "0.20.2", "0.21.0"] {
             let selected = check_sources(
                 current,
@@ -148,7 +151,8 @@ fn direct_downloads_find_both_installers_without_api_access() {
                 let release = selected.unwrap();
                 assert_eq!(release.version, "0.20.2");
                 assert!(release.can_install());
-                assert_eq!(release.size(), 17);
+                assert_eq!(release.name, format!("Filepace_0.20.2_{target}"));
+                assert_eq!(release.size(), size);
             } else {
                 assert!(selected.is_none());
             }

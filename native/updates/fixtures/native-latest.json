@@ -16,6 +16,18 @@
       "browser_download_url": "https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg.sig"
     },
     {
+      "name": "Filepace_0.20.2_x64.dmg",
+      "size": 13,
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64.dmg"
+    },
+    {
+      "name": "Filepace_0.20.2_x64.dmg.sig",
+      "size": 321,
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64.dmg.sig"
+    },
+    {
       "name": "Filepace_0.20.2_x64-setup.exe",
       "size": 17,
       "state": "uploaded",

@@ -41,7 +41,7 @@ jobs:
             migration
       - name: Exclude cached installers from this release
         shell: bash
-        run: rm -rf -- target/release/bundle
+        run: rm -rf -- target/release/bundle target/x86_64-apple-darwin/release/bundle
       - name: Check Metal tools
         if: runner.os == 'macOS'
         run: |
@@ -79,10 +79,25 @@ jobs:
       - name: Build the native app
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: cargo build --release --locked --bin filepace
-      - name: Package and verify the Mac app and DMG
+      - name: Package and verify the Apple Silicon app and DMG
         if: runner.os == 'macOS'
         working-directory: ${{ steps.source.outputs.root || '.' }}
-        run: bash packaging/macos.sh
+        run: |
+          test "$(lipo -archs "$GITHUB_WORKSPACE/target/release/filepace")" = arm64
+          bash packaging/macos.sh
+      - name: Build, package and verify the Intel Mac app and DMG
+        if: runner.os == 'macOS'
+        working-directory: ${{ steps.source.outputs.root || '.' }}
+        env:
+          # Match GPUI's precompiled Metal shaders.
+          MACOSX_DEPLOYMENT_TARGET: '12.0'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --release --locked --bin filepace --target x86_64-apple-darwin
+          target="$GITHUB_WORKSPACE/target"
+          intel="$target/x86_64-apple-darwin"
+          CARGO_TARGET_DIR="$intel" bash packaging/macos.sh
+          mv "$intel"/release/bundle/Filepace_*_x64.dmg "$target/release/bundle/"
       - name: Package the current-user Windows installer
         if: runner.os == 'Windows'
         shell: powershell

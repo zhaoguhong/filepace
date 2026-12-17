@@ -1,6 +1,6 @@
 # Native desktop releases
 
-The desktop workflow builds an Apple Silicon disk image and a Windows x64 current-user installer. These builds use the Rust workspace and the platform packaging scripts. The optional [settings exporter](../migration/README.md) is a separate project. Keep it outside native application bundles and installers.
+The desktop workflow builds separate Apple Silicon and Intel Mac disk images and a Windows x64 current-user installer. These builds use the Rust workspace and the platform packaging scripts. The optional [settings exporter](../migration/README.md) is a separate project. Keep it outside native application bundles and installers.
 
 ## Build
 
@@ -18,12 +18,26 @@ Use the Rust toolchain pinned by `rust-toolchain.toml`. Build the app on the tar
 | macOS with Xcode and Metal tools | `bash packaging/macos.sh` | `Filepace.app` and `Filepace_<version>_aarch64.dmg` on Apple Silicon |
 | Windows with MSVC, Windows SDK and NSIS 3 | `.\packaging\windows.ps1` | `Filepace_<version>_x64-setup.exe` |
 
+### Intel Mac build
+
+On a Mac with Xcode and Metal tools, build the x86_64 executable in its own target directory. The deployment target matches GPUI’s Metal shaders. Keep the Apple Silicon app and its legacy updater archive in the original bundle directory.
+
+```sh
+rustup target add x86_64-apple-darwin
+MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --bin filepace --target x86_64-apple-darwin
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/x86_64-apple-darwin" bash packaging/macos.sh
+```
+
+The Intel disk image is `target/x86_64-apple-darwin/release/bundle/Filepace_<version>_x64.dmg`. The workflow moves only this DMG into the shared macOS artifact. The native updater selects each Mac architecture separately. The legacy Tauri feed still offers Apple Silicon and Windows only.
+
+### Package verification
+
 The Mac script stages the app and resources, applies an ad-hoc signature and verifies the compressed disk image. It mounts the image read-only, checks the app signature and Applications link, compares the executable and license files, then detaches the volume. The Windows script checks the executable's x64 architecture and embedded version against the package manifest before compiling the installer. Both scripts print the installer's SHA-256 digest and leave installed apps untouched.
 
 ## Check the release candidate
 
 1. Dispatch **Desktop checks and installers** with **Upload native installers and matching source** enabled. Confirm the run's commit matches the candidate. The macOS job runs native tests and builds from a clean extraction of that commit. The Windows job installs and exercises the release build as a standard user. Download both installer artifacts and **Filepace-source**. Check the SHA-256 digests of the files inside the artifact wrappers against the job logs.
-2. Mount the DMG read-only. Copy the app to a temporary folder, check `codesign --verify --strict` and launch the copied executable with `FILEPACE_DATA_DIR` set to an empty temporary directory. On Windows follow [the installation matrix](windows-installation.md).
+2. Check both Mac DMGs on their respective hardware. Confirm the expected executable architecture with `lipo -archs`. On Intel, check rendering on a Metal-capable GPU and record the macOS version. Mount each DMG read-only. Copy the app to a temporary folder, check `codesign --verify --strict` and launch the copied executable with `FILEPACE_DATA_DIR` set to an empty temporary directory. On Windows follow [the installation matrix](windows-installation.md).
 3. Open temporary directories in two panes. Check independent tabs and selections, changes on disk, cancellation, name conflicts and restart. Verify that unfinished file operations block exit. For each copy or move compare destination bytes to a saved reference. A copy must leave the source intact, and a completed move must remove it only after the destination commits.
 4. Verify every advertised integration on each platform. Check Finder or Explorer drag-in and drag-out separately from transfers between Filepace panes and windows. Test pressing and releasing Option on macOS or Ctrl on Windows during the gesture. Record unsupported cases in the release notes and the scenarios actually exercised in [the platform notes](scope.md).
 5. Check that a temporary native profile restores its single-pane and split windows, theme, dark appearance and interrupted-operation records after a restart. Confirm that startup ignores any unrelated export files.
@@ -40,7 +54,7 @@ Publish previews as GitHub pre-releases and leave the current stable release mar
 
 For a stable release, set `version` in the root `[workspace.package]` table to `X.Y.Z` and refresh both local package entries in `Cargo.lock` before building. Use the matching tag `vX.Y.Z` and upload the final installers under their original filenames. The [native updater](../native/updates.rs) checks the latest regular GitHub release. It accepts versions from `0.15.0` onward that are newer than the running build. For example, `0.20.0-rc.1` can update to `0.20.0`. Drafts, pre-releases and tags with build metadata are ignored.
 
-For stable builds, also enable **Sign stable updates from main**. After both platform jobs pass, the workflow signs the installers using the existing repository update key on a separate runner. Download **Filepace-updates**. Publish both native installer signatures, `native-latest.json`, `native-latest.json.sig`, `latest.json`, `Filepace.app.tar.gz` and its signature alongside the installers and source. The Windows installer has a second, Tauri-compatible signature embedded in the manifest. Verify both formats against the pinned public key. Never substitute the Tauri signature for the native installer signature.
+For stable builds, also enable **Sign stable updates from main**. After both platform jobs pass, the workflow signs the installers using the existing repository update key on a separate runner. Download **Filepace-updates**. Publish all three native installer signatures, `native-latest.json`, `native-latest.json.sig`, `latest.json`, `Filepace.app.tar.gz` and its signature alongside the installers and source. The Windows installer has a second, Tauri-compatible signature embedded in the manifest. Verify both formats against the pinned public key. Never substitute the Tauri signature for the native installer signature.
 
 The new native updater first downloads the signed manifest and its signature from `releases/latest/download/`. Verify both files through this route after publishing. If the manifest is unavailable or fails verification, the app checks the GitHub API. Versions 0.20.0 and 0.20.1 use only the API. Users who hit the API limit on these versions can install the newer release manually.
 
@@ -50,19 +64,21 @@ The new native updater first downloads the signed manifest and its signature fro
 
 Complete any platform signing and notarization before signing updates. Filepace uses a separate Minisign signature for each final installer. This signature authenticates the download inside Filepace. Gatekeeper and SmartScreen still apply their own checks.
 
-For offline native signing, on the signing machine, install Minisign and set `FILEPACE_MINISIGN_KEY` to the path of the existing Filepace update secret key in Minisign format. Keep the key outside the checkout. Place both final installers in the same bundle directory. Run the following from the repository root, replacing the example version with the release version.
+For offline native signing, on the signing machine, install Minisign and set `FILEPACE_MINISIGN_KEY` to the path of the existing Filepace update secret key in Minisign format. Keep the key outside the checkout. Place all three final installers in the same bundle directory. Run the following from the repository root, replacing the example version with the release version.
 
 ```sh
 version=0.20.0
 bundle=target/release/bundle
 mac="$bundle/Filepace_${version}_aarch64.dmg"
+intel="$bundle/Filepace_${version}_x64.dmg"
 win="$bundle/Filepace_${version}_x64-setup.exe"
 bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$mac"
+bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$intel"
 bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$win"
-shasum -a 256 "$mac" "$win"
+shasum -a 256 "$mac" "$intel" "$win"
 ```
 
-The [signing script](../packaging/sign-update.sh) binds the native channel, version and exact installer filename to the signature. It verifies the result against the [public key](../packaging/update.pub) embedded in Filepace and refuses to replace an existing signature. For a separate Intel Mac build use the `_x64.dmg` suffix.
+The [signing script](../packaging/sign-update.sh) binds the native channel, version and exact installer filename to the signature. It verifies the result against the [public key](../packaging/update.pub) embedded in Filepace and refuses to replace an existing signature.
 
 Upload each installer and its adjacent `.sig` file to the same release. Publish the final SHA-256 digests in the release notes. Filepace accepts installers up to 512 MiB and signatures up to 8 KiB. Check the uploaded filenames and digests against the signed originals before marking the release as latest.
 

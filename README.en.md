@@ -18,6 +18,8 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 | [macOS · Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_aarch64.dmg) | Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. |
 | [Windows · x64](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/Filepace_0.20.2_x64-setup.exe) | Run the installer for the current user. Direct3D 11 is required. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md) |
 
+**Intel Macs** The 0.20.2 release only includes a Mac download for Apple Silicon. You can [build the Intel DMG from source](docs/releases.md#intel-mac-build). It targets macOS 12 or later and requires a Metal-capable GPU.
+
 **Upgrading from 0.20.0 or 0.20.1** Choose 设置 → 更新与关于 → 检查更新. If GitHub rate limits the request (HTTP 403), use the installer above for a one-time manual upgrade. Starting with 0.20.2, Filepace checks a signed manifest first. Startup checks still ask before downloading or installing anything.
 
 Before a manual upgrade, compare the [SHA-256 digests](https://github.com/zhaoguhong/filepace/releases/download/v0.20.2/SHA256SUMS.txt) and finish any file tasks. On Mac, quit Filepace first. Windows setup asks the running app to quit. If an older version has several windows open, press **Ctrl+Q** to save the workspace and quit, then choose Retry.
