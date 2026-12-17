@@ -144,20 +144,13 @@ try {
     Add-Type -Namespace FilepaceTest -Name Mouse -MemberDefinition @"
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         public static extern uint GetDpiForWindow(System.IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool MoveWindow(System.IntPtr window, int x, int y, int width, int height, bool repaint);
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="SendMessageW")]
         public static extern System.IntPtr Send(System.IntPtr window, uint message, System.IntPtr keys, System.IntPtr position);
 "@
     $hwnd = $app.MainWindowHandle
     $scale = [FilepaceTest.Mouse]::GetDpiForWindow($hwnd) / 96.0
-    # Click within a folder row, well to the right of the icon and short name.
-    $point = [IntPtr](([int](210 * $scale) -shl 16) -bor [int](540 * $scale))
-    Start-Sleep -Milliseconds 1200
-    $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0200, [IntPtr]::Zero, $point)
-    foreach ($i in 1..2) {
-        $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0201, [IntPtr]1, $point)
-        $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0202, [IntPtr]::Zero, $point)
-        Start-Sleep -Milliseconds 60
-    }
     $settings = Join-Path $env:FILEPACE_DATA_DIR 'profile-v1.json'
     function Wait-FilepaceFolder([string[]]$Expected) {
         $until = (Get-Date).AddSeconds(10)
@@ -173,6 +166,24 @@ try {
         } while ((Get-Date) -lt $until)
         throw "Expected one of $Expected, saved folder was $saved"
     }
+    # HWND creation can precede the first frame. A real resize schedules a
+    # session write. Wait for this app's event loop and profile writer before
+    # testing navigation. A fixed sleep can race startup on a cold runner.
+    if (!$app.WaitForInputIdle(15000)) { throw 'Filepace did not become input idle' }
+    if (![FilepaceTest.Mouse]::MoveWindow($hwnd, 20, 20, [int](980 * $scale), [int](620 * $scale), $true)) {
+        throw 'Could not size the installed window'
+    }
+    $initial = Wait-FilepaceFolder $fixture
+    Write-Host "Installed window ready at $initial, scale $scale"
+    # Target a folder row, well to the right of the icon and short name.
+    $point = [IntPtr](([int](210 * $scale) -shl 16) -bor [int](540 * $scale))
+    $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0200, [IntPtr]::Zero, $point)
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($i in 1..2) {
+        $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0201, [IntPtr]1, $point)
+        $null = [FilepaceTest.Mouse]::Send($hwnd, 0x0202, [IntPtr]::Zero, $point)
+    }
+    Write-Host "Delivered both clicks in $($watch.ElapsedMilliseconds) ms"
     $opened = Wait-FilepaceFolder $folders
     # WM_XBUTTONDOWN/UP encode XBUTTON1 (Back) or XBUTTON2 (Forward)
     # in the high word. Wait for each navigation to reach the saved session.
