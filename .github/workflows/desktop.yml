@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      use_intel_mac:
+        description: Run Mac checks and packaging on an Intel Mac when ARM runners are busy
+        type: boolean
+        default: false
       sign_updates:
         description: Sign stable updates from main after testing both platforms
         type: boolean
@@ -26,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && inputs.use_intel_mac && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -42,6 +46,9 @@ jobs:
       - name: Exclude cached installers from this release
         shell: bash
         run: rm -rf -- target/release/bundle target/x86_64-apple-darwin/release/bundle
+      - name: Match the Metal shader target on an Intel host
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
       - name: Check Metal tools
         if: runner.os == 'macOS'
         run: |
@@ -77,13 +84,21 @@ jobs:
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: cargo test --workspace --locked --no-fail-fast
       - name: Build the native app
+        if: runner.os != 'macOS' || runner.arch != 'X64'
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: cargo build --release --locked --bin filepace
       - name: Package and verify the Apple Silicon app and DMG
         if: runner.os == 'macOS'
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: |
-          test "$(lipo -archs "$GITHUB_WORKSPACE/target/release/filepace")" = arm64
+          target="$GITHUB_WORKSPACE/target"
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            rustup target add aarch64-apple-darwin
+            MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked --bin filepace --target aarch64-apple-darwin
+            mkdir -p "$target/release"
+            cp "$target/aarch64-apple-darwin/release/filepace" "$target/release/filepace"
+          fi
+          test "$(lipo -archs "$target/release/filepace")" = arm64
           bash packaging/macos.sh
       - name: Build, package and verify the Intel Mac app and DMG
         if: runner.os == 'macOS'

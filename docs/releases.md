@@ -18,6 +18,8 @@ Use the Rust toolchain pinned by `rust-toolchain.toml`. Build the app on the tar
 | macOS with Xcode and Metal tools | `bash packaging/macos.sh` | `Filepace.app` and `Filepace_<version>_aarch64.dmg` on Apple Silicon |
 | Windows with MSVC, Windows SDK and NSIS 3 | `.\packaging\windows.ps1` | `Filepace_<version>_x64-setup.exe` |
 
+If GitHub cannot assign an Apple Silicon runner, select **Run Mac checks and packaging on an Intel Mac when ARM runners are busy** for a manual desktop run. The Intel runner runs the native tests, cross-compiles the Apple Silicon executable, builds the Intel executable and packages all three DMGs. The same archive, Windows checks and signing requirements apply. Verify the resulting Apple Silicon and Universal downloads on Apple Silicon before publishing.
+
 ### Intel Mac build
 
 On a Mac with Xcode and Metal tools, build the x86_64 executable in its own target directory. The deployment target matches GPUI’s Metal shaders. Keep the Apple Silicon app and its legacy updater archive in the original bundle directory.
