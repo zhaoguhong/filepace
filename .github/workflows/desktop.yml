@@ -65,6 +65,7 @@ jobs:
             xcrun --sdk macosx metal --version
           fi
       - name: Check formatting and compile the graphical test harness
+        id: harness
         run: |
           cargo fmt --all --check
           cargo fmt --manifest-path migration/Cargo.toml --check
@@ -78,7 +79,9 @@ jobs:
         timeout-minutes: 15
         run: cargo test --locked -p filepace verify_google_install_in_temp_profile -- --ignored
       - name: Verify Windows sidebar and directory tree
-        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.verify_sidebar
+        # An independent UI failure should remain visible even if the optional
+        # Google download also failed. Either failure still blocks signing.
+        if: "!cancelled() && steps.harness.outcome == 'success' && runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.verify_sidebar"
         timeout-minutes: 30
         shell: pwsh
         run: |

@@ -182,23 +182,7 @@ fn prepare(payload: &Path, stop: &Cancel) -> Result<tempfile::TempPath, String> 
 }
 
 #[cfg(windows)]
-fn verify_windows(payload: &Path, stop: &Cancel) -> Result<(), String> {
-    let system = filepace_engine::system_process::system_directory().ok_or("无法定位系统目录")?;
-    let mut verify = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
-    verify.current_dir(system).env("FILEPACE_AGY",payload)
-        .args(["-NoProfile","-NonInteractive","-Command", r#"
-$ErrorActionPreference = 'Stop'
-$s = Get-AuthenticodeSignature -LiteralPath $env:FILEPACE_AGY
-if ($s.Status -ne 'Valid' -or $s.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Google LLC') { exit 1 }
-"#]);
-    run(
-        verify,
-        stop,
-        60,
-        "无法验证 Google 的发布者签名，已取消安装。",
-    )?;
-    Ok(())
-}
+mod windows;
 
 pub fn install(dir: &Path, stop: &Cancel) -> Result<String, String> {
     if stop.load(Ordering::Acquire) {
@@ -235,11 +219,12 @@ pub fn install(dir: &Path, stop: &Cancel) -> Result<String, String> {
         610,
         "下载安装包失败，请检查网络和磁盘空间。",
     )?;
+    #[cfg(target_os = "macos")]
     pkg.check(&payload)?;
     #[cfg(target_os = "macos")]
     let payload = prepare(&payload, stop)?;
     #[cfg(windows)]
-    verify_windows(&payload, stop)?;
+    windows::verify(&payload, &pkg, stop)?;
     if stop.load(Ordering::Acquire) {
         return Err("已取消安装".into());
     }
