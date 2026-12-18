@@ -1,5 +1,13 @@
 # Native desktop verification
 
+## Filepace 0.25.1 · Windows update confirmation · 2026-12-18
+
+[Release verification](https://github.com/zhaoguhong/filepace/actions/runs/50246500915) and [main checks](https://github.com/zhaoguhong/filepace/actions/runs/50246498770) passed for [the tagged source](https://github.com/zhaoguhong/filepace/commit/6cc000fad25904911bce4d089ca17d089cfff635). The workspace passed 266 tests on Windows x64 with 7 skipped and 295 on Apple Silicon with 8 skipped. Both platforms passed both exporter tests. The locked release build, Mac graphical suite and Clippy checks for Mac and Windows passed.
+
+- **Windows client.** Clicked Update now in a temporary graphical session with a simulated launch failure. The workspace stayed open on the same folder, with the retry button and download available. A separate Windows test launched a test executable through the shell and observed its exit through the process handle.
+- **Windows setup.** Under a disposable standard Windows account, started the real installer with `/UPDATE` while the installed app was running. Checked that the confirmation dialog appeared before the app exited. Cancel left the app running. Confirming a second attempt led to a clean exit and relaunch. Checked the saved folder and the installed executable digest. Silent upgrades, file locks, PDF preservation and uninstall also passed. These checks exercise the client and installer separately. They do not simulate SmartScreen or third-party security software.
+- **Distribution.** Rebuilt from the extracted source. Verified all 16 public downloads against the staged files, including native and legacy signatures, the source tree and license files. The 0.25.0 downloader accepted the public signed feed and verified all three automatic update targets. All three Mac disk images passed 12 combined launches with temporary profiles, using Rosetta for Intel GUI checks.
+
 ## Filepace 0.25.0 · Quick Access and local cleanup suggestions · 2026-12-18
 
 On Apple Silicon, 295 workspace tests passed and 8 were skipped. The locked release build, Clippy and graphical suite passed. Temporary profiles covered the following cases.
