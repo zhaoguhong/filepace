@@ -18,6 +18,8 @@ mod updates;
 mod usage;
 #[cfg(windows)]
 mod windows_drag;
+#[cfg(windows)]
+mod windows_runtime;
 
 use filepace_engine::Engine;
 use gpui::{App, KeyBinding, WindowId, actions};
@@ -255,6 +257,9 @@ fn main() -> Result<(), String> {
     let dir = fixture.path().to_path_buf();
     #[cfg(not(feature = "ui-smoke"))]
     let dir = profile::data_dir()?;
+    #[cfg(windows)]
+    let _runtime =
+        windows_runtime::Apartment::ui().map_err(|e| format!("无法初始化 Windows 运行时。{e}"))?;
     let app = Rc::new(RefCell::new(Desktop::load(dir)?));
     gpui::application()
         .with_assets(gpui::assets::AllAssets)

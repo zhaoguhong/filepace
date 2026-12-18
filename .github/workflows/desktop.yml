@@ -89,7 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:RUST_BACKTRACE = '1'
           $failed = @()
-          foreach ($scenario in 'explorer','sidebar-tree') {
+          foreach ($scenario in 'explorer','sidebar-tree','pdf') {
             $env:FILEPACE_SMOKE_ONLY = $scenario
             cargo run --locked --features ui-smoke
             if ($LASTEXITCODE -ne 0) {

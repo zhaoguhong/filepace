@@ -139,13 +139,13 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         let (handle, view) = task.await.expect("open a GPUI window");
         wait_for!(cx, &view, |v| !v.browser.tab(0).loading);
         let root = view.read_with(cx, |v, _| v.shared.borrow().dir.clone());
-        if std::env::var("FILEPACE_SMOKE_ONLY").is_ok_and(|s| s == "explorer") {
-            explorer_pages::check(&root, handle, &view, cx).await;
-            finish(handle, view, cx).await;
-            return;
-        }
-        if std::env::var("FILEPACE_SMOKE_ONLY").is_ok_and(|s| s == "sidebar-tree") {
-            sidebar_tree::check(&root, handle, &view, cx).await;
+        if let Ok(which) = std::env::var("FILEPACE_SMOKE_ONLY") {
+            match which.as_str() {
+                "explorer" => explorer_pages::check(&root, handle, &view, cx).await,
+                "sidebar-tree" => sidebar_tree::check(&root, handle, &view, cx).await,
+                "pdf" => previews::pdf_pages(handle, &view, 0, cx).await,
+                _ => panic!("Unknown smoke scenario: {which}"),
+            }
             finish(handle, view, cx).await;
             return;
         }

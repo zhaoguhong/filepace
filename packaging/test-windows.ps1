@@ -128,6 +128,25 @@ try {
     }
     $sample = Join-Path $fixture 'sample.txt'
     Set-Content -LiteralPath $sample -Value 'keep'
+    # Include a valid PDF so the installed app also exercises thumbnail
+    # rendering alongside its Direct3D window. Offsets are ASCII byte counts.
+    $pdf = Join-Path $fixture 'preview.pdf'
+    $stream = '1 0 0 rg 10 10 80 80 re f'
+    $objects = @(
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 4 0 R >>',
+        "<< /Length $($stream.Length) >>`nstream`n$stream`nendstream"
+    )
+    $document = "%PDF-1.4`n"
+    $index = "xref`n0 5`n0000000000 65535 f `n"
+    for ($i = 0; $i -lt $objects.Length; $i++) {
+        $index += "{0:D10} 00000 n `n" -f $document.Length
+        $document += "$($i+1) 0 obj`n$($objects[$i])`nendobj`n"
+    }
+    $document += "${index}trailer`n<< /Size 5 /Root 1 0 R >>`nstartxref`n$($document.Length)`n%%EOF`n"
+    [IO.File]::WriteAllText($pdf, $document, [Text.Encoding]::ASCII)
+    $pdfHash = (Get-FileHash -LiteralPath $pdf).Hash
     $app = Start-Process $executable -ArgumentList ('"' + $fixture + '"') -PassThru
     $deadline = (Get-Date).AddSeconds(25)
     do {
@@ -206,6 +225,8 @@ try {
     if ($app.ExitCode -ne 0) { throw "Installed Filepace exited with $($app.ExitCode)" }
     $closed = Get-Content -Raw -Encoding UTF8 -LiteralPath $settings | ConvertFrom-Json
     if ($closed.windows[0].left.tabs[0].path -ne $opened) { throw 'Reinstall lost the active folder' }
+    if ((Get-FileHash -LiteralPath $pdf).Hash -ne $pdfHash) { throw 'PDF preview changed the document' }
+    Write-Host 'Verified clean shutdown with a PDF in the initial folder and unchanged document bytes.'
     Write-Host "Verified Windows folder double-click, mouse Back and Forward, and clean exit in installed Filepace: $opened"
     $uninstall = Start-Process (Join-Path $appFolder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
     if ($uninstall.ExitCode -ne 0 -or (Test-Path $executable)) { throw 'Uninstallation failed' }

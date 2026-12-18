@@ -1,29 +1,18 @@
 use super::{Bounds, Page, page_size};
+use crate::windows_runtime::Apartment;
 use windows::{
     Data::Pdf::{PdfDocument, PdfPageRenderOptions},
     Graphics::Imaging::BitmapEncoder,
     Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream},
     UI::Color,
-    Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
     core::Error,
 };
-
-struct Apartment;
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        // SAFETY: paired with the successful RoInitialize on this worker.
-        unsafe { RoUninitialize() };
-    }
-}
 
 pub(super) fn render(bytes: Vec<u8>, number: usize, bounds: Bounds) -> Result<Page, String> {
     fn failed(e: Error) -> String {
         format!("无法预览 PDF。{e}")
     }
-    // SAFETY: this synchronous function never changes threads and drops all
-    // WinRT objects before balancing the initialization in Apartment::drop.
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(failed)?;
-    let _apartment = Apartment;
+    let _apartment = Apartment::worker().map_err(failed)?;
     let input = InMemoryRandomAccessStream::new().map_err(failed)?;
     {
         let writer = DataWriter::CreateDataWriter(&input).map_err(failed)?;
@@ -122,10 +111,9 @@ pub(super) fn system(path: &std::path::Path, bounds: Bounds, cover: bool) -> Res
     }
     let failure = |e: Error| format!("系统未能生成缩略图。{e}");
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let _apartment = Apartment::worker().map_err(failure)?;
     // SAFETY: the wide string is terminated and lives until the synchronous
     // call returns. The COM object never leaves its initializing thread.
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(failure)?;
-    let _apartment = Apartment;
     let factory: IShellItemImageFactory =
         unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }.map_err(failure)?;
     let size = SIZE {

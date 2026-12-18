@@ -1,29 +1,45 @@
 use super::*;
 
-pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui::AsyncApp) {
+pub(super) async fn pdf_pages(
+    handle: AnyWindowHandle,
+    view: &Entity<Files>,
+    side: usize,
+    cx: &mut gpui::AsyncApp,
+) {
+    let source = view.read_with(cx, |f, _| f.browser.tab(side).path.join("印刷色样.pdf"));
+    let before = std::fs::read(&source).unwrap();
+    handle
+        .update(cx, |_, window, cx| {
+            key("escape", window, cx);
+            draw(window, cx);
+            view.update(cx, |this, cx| {
+                this.focus_pane(side);
+                if this.view(side) != View::Grid {
+                    this.act(Action::View(View::Grid), window, cx);
+                }
+                let i = this
+                    .browser
+                    .entries(side)
+                    .iter()
+                    .position(|e| e.name == "印刷色样.pdf")
+                    .unwrap();
+                this.browser.select(side, i, false, false);
+                cx.notify();
+            });
+            draw(window, cx);
+        })
+        .unwrap();
     wait_for!(cx, view, |v| {
         v.browser
-            .entries(1)
+            .entries(side)
             .iter()
-            .find(|e| e.name == "渐变色卡.png")
+            .find(|e| e.name == "印刷色样.pdf")
             .is_some_and(|e| v.thumbnails.borrow().has(e, crate::preview::TILE, true))
     });
     handle
         .update(cx, |_, window, cx| {
-            key("escape", window, cx);
             assert!(view.read(cx).thumbnails.borrow().count() > 0);
             capture("thumbnails.png", window, cx);
-            view.update(cx, |this, cx| {
-                let i = this
-                    .browser
-                    .entries(1)
-                    .iter()
-                    .position(|e| e.name == "印刷色样.pdf")
-                    .unwrap();
-                this.browser.select(1, i, false, false);
-                cx.notify();
-            });
-            draw(window, cx);
             key("space", window, cx);
         })
         .unwrap();
@@ -64,6 +80,23 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             draw(window, cx);
             assert_eq!(old_pages.len(), 2);
             assert!(old_pages.iter().all(|image| image.upgrade().is_none()));
+        })
+        .unwrap();
+    assert_eq!(std::fs::read(source).unwrap(), before);
+    eprintln!("Filepace PDF thumbnail, page turn and release OK");
+}
+
+pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui::AsyncApp) {
+    wait_for!(cx, view, |v| {
+        v.browser
+            .entries(1)
+            .iter()
+            .find(|e| e.name == "渐变色卡.png")
+            .is_some_and(|e| v.thumbnails.borrow().has(e, crate::preview::TILE, true))
+    });
+    pdf_pages(handle, view, 1, cx).await;
+    handle
+        .update(cx, |_, window, cx| {
             view.update(cx, |this, cx| {
                 let entries = this.browser.entries(1);
                 let image = entries

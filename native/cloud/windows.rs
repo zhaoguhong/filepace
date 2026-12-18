@@ -1,10 +1,8 @@
 //! Read registered sync roots and local account paths. No recursive probing,
 //! enumeration of a provider's files or launch of its client is needed.
 use super::*;
-use ::windows::{
-    Storage::Provider::StorageProviderSyncRootManager,
-    Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
-};
+use crate::windows_runtime::Apartment;
+use ::windows::Storage::Provider::StorageProviderSyncRootManager;
 
 pub(crate) fn local_drive(path: &Path) -> bool {
     use std::path::{Component, Prefix};
@@ -30,20 +28,10 @@ pub(crate) fn local_drive(path: &Path) -> bool {
     )
 }
 
-struct Apartment;
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        // SAFETY: balances the successful initialization on this worker.
-        unsafe { RoUninitialize() };
-    }
-}
-
 fn registered(entries: &mut Vec<Favorite>) {
-    // SAFETY: no futures or thread changes before Apartment::drop.
-    if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
+    let Ok(_apartment) = Apartment::worker() else {
         return;
-    }
-    let _apartment = Apartment;
+    };
     let Ok(roots) = StorageProviderSyncRootManager::GetCurrentSyncRoots() else {
         return;
     };
