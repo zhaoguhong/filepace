@@ -1,7 +1,19 @@
 name: Desktop checks and installers
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' &&
+      format('{0} · {1}', inputs.upload_installers && 'Installer verification' || 'Manual desktop checks', github.ref_name)
+      || '' }}
 on:
   push:
     branches: ['**']
+    # Keep PR checks and explicit release builds available even for a docs commit.
+    paths-ignore:
+      - README.md
+      - README.en.md
+      - CONTRIBUTING.md
+      - AGENTS.md
+      - migration/README.md
+      - 'docs/**'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,13 +44,26 @@ on:
 permissions:
   contents: read
 
+# New commits supersede older automatic checks on the same branch or PR.
+# Manual builds and explicit retries must finish independently.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1) && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == 1 }}
+
 jobs:
   desktop:
+    name: desktop (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os == 'macos-latest' && inputs.use_intel_mac && 'macos-15-intel' || matrix.os }}
+        include:
+          # Pushes use the Intel pool. PRs and manual releases test on Apple
+          # Silicon by default. Both hosts still build and verify all three DMGs.
+          - runner: ${{ (github.event_name == 'push' || inputs.use_intel_mac) && 'macos-15-intel' || 'macos-latest' }}
+            artifact: Filepace-macos-latest
+          - runner: windows-latest
+            artifact: Filepace-windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -64,12 +89,13 @@ jobs:
             xcodebuild -downloadComponent MetalToolchain
             xcrun --sdk macosx metal --version
           fi
-      - name: Check formatting and compile the graphical test harness
+      - name: Check workspace formatting
+        run: cargo fmt --all --check
+      - name: Check settings exporter formatting
+        run: cargo fmt --manifest-path migration/Cargo.toml --check
+      - name: Lint the workspace and compile the graphical test harness
         id: harness
-        run: |
-          cargo fmt --all --check
-          cargo fmt --manifest-path migration/Cargo.toml --check
-          cargo clippy --workspace --locked --all-targets --features ui-smoke -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets --features ui-smoke -- -D warnings
       - name: Exercise the native desktop with a temporary profile
         if: github.event_name == 'workflow_dispatch' && inputs.run_ui_smoke
         timeout-minutes: 25
@@ -185,7 +211,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && inputs.upload_installers
         with:
-          name: Filepace-${{ matrix.os }}
+          name: ${{ matrix.artifact }}
           if-no-files-found: error
           path: |
             target/release/bundle/*.dmg

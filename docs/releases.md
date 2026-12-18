@@ -2,6 +2,20 @@
 
 The desktop workflow builds Universal, Apple Silicon and Intel Mac disk images and a Windows x64 current-user installer. These builds use the Rust workspace and the platform packaging scripts. The optional [settings exporter](../migration/README.md) is a separate project. Keep it outside native application bundles and installers.
 
+## Desktop checks
+
+| Trigger | Mac test host | Windows test host |
+| --- | --- | --- |
+| Branch push | Intel | Windows x64 |
+| Pull request | Apple Silicon | Windows x64 |
+| Manual run | Apple Silicon by default, Intel on request | Windows x64 |
+
+Pushes use the Intel pool to avoid delays when Apple Silicon runners are scarce. Both Mac hosts build and verify all three disk images. The Rust tests run on the host architecture. Use a manual run on the same commit to check the other architecture when needed.
+
+Pushes that change only the top-level guides, `docs/` or `migration/README.md` skip desktop builds. Pull requests and manual runs still check these commits. A newer automatic run supersedes an older one for the same branch or pull request. Manual builds and explicit reruns run independently.
+
+If GitHub reports that no runner acquired a job, check the job annotations before retrying. For a failed DMG build, look for the command, line number and exit status in the packaging step. Creation and detachment retry an explicit `Resource busy` error after one and two seconds. Checksum, signature and file comparison failures stop the build immediately.
+
 ## Build
 
 Run the workspace checks from the repository root on both platforms.

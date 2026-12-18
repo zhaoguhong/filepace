@@ -1,6 +1,7 @@
 #!/bin/bash
 # Package the already-built release executable. No installed app is touched.
 set -euo pipefail
+trap 'printf "macOS packaging failed on line %s (exit %s)\n  %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-target}/release"
 bundle="$target/bundle"
@@ -21,11 +22,31 @@ stage="$(mktemp -d "$bundle/.filepace.XXXXXXXX")"
 mounted=false
 cleanup() {
     if [[ "$mounted" == true ]]; then
-        hdiutil detach -quiet "$stage/mount" || return 1
+        hdiutil detach "$stage/mount" || return 1
     fi
     rm -rf "$stage"
 }
 trap cleanup EXIT
+
+# DiskImages can briefly hold a device after creating or reading a DMG.
+# Retry only an explicit busy response during creation or detachment.
+retry_busy_image_operation() {
+    local delay output status
+    for delay in 1 2 0; do
+        if output="$(LC_ALL=C hdiutil "$@" 2>&1)"; then
+            return 0
+        else
+            status=$?
+        fi
+        printf 'hdiutil %s (%s) failed with exit %s\n%s\n' "$1" "$arch" "$status" "$output" >&2
+        if [[ "$output" != *"Resource busy"* || "$delay" == 0 ]]; then
+            return "$status"
+        fi
+        echo "Retrying hdiutil $1 in ${delay}s" >&2
+        sleep "$delay"
+    done
+}
+
 app="$stage/image/Filepace.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$binary" "$app/Contents/MacOS/filepace"
@@ -51,10 +72,12 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 ln -s /Applications "$stage/image/Applications"
 dmg="Filepace_${version}_${arch}.dmg"
-hdiutil create -quiet -volname Filepace -srcfolder "$stage/image" -format UDZO "$stage/$dmg"
-hdiutil verify -quiet "$stage/$dmg"
+echo "Creating and verifying $dmg"
+# Only the private staging directory can contain a partial image from a prior attempt.
+retry_busy_image_operation create -ov -volname Filepace -srcfolder "$stage/image" -format UDZO "$stage/$dmg"
+hdiutil verify "$stage/$dmg"
 mkdir "$stage/mount"
-hdiutil attach -readonly -nobrowse -quiet -mountpoint "$stage/mount" "$stage/$dmg"
+hdiutil attach -readonly -nobrowse -mountpoint "$stage/mount" "$stage/$dmg"
 mounted=true
 installed="$stage/mount/Filepace.app"
 codesign --verify --deep --strict "$installed"
@@ -62,7 +85,7 @@ cmp "$app/Contents/MacOS/filepace" "$installed/Contents/MacOS/filepace"
 cmp LICENSE "$installed/Contents/Resources/LICENSE.txt"
 cmp NOTICE "$installed/Contents/Resources/NOTICE.txt"
 [[ "$(readlink "$stage/mount/Applications")" == /Applications ]]
-hdiutil detach -quiet "$stage/mount"
+retry_busy_image_operation detach "$stage/mount"
 mounted=false
 if [[ -e "$bundle/Filepace.app" ]]; then
     mv "$bundle/Filepace.app" "$stage/previous.app"
