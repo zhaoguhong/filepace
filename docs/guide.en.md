@@ -240,7 +240,8 @@ Under Settings → Updates and About (更新与关于), click the [GitHub projec
 
 Starting with 0.24.0, Filepace checks at launch and every six hours by default. It downloads matching signed stable installers in the background, verifies their signatures and retries failed checks quietly. Existing opt-outs are preserved.
 
-- **Update now (立即更新)** saves your workspace, opens the installer and exits. Finish active file tasks first. Running terminals require another confirmation. On macOS drag the app into Applications. On Windows follow the setup wizard. Reopen Filepace to restore your windows, panes and tabs.
+- **Update now (立即更新)** requires file tasks to finish first. Running terminals require another confirmation. On macOS, Filepace saves your workspace, opens the disk image and exits. Drag the app into Applications and reopen Filepace.
+- **Windows confirmation.** Starting with 0.25.1, Filepace stays open until you confirm in setup. It then saves the workspace and exits. Setup reopens Filepace after the update. Cancel to keep working. If the dialog is hidden, use **Alt+Tab** to check for a Windows prompt. If launch fails, retry or choose 打开安装包文件夹 to run setup manually.
 - **Remind me later (稍后提醒)** delays the banner by one hour. The verified installer stays available from the sidebar until you quit.
 - Turn off **后台自动下载并验证签名** to keep automatic checks and choose when to download. Turning off **启动时及每 6 小时检查更新** stops automatic checks and downloads. You can still check manually or open the release page if a check fails. Install previews manually.
 

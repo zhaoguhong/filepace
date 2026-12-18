@@ -51,7 +51,9 @@ impl Files {
                     cx.refresh_windows();
                 }))
         };
-        let label = if desktop.update.ready.is_some() {
+        let label = if desktop.update.installing() {
+            "查看安装进度"
+        } else if desktop.update.ready.is_some() {
             "查看已下载版本"
         } else if desktop.update.busy() {
             "查看进度"
@@ -107,7 +109,8 @@ impl Files {
             .bg(p.selected)
             .child(icon("download", 16., p.accent))
             .child(div().flex_1().min_w_0().truncate().child(format!(
-                "Filepace {version} 已就绪 · 更新将保存工作区并退出"
+                "Filepace {version} 已就绪 · {}",
+                platform_label("更新将保存工作区并退出", "在安装窗口确认后退出")
             )))
             .child(
                 style::button("remind-later", "", "稍后提醒", p)
@@ -154,10 +157,46 @@ impl Files {
         }
         if let Some(installer) = &state.ready {
             let version = installer.version().to_owned();
+            if state.installing() {
+                return body.child(format!("正在等待 Filepace {version} 安装程序。"))
+                    .child("请在安装窗口中确认更新。若没有看到窗口，请按 Alt+Tab 切换，或检查任务栏中的 Windows 安全提示。")
+                    .child(div().text_sm().text_color(p.muted).child("确认后将保存工作区并退出。取消安装可继续使用当前版本。"))
+                    .child(row().justify_end().child(button("hide-setup", "", "返回文件列表", p)
+                        .on_click(cx.listener(|this, _, w, cx| this.cancel_overlay(w, cx)))));
+            }
+            #[cfg(windows)]
+            {
+                if let Some(reason) = &state.error {
+                    body = body.child(div().text_color(p.danger).child(reason.clone()));
+                }
+                body = body.child(
+                    button(
+                        "open-installer-folder",
+                        "folder-open",
+                        "打开安装包文件夹",
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let result = this
+                            .shared
+                            .borrow()
+                            .update
+                            .ready
+                            .as_ref()
+                            .map(updates::Installer::open_folder);
+                        if let Some(Err(reason)) = result
+                            && let Panel::Updates { error, .. } = &mut this.panel
+                        {
+                            *error = Some(reason);
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
             let confirm = confirm_terminals.as_ref() == Some(&version);
             body = body.child(format!("Filepace {version} 已就绪，安装包已通过签名校验。"))
                 .child(if cfg!(windows) {
-                    "Filepace 将保存工作区并退出。请在安装向导中完成更新。"
+                    "请在安装窗口中确认更新。Filepace 会保存工作区并退出，安装完成后自动重启。"
                 } else {
                     "Filepace 将保存工作区并退出。请在打开的磁盘映像中将 Filepace 拖到“应用程序”文件夹。"
                 });
@@ -201,7 +240,7 @@ impl Files {
                                 "install-update",
                                 "",
                                 if confirm {
-                                    "结束终端并安装"
+                                    platform_label("结束终端并安装", "继续打开安装程序")
                                 } else {
                                     "立即更新"
                                 },
@@ -344,6 +383,14 @@ impl Files {
             cx.notify();
             return;
         }
+        #[cfg(windows)]
+        {
+            // The installer requests shutdown only after confirmation. That
+            // path rechecks tasks, terminals and saves all windows again.
+            *error = desktop.update.launch_setup().err();
+            cx.refresh_windows();
+        }
+        #[cfg(not(windows))]
         match self
             .engine
             .close_with(|| desktop.update.ready.take().unwrap().launch())

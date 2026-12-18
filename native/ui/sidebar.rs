@@ -883,7 +883,9 @@ impl Files {
                         "download",
                         &format!(
                             "{} {}",
-                            if app.update.ready.is_some() {
+                            if app.update.installing() {
+                                "正在安装"
+                            } else if app.update.ready.is_some() {
                                 "更新已就绪"
                             } else if app.update.downloading() {
                                 "正在下载"

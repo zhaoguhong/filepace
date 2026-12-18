@@ -164,6 +164,10 @@ try {
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         public static extern uint GetDpiForWindow(System.IntPtr window);
         [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern System.IntPtr GetDlgItem(System.IntPtr dialog, int id);
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="PostMessageW")]
+        public static extern bool Post(System.IntPtr window, uint message, System.IntPtr keys, System.IntPtr position);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
         public static extern bool MoveWindow(System.IntPtr window, int x, int y, int width, int height, bool repaint);
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="SendMessageW")]
         public static extern System.IntPtr Send(System.IntPtr window, uint message, System.IntPtr keys, System.IntPtr position);
@@ -228,6 +232,50 @@ try {
     if ((Get-FileHash -LiteralPath $pdf).Hash -ne $pdfHash) { throw 'PDF preview changed the document' }
     Write-Host 'Verified clean shutdown with a PDF in the initial folder and unchanged document bytes.'
     Write-Host "Verified Windows folder double-click, mouse Back and Forward, and clean exit in installed Filepace: $opened"
+    if ($stable) {
+        # Exercise the interactive /UPDATE path separately from the legacy
+        # silent update. Only operate on this test account's setup dialog.
+        $app = Start-Process $executable -PassThru
+        if (!$app.WaitForInputIdle(30000)) { throw 'Reopened workspace was not ready' }
+        $deadline = (Get-Date).AddSeconds(30)
+        do {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+        } until ($app.MainWindowHandle -ne 0 -or (Get-Date) -ge $deadline)
+        if ($app.MainWindowHandle -eq 0) { throw 'No running window for update test' }
+        foreach ($choice in 2, 1) {
+            $wizard = Start-Process (Join-Path $PSScriptRoot 'setup.exe') -ArgumentList '/UPDATE' -PassThru
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+                Start-Sleep -Milliseconds 200
+                $wizard.Refresh()
+                if ($wizard.HasExited) { throw "Setup exited before confirmation: $($wizard.ExitCode)" }
+                $dialog = $wizard.MainWindowHandle
+            } until (($dialog -ne 0 -and [FilepaceTest.Mouse]::GetDlgItem($dialog, 1) -ne 0 -and
+                [FilepaceTest.Mouse]::GetDlgItem($dialog, 2) -ne 0) -or (Get-Date) -ge $deadline)
+            if ($dialog -eq 0 -or [FilepaceTest.Mouse]::GetDlgItem($dialog, 1) -eq 0 -or
+                [FilepaceTest.Mouse]::GetDlgItem($dialog, 2) -eq 0) { throw 'Missing interactive update confirmation' }
+            if ($app.HasExited) { throw 'Workspace closed before update consent' }
+            if (![FilepaceTest.Mouse]::Post($dialog, 0x111, [IntPtr]$choice, [IntPtr]::Zero)) { throw 'Could not answer update dialog' }
+            if (!$wizard.WaitForExit(60000)) { throw 'Interactive setup timed out' }
+            if ($choice -eq 2) {
+                if ($wizard.ExitCode -ne 1 -or $app.HasExited) { throw 'Cancellation did not leave Filepace running' }
+            } elseif ($wizard.ExitCode -ne 0 -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
+                throw "Interactive update failed: $($wizard.ExitCode)"
+            }
+        }
+        $deadline = (Get-Date).AddSeconds(30)
+        do {
+            Start-Sleep -Milliseconds 300
+            $app = Get-Process -Name filepace -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $executable } | Select-Object -First 1
+        } until (($app -and $app.MainWindowHandle -ne 0) -or (Get-Date) -ge $deadline)
+        if (!$app -or $app.MainWindowHandle -eq 0) { throw 'Interactive update did not reopen Filepace' }
+        $null = $app.Handle
+        $null = Wait-FilepaceFolder $opened
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Updated window did not close cleanly' }
+        if ((Get-FileHash $executable).Hash -ne $expected) { throw 'Unexpected updated executable' }
+        Write-Host 'Verified interactive update confirmation, cancellation, normal exit and relaunch.'
+    }
     $uninstall = Start-Process (Join-Path $appFolder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
     if ($uninstall.ExitCode -ne 0 -or (Test-Path $executable)) { throw 'Uninstallation failed' }
     if ((Test-Path $reg) -or (Test-Path $shortcut)) { throw 'Registration or shortcut remains' }

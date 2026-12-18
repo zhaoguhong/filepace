@@ -42,6 +42,8 @@ pub struct State {
     remind_at: Option<Instant>,
     pub release: Option<Release>,
     pub ready: Option<Installer>,
+    #[cfg(windows)]
+    wizard: Option<super::setup::Wizard>,
     pub error: Option<String>,
 }
 
@@ -55,6 +57,8 @@ impl State {
             remind_at: None,
             release: None,
             ready: None,
+            #[cfg(windows)]
+            wizard: None,
             error: None,
         }
     }
@@ -65,7 +69,39 @@ impl State {
     pub fn downloading(&self) -> bool {
         self.pending.as_ref().is_some_and(|p| p.downloading)
     }
+    pub fn installing(&self) -> bool {
+        #[cfg(windows)]
+        return self.wizard.is_some();
+        #[cfg(not(windows))]
+        false
+    }
+
+    #[cfg(windows)]
+    pub fn launch_setup(&mut self) -> Result<(), String> {
+        if self.installing() {
+            return Ok(());
+        }
+        let Some(installer) = self.ready.as_mut() else {
+            return Err("请重新下载更新。".into());
+        };
+        self.error = None;
+        #[cfg(feature = "ui-smoke")]
+        if installer.version() == "test" {
+            return Err("模拟安装器未启动".into());
+        }
+        let wizard = super::setup::Wizard::open(&installer.path)?;
+        // The installer may still be extracting when Filepace exits. A cancelled
+        // wizard restores automatic cleanup and retains the verified retry.
+        installer.dir.disable_cleanup(true);
+        self.wizard = Some(wizard);
+        self.pending = None;
+        Ok(())
+    }
+
     pub fn reminder(&self) -> Option<&str> {
+        if self.installing() {
+            return None;
+        }
         self.ready
             .as_ref()
             .filter(|_| self.remind_at.is_none())
@@ -116,7 +152,7 @@ impl State {
     }
 
     fn start(&mut self, release: Option<Release>, automatic: bool, cx: &gpui::App) {
-        if self.busy() {
+        if self.busy() || self.installing() {
             return;
         }
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -178,6 +214,20 @@ impl State {
 
     pub fn poll(&mut self, check: bool, download: bool, cx: &gpui::App) -> bool {
         let now = Instant::now();
+        #[cfg(windows)]
+        if let Some(wizard) = &self.wizard {
+            let Some(message) = wizard.finished() else {
+                return false;
+            };
+            self.wizard = None;
+            if let Some(installer) = &mut self.ready {
+                installer.dir.disable_cleanup(false);
+            }
+            self.error = Some(message);
+            self.later();
+            self.schedule(now, false);
+            return true;
+        }
         let automatic = self.enabled && check;
         let remind = self.remind_at.is_some_and(|t| now >= t);
         if remind {

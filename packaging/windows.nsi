@@ -89,6 +89,11 @@ FunctionEnd
 LangString FileInUse ${LANG_ENGLISH} "Filepace is still in use. Finish file tasks and check for a terminal prompt. If needed, quit Filepace with Ctrl+Q, then retry."
 LangString FileInUse ${LANG_SIMPCHINESE} "Filepace 仍在使用中。请先完成文件任务或处理终端退出提示。如有需要，请在 Filepace 中按 Ctrl+Q 退出，再点重试。"
 
+LangString ConfirmUpdate ${LANG_ENGLISH} "Install Filepace ${VERSION} now? Setup will close Filepace and reopen it after updating."
+LangString ConfirmUpdate ${LANG_SIMPCHINESE} "现在安装 Filepace ${VERSION} 吗？安装程序将关闭 Filepace，更新完成后自动重新打开。"
+LangString RestartFailed ${LANG_ENGLISH} "Filepace was updated. Please open it from the Start menu."
+LangString RestartFailed ${LANG_SIMPCHINESE} "更新已完成。请从开始菜单重新打开 Filepace。"
+
 Function CheckClosed
     IfFileExists "$0" 0 done
     begin:
@@ -160,15 +165,28 @@ Function .onInit
     ${EndIf}
     SetShellVarContext current
     SetRegView 64
-    ${IfNot} ${Silent}
-        !insertmacro MUI_LANGDLL_DISPLAY
-    ${EndIf}
 !ifdef STABLE
     ${GetParameters} $0
     ${GetOptions} "$0" "/UPDATE" $1
     ${IfNot} ${Errors}
         StrCpy $RestartApp 1
+        ${IfNot} ${Silent}
+            ; Get consent before FindInstallation can ask a running client to quit.
+            MessageBox MB_OKCANCEL|MB_ICONINFORMATION|MB_SETFOREGROUND "$(ConfirmUpdate)" IDOK confirmed
+            SetErrorLevel 1
+            Abort
+            confirmed:
+            SetAutoClose true
+        ${EndIf}
     ${EndIf}
+!endif
+    ${IfNot} ${Silent}
+!ifdef STABLE
+    ${AndIf} $RestartApp != 1
+!endif
+        !insertmacro MUI_LANGDLL_DISPLAY
+    ${EndIf}
+!ifdef STABLE
     Call FindInstallation
 !endif
 FunctionEnd
@@ -215,7 +233,12 @@ Section "Filepace"
         DeleteRegKey HKCU "${APPS}\FilepaceNative"
     ${EndIf}
     ${If} $RestartApp == 1
+        ClearErrors
         Exec '"$INSTDIR\filepace.exe"'
+        ${If} ${Errors}
+            MessageBox MB_ICONEXCLAMATION|MB_SETFOREGROUND "$(RestartFailed)" /SD IDOK
+            SetErrorLevel 6
+        ${EndIf}
     ${EndIf}
 !endif
 SectionEnd

@@ -220,7 +220,7 @@ impl Release {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(1); // FILE_SHARE_READ blocks replacement until ShellExecute.
+            options.share_mode(1); // FILE_SHARE_READ pins the verified file through setup.
         }
         let mut file = options.open(&path).map_err(io_error)?;
         #[cfg(target_os = "macos")]
@@ -428,11 +428,6 @@ fn open_system(target: &std::ffi::OsStr) -> io::Result<()> {
 
 #[cfg(windows)]
 fn open_system(target: &std::ffi::OsStr) -> io::Result<()> {
-    shell_open(target, windows::core::PCWSTR::null())
-}
-
-#[cfg(windows)]
-fn shell_open(target: &std::ffi::OsStr, parameters: windows::core::PCWSTR) -> io::Result<()> {
     use windows::{
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         core::{HSTRING, PCWSTR, w},
@@ -445,7 +440,7 @@ fn shell_open(target: &std::ffi::OsStr, parameters: windows::core::PCWSTR) -> io
             None,
             w!("open"),
             &target,
-            parameters,
+            PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )
@@ -487,8 +482,13 @@ impl Installer {
         &self.version
     }
 
-    /// Only after user confirmation and a successful task/quit check. Leave
-    /// the image or interactive setup in OS temp for the native launcher.
+    #[cfg(windows)]
+    pub fn open_folder(&self) -> Result<(), String> {
+        open_system(self.dir.path().as_os_str()).map_err(|e| format!("无法打开安装包文件夹。{e}"))
+    }
+
+    /// Leave the image in OS temp for the native launcher.
+    #[cfg(not(windows))]
     pub fn launch(self) -> Result<(), String> {
         #[cfg(feature = "ui-smoke")]
         if self.version == "test" {
@@ -498,9 +498,6 @@ impl Installer {
         if file_stamp(fs::symlink_metadata(&self.path).map_err(io_error)?) != self.stamp {
             return Err("安装包在校验后发生变化，请重新下载".into());
         }
-        #[cfg(windows)]
-        let launched = shell_open(self.path.as_os_str(), windows::core::w!("/UPDATE"));
-        #[cfg(not(windows))]
         let launched = open_system(self.path.as_os_str());
         launched.map_err(|e| format!("无法打开安装包。{e}"))?;
         let _ = self.dir.keep();

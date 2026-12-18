@@ -203,5 +203,34 @@ pub(super) async fn check(
         v.read_with(cx, |f, _| f.shared.borrow().profile.favorites.len()),
         2
     );
+    #[cfg(windows)]
+    {
+        handle
+            .update(cx, |_, w, cx| {
+                v.update(cx, |f, cx| {
+                    f.shared.borrow_mut().update.ready =
+                        Some(crate::updates::Installer::smoke_fixture());
+                    cx.notify();
+                });
+                draw(w, cx);
+                w.click("update-now", cx);
+            })
+            .unwrap();
+        wait_for!(
+            cx,
+            v,
+            |f| matches!(&f.panel,Panel::Updates{error:Some(message),..} if message.contains("模拟安装器"))
+        );
+        handle
+            .update(cx, |_, w, cx| {
+                draw(w, cx);
+                assert!(w.try_find("install-update").is_some());
+                assert!(v.read(cx).shared.borrow().update.ready.is_some());
+                assert_eq!(v.read(cx).browser.tab(0).path, docs);
+                key("escape", w, cx);
+            })
+            .unwrap();
+        eprintln!("Filepace update launch failure retained the window and verified download");
+    }
     eprintln!("Filepace Explorer page smoke OK");
 }
