@@ -1,5 +1,20 @@
 # Native desktop verification
 
+## Desktop CI · 2026-12-18
+
+Two runs of [the same commit](https://github.com/zhaoguhong/filepace/commit/3c2c4b3304cf1801e8b6599a8938b8b18cc817b0) ran concurrently and passed. All four jobs restored their caches and passed both exporter tests. Both Mac hosts built all three disk images. Update signing was disabled.
+
+| Workflow | Mac host and workspace tests passed | Windows x64 workspace tests passed | Elapsed |
+| --- | --- | ---: | ---: |
+| [Push](https://github.com/zhaoguhong/filepace/actions/runs/50229349619) | Intel · 288 | 258 | 10m 37s |
+| [Installer verification](https://github.com/zhaoguhong/filepace/actions/runs/50229364717) | Apple Silicon · 288 | 258 | 7m 45s |
+
+- **Runner availability.** Five of the 28 main branch pushes from 0.20.0 RC.1 through the 0.23.0 documentation update failed. GitHub could not assign a Mac runner on [December 14](https://github.com/zhaoguhong/filepace/actions/runs/49274742172), [December 15](https://github.com/zhaoguhong/filepace/actions/runs/49506411176) and [December 17](https://github.com/zhaoguhong/filepace/actions/runs/50106975945). The other failures occurred during [Windows tests](https://github.com/zhaoguhong/filepace/actions/runs/48968341447) and [Universal disk image packaging](https://github.com/zhaoguhong/filepace/actions/runs/50017095705). The old packaging log did not identify the failing command.
+- **Workflow checks.** Replaying those 28 change sets against the push filter excluded six documentation-only changes and kept all 22 others. Checked runner selection, concurrency and signing conditions with the GitHub Actions parser and evaluator. Verified that manual runs and explicit retries keep separate concurrency groups. Both actionlint and ShellCheck passed.
+- **Image capacity.** With diagnostics enabled, [Intel](https://github.com/zhaoguhong/filepace/actions/runs/50228112155/job/154911404329) and [Apple Silicon](https://github.com/zhaoguhong/filepace/actions/runs/50228154849/job/154911549552) both reported insufficient space while copying the Universal executable into the image. On a host with 311 GiB free, a 79 MiB test image reproduced that error. Reserving 64 MiB above the payload fixed both builds. The downloaded Universal DMG compressed to 31.7 MiB and had 63.3 MiB free on a 143 MiB volume.
+- **Packaging failures.** Nine local fault-injection tests covered transient creation and detachment failures, a partial image, persistent contention, denied creation, failed verification, failed mounting, an invalid signature and a notice mismatch. Only transient busy errors recovered. Failed checks preserved the existing app and left no test image mounted.
+- **Installers.** Launched temporary copies of the local Mac builds twelve times on Apple Silicon, including Intel slices under Rosetta. Verified the Windows sidebar, PDF preview and standard-user install, upgrade, launch and uninstall. Checked the downloaded artifact names, archive digests, source tree, Windows executable and Mac disk images against the build logs and commit.
+
 ## Filepace 0.23.0 release · 2026-12-18
 
 [Desktop checks and installers](https://github.com/zhaoguhong/filepace/actions/runs/50218811291) built [the tagged commit](https://github.com/zhaoguhong/filepace/commit/804f411b402b80edbfa01ac04cb5da06ac0a5011). macOS passed 288 workspace tests with 8 skipped, Windows passed 258 with 7 skipped, and both platforms passed the two exporter tests. Both jobs verified a fresh Google CLI installation and ACP help without authorization. The Windows job checked native sidebar discovery, exercised Home, This PC and directory tree interactions with temporary data, and tested installation, launch, upgrade and removal under a standard account.
