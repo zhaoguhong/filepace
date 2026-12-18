@@ -239,8 +239,17 @@ impl Files {
         self.chat.scan_id = self.chat.scan_id.wrapping_add(1);
         let id = self.chat.scan_id;
         let settings = matches!(self.panel, Panel::Settings(SettingsPage::Assistants));
+        let managed = assistant::antigravity::managed(&self.shared.borrow().dir);
         let lookup = cx.background_executor().spawn(async move {
-            let mut all = assistant::discover_with(&prefs.paths);
+            let desktop = settings && assistant::antigravity::desktop_installed();
+            let mut paths = prefs.paths.clone();
+            if !paths.contains_key("antigravity")
+                && managed.is_file()
+                && let Some(path) = managed.to_str()
+            {
+                paths.insert("antigravity".into(), path.into());
+            }
+            let mut all = assistant::discover_with(&paths);
             if let Some(path) = prefs.paths.get("custom-acp")
                 && let Ok(provider) = Provider::custom(&prefs.custom_name, path, &prefs.custom_args)
             {
@@ -251,13 +260,14 @@ impl Files {
             } else {
                 None
             };
-            (all, cached)
+            (all, cached, desktop)
         });
         cx.spawn(async move |this, cx| {
-            let (all, cached) = lookup.await;
+            let (all, cached, desktop) = lookup.await;
             let _ = this.update(cx, |this, cx| {
                 if this.chat.scan_id == id {
                     this.chat.management.cached_dsh = cached;
+                    this.chat.management.agy_desktop = desktop;
                     this.chat.finish_scan(all);
                     cx.notify();
                 }

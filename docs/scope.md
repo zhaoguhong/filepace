@@ -1,5 +1,13 @@
 # Native desktop verification
 
+## Filepace 0.23.0 · sidebar, folder tree and Antigravity · 2026-12-18
+
+On macOS 15.6.1, the native Apple Silicon debug tests and Intel release tests under Rosetta each passed 288 workspace tests with eight opt-in tests skipped. Both standalone exporter tests passed. The optimized Apple Silicon build, both formatting checks, workflow lint and Clippy with UI smoke support on macOS and the Windows GNU cross-target passed. The native UI harness ran on Apple Silicon and under Rosetta with disposable profiles.
+
+- **Sidebar.** Kept Finder shortcuts, restored a hidden group, reordered custom and built-in sections, and checked that saved pins and custom groups survive a restart. Tested a simulated Explorer inventory with and without Gallery and WSL, redirected known-folder fallback, hidden cloud paths, recent file selection, returning from This PC, opening drives, and launching analysis and diagnosis for two different temporary roots.
+- **Directory tree.** Expanded a bookmark without navigating, dragged a file over a child until it opened and dropped into a deeper folder. Checked destination bytes, source removal, the other pane’s selection and contents, and creation of a new folder under the clicked child. Tested navigation, automatic following, disabling the tree, manual state on restart, a target past the first 48 folders and exclusion of a symlink loop.
+- **Antigravity.** Confirmed the desktop-only setup screen and cancellation before download. Tested a real Google CLI download in a disposable profile, SHA-512, Apple signature, ACP help, refusal to overwrite the binary and an isolated unauthenticated ACP handshake. A simulated ACP agent exercised browser sign-in requests, discovery, model choice and two follow-up requests. No personal account authorization or paid model call was performed.
+
 ## Filepace 0.22.0 release · 2026-12-18
 
 [Desktop checks and installers](https://github.com/zhaoguhong/filepace/actions/runs/50114770738) built [the release commit](https://github.com/zhaoguhong/filepace/commit/d234ebc99af2f3f1449e88d1525923ed55fdece9). macOS passed 281 workspace tests with seven skipped. Windows passed 250 with five skipped. Both exporter tests passed on each platform. The Mac job built from the source archive. The installer, legacy app archive and source hashes matched the build logs. The public source tree matched the tag and the tree used for the offline release build.

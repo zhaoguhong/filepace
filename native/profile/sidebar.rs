@@ -9,7 +9,14 @@ use std::{
 };
 
 const COMMON: &str = "common";
+#[cfg(windows)]
+const PERSONAL: &str = "快速访问";
+#[cfg(not(windows))]
 const PERSONAL: &str = "个人收藏";
+#[cfg(windows)]
+const PLATFORM_GROUPS: &[&str] = &["explorer", "cloud", "network"];
+#[cfg(not(windows))]
+const PLATFORM_GROUPS: &[&str] = &["icloud"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
@@ -25,6 +32,14 @@ pub struct Sidebar {
     pub sync_explained: bool,
     pub pinned: BTreeSet<PathBuf>,
     pub show_tools: bool,
+    pub tree_enabled: bool,
+    pub follow_folder: bool,
+    // A nested folder can also have its own shortcut. Disclosing it under
+    // one root must never open the other tree.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub expanded: BTreeSet<(PathBuf, PathBuf)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub section_order: Vec<String>,
     // Only the personal section follows platform order by default. Once
     // arranged here, keep its order locally without writing it to the OS.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -48,6 +63,10 @@ impl Default for Sidebar {
             sync_explained: false,
             pinned: BTreeSet::new(),
             show_tools: false,
+            tree_enabled: true,
+            follow_folder: false,
+            expanded: Default::default(),
+            section_order: Vec::new(),
             local_order: false,
             groups: vec![Group {
                 id: COMMON.into(),
@@ -85,8 +104,7 @@ fn toggle<T: Ord>(set: &mut BTreeSet<T>, value: T) {
 }
 
 fn custom_id(id: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    if id == "icloud" {
+    if PLATFORM_GROUPS.contains(&id) {
         return false;
     }
     !matches!(
@@ -152,6 +170,10 @@ impl Sidebar {
         self.show_tools = false;
         self.hidden_favorites.clear();
         self.collapsed = Self::default().collapsed;
+        self.tree_enabled = true;
+        self.follow_folder = false;
+        self.expanded.clear();
+        self.section_order.clear();
     }
 
     fn fresh_id(&self) -> String {
@@ -179,6 +201,14 @@ impl Sidebar {
     pub fn add_group(&mut self, name: &str) -> Result<String, String> {
         let name = self.validate(None, name)?;
         let id = self.fresh_id();
+        if !self.section_order.is_empty() {
+            let after = self
+                .section_order
+                .iter()
+                .rposition(|s| self.groups.iter().any(|g| g.id == *s));
+            self.section_order
+                .insert(after.map_or(0, |i| i + 1), id.clone());
+        }
         self.groups.push(Group {
             id: id.clone(),
             name,
@@ -215,23 +245,34 @@ impl Sidebar {
             return Err("系统分组仅可隐藏".into());
         }
         self.groups.remove(i);
+        self.section_order.retain(|s| s != id);
         self.members.retain(|_, group| group != id);
         self.hidden.remove(id);
         self.collapsed.remove(id);
         Ok(())
     }
 
-    pub fn shift_group(&mut self, id: &str, up: bool) {
-        let Ok(index) = self.index(id) else {
+    /// Stored separately from the bookmark collection so its first group
+    /// remains the system pin list even when a native section moves above it.
+    pub fn reorder_sections(&mut self, mut order: Vec<String>, id: &str, up: bool) {
+        order.retain(|s| s != "footer");
+        let Some(i) = order.iter().position(|s| s == id) else {
             return;
         };
-        if index == 0 {
+        let Some(j) = i
+            .checked_add_signed(if up { -1 } else { 1 })
+            .filter(|&idx| idx < order.len())
+        else {
             return;
-        }
-        let target = if up { index - 1 } else { index + 1 };
-        if target > 0 && target < self.groups.len() {
-            self.groups.swap(index, target);
-        }
+        };
+        order.swap(i, j);
+        self.section_order = order;
+        self.groups[1..].sort_by_key(|group| {
+            self.section_order
+                .iter()
+                .position(|s| s == &group.id)
+                .unwrap_or(usize::MAX)
+        });
     }
 
     pub fn assign(&mut self, path: &Path, id: &str) -> Result<(), String> {
@@ -293,22 +334,30 @@ impl Sidebar {
         let mut paths = BTreeSet::new();
         favorites.retain(|f| paths.insert(key(&f.path).into_owned()));
         self.pinned.retain(|p| paths.contains(p));
-        #[cfg(target_os = "macos")]
-        {
-            // Older profiles allowed an imported group to use this identifier.
-            // Keep its contents, name and display state under a fresh local ID.
-            if let Ok(index) = self.index("icloud") {
+        // Older profiles allowed imported groups to use platform IDs.
+        for &reserved in PLATFORM_GROUPS {
+            if let Ok(index) = self.index(reserved) {
                 let id = self.fresh_id();
                 self.groups[index].id.clone_from(&id);
-                for group in self.members.values_mut().filter(|g| *g == "icloud") {
+                for group in self.members.values_mut().filter(|g| *g == reserved) {
                     group.clone_from(&id);
                 }
                 for keys in [&mut self.hidden, &mut self.collapsed] {
-                    if keys.remove("icloud") {
+                    if keys.remove(reserved) {
                         keys.insert(id.clone());
                     }
                 }
             }
+        }
+        self.expanded.retain(|(root, path)| {
+            root.is_absolute()
+                && path.starts_with(root)
+                && !path
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+        });
+        #[cfg(target_os = "macos")]
+        {
             // The cloud drive used to be a path-keyed entry under Locations.
             if let Some(root) = dirs::home_dir().map(|home| home.join(crate::cloud::ICLOUD))
                 && self.hidden.remove(&format!("locations:{}", root.display()))

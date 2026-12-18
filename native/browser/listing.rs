@@ -189,6 +189,7 @@ pub(super) struct Query {
     path: PathBuf,
     search: Search,
     include_hidden: bool,
+    tree: bool,
 }
 
 impl Query {
@@ -198,6 +199,7 @@ impl Query {
             search: search.clone(),
             // Ordinary listings always include hidden entries in the cache.
             include_hidden: !search.is_empty() && hidden,
+            tree: false,
         }
     }
 }
@@ -287,18 +289,30 @@ impl Scan<'_> {
         true
     }
 
-    fn list(&mut self, directory: &Path) -> io::Result<Option<String>> {
+    fn list(&mut self, directory: &Path, tree: bool) -> io::Result<Option<String>> {
         for item in fs::read_dir(directory)? {
             if self.cancelled.load(Relaxed) {
                 break;
             }
             let item = item?;
+            if tree && item.file_type().is_ok_and(|t| !t.is_dir()) {
+                continue;
+            }
             let meta = match item.metadata() {
                 Ok(meta) => meta,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
-            if !self.add(Entry::read(item.path(), &meta)) {
+            if tree && (!meta.is_dir() || crate::file_kind::package(&item.path(), true)) {
+                continue;
+            }
+            let entry = Entry::read(item.path(), &meta);
+            // Never recursively follow a junction or symlink. Cloud folders
+            // can also be reparse points on Windows.
+            if tree && entry.is_link && entry.cloud.is_none() {
+                continue;
+            }
+            if !self.add(entry) {
                 break;
             }
         }
@@ -548,7 +562,7 @@ impl Listing {
                         first_batch: if query.search.is_empty() { 256 } else { 1 },
                     };
                     let status = if query.search.is_empty() {
-                        scan.list(&query.path)
+                        scan.list(&query.path, query.tree)
                     } else {
                         scan.search(&query)
                     };
@@ -701,7 +715,8 @@ impl DirectoryCache {
             if queries.contains(query) {
                 return true;
             }
-            if query.search.is_empty() && listing.complete && listing.error.is_none() {
+            if !query.tree && query.search.is_empty() && listing.complete && listing.error.is_none()
+            {
                 self.idle
                     .push_back((query.path.clone(), std::mem::take(&mut listing.rows)));
             }
@@ -755,6 +770,97 @@ impl DirectoryCache {
     }
 }
 
+/// A sidebar watches only disclosed, reachable folders. Its subscriptions
+/// never affect the panes, searches or the column view.
+pub struct TreeCache {
+    inner: DirectoryCache,
+    changed: bool,
+}
+
+pub struct Children<'a> {
+    pub rows: &'a [Arc<Entry>],
+    pub error: Option<&'a str>,
+    pub loading: bool,
+}
+
+impl Default for TreeCache {
+    fn default() -> Self {
+        Self {
+            inner: DirectoryCache::new(),
+            changed: true,
+        }
+    }
+}
+
+impl TreeCache {
+    fn query(path: &Path) -> Query {
+        Query {
+            tree: true,
+            ..Query::new(path, &Search::default(), false)
+        }
+    }
+
+    pub fn events(&self) -> async_channel::Receiver<()> {
+        self.inner.events.clone()
+    }
+
+    pub fn children(&self, path: &Path) -> Children<'_> {
+        match self.inner.get(&Self::query(path)) {
+            Some(list) => Children {
+                rows: &list.rows,
+                error: list.error.as_deref(),
+                loading: list.loading,
+            },
+            None => Children {
+                rows: &[],
+                error: None,
+                loading: true,
+            },
+        }
+    }
+
+    pub fn subscribe(&mut self, roots: Vec<PathBuf>) {
+        let mut queries = HashSet::new();
+        // Prevent a restored workspace or a group disclosure from launching
+        // a burst of simultaneous reads on removable/network drives.
+        let mut pending = Vec::new();
+        let mut loading = 0usize;
+        for path in roots {
+            let query = Self::query(&path);
+            if let Some(listing) = self.inner.get(&query) {
+                if queries.insert(query) && listing.loading {
+                    loading += 1;
+                }
+            } else {
+                pending.push(query);
+            }
+        }
+        queries.extend(pending.into_iter().take(6usize.saturating_sub(loading)));
+        self.inner.subscribe(queries);
+    }
+
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+    pub fn poll(&mut self) -> bool {
+        let changed = !self.inner.poll().is_empty();
+        self.changed |= changed;
+        changed
+    }
+    pub fn refresh(&mut self) {
+        self.changed = true;
+        self.inner.refresh();
+    }
+    pub fn retry(&mut self, path: &Path) {
+        self.changed = true;
+        self.inner.refresh_existing(&Self::query(path));
+    }
+    pub fn invalidate(&mut self, changes: &[Arc<super::Changes>]) {
+        self.changed = true;
+        self.inner.invalidate_paths(changes);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,7 +884,7 @@ mod tests {
             last: Instant::now(),
             first_batch: 1,
         };
-        scan.list(root.path()).unwrap();
+        scan.list(root.path(), false).unwrap();
         let Update::Partial(first) = rx.try_recv().unwrap() else {
             panic!("missing batch")
         };
@@ -788,7 +894,7 @@ mod tests {
 
         cancelled.store(true, Relaxed);
         scan.rows.clear();
-        scan.list(root.path()).unwrap();
+        scan.list(root.path(), false).unwrap();
         assert!(scan.rows.is_empty());
         assert_eq!(first[0].size, 1);
 

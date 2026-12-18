@@ -11,8 +11,8 @@ use saved_selection::SavedSelection;
 mod tests;
 
 pub use changes::Changes;
-pub use listing::Entry;
 use listing::{DirectoryCache, Query};
+pub use listing::{Entry, TreeCache};
 pub use search::{CATEGORIES, Search, SearchFields};
 use serde::{Deserialize, Serialize};
 use std::{

@@ -106,9 +106,20 @@ fn claude_status(provider: &Provider, cwd: &Path, stop: &Cancel) -> Result<Strin
     Ok(connection_status("已登录", &String::from_utf8_lossy(&version)).text)
 }
 
-pub(super) fn run(
+#[cfg(test)]
+fn run(
     provider: &Provider,
     prompt: Option<&str>,
+    stop: &Cancel,
+    emit: impl FnMut(Event) -> bool,
+) -> Result<(), String> {
+    execute(provider, prompt, false, stop, emit)
+}
+
+pub(super) fn execute(
+    provider: &Provider,
+    prompt: Option<&str>,
+    login: bool,
     stop: &Cancel,
     mut emit: impl FnMut(Event) -> bool,
 ) -> Result<(), String> {
@@ -116,6 +127,9 @@ pub(super) fn run(
         return Err("已停止".into());
     }
     provider.validate()?;
+    if login && (provider.method != "antigravity" || prompt.is_some()) {
+        return Err("请在 Antigravity 设置中单独登录".into());
+    }
     let dir = tempfile::Builder::new()
         .prefix("filepace-chat-")
         .tempdir()
@@ -178,6 +192,9 @@ pub(super) fn run(
         }
     });
     let mut acp = acp::Acp::configured(provider);
+    if login {
+        acp.request_google_login();
+    }
     let mut codex = codex::Codex::configured(provider);
     let mut claude = Claude::default();
     let write = |line: String| {
@@ -190,13 +207,22 @@ pub(super) fn run(
         Driver::Acp => acp.start().to_string(),
     })?;
     let start = Instant::now();
-    let timeout = Duration::from_secs(if prompt.is_some() { 180 } else { 20 });
+    let timeout = Duration::from_secs(if login {
+        300
+    } else if prompt.is_some() {
+        180
+    } else {
+        20
+    });
     let mut bytes = 0;
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err("已停止".into());
         }
         if start.elapsed() > timeout {
+            if login {
+                return Err("登录超时，请重试".into());
+            }
             if prompt.is_none() {
                 return Err("检测助手超时，请检查登录和版本".into());
             }
@@ -206,6 +232,9 @@ pub(super) fn run(
             Ok(value) => value?,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
+                if provider.method == "antigravity" {
+                    return Err("Antigravity 已退出。请确认 agy 支持 acp，并检查登录状态。".into());
+                }
                 return Err(format!(
                     "{} 已退出。请确认已在终端登录，且已更新至支持对话的版本。",
                     provider.label
@@ -370,6 +399,75 @@ printf '%s\n' '{"method":"turn/completed","params":{"threadId":"local","turn":{"
             .is_err()
         );
     }
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_uses_explicit_authentication_and_switches_models_before_each_turn() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let executable = tmp.path().join("agy");
+        std::fs::write(&executable, r#"#!/bin/sh
+test "$*" = 'acp --disable-telemetry' || exit 1
+read -r init
+case "$init" in *initialize*) ;; *) exit 1;; esac
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}}'
+read -r first
+case "$first" in
+  *authenticate*oauth-personal*)
+    echo '{"jsonrpc":"2.0","id":2,"result":{}}'
+    read -r new
+    case "$new" in *session/new*) ;; *) exit 1;; esac
+    echo '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"login","models":{"availableModels":[{"modelId":"flash"},{"modelId":"pro"}],"currentModelId":"flash"}}}'
+    ;;
+  *session/new*)
+    echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"turn","models":{"availableModels":[{"modelId":"flash"},{"modelId":"pro"}],"currentModelId":"flash"}}}'
+    read -r model
+    case "$model" in *session/set_model*pro*) ;; *) exit 1;; esac
+    echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+    read -r msg
+    case "$msg" in *session/prompt*summary*) ;; *) exit 1;; esac
+    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"turn","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK"}}}}'
+    echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+    ;;
+  *) exit 1;;
+esac
+"#).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut provider = crate::assistant::discover_with(&std::collections::HashMap::from([(
+            "antigravity".into(),
+            executable.display().to_string(),
+        )]))
+        .into_iter()
+        .find(|p| p.id == "antigravity")
+        .unwrap();
+        let mut ids = vec![];
+        execute(&provider, None, true, &Cancel::default(), |event| {
+            if let Event::Models(items) = event {
+                ids.extend(items.ids);
+            }
+            true
+        })
+        .unwrap();
+        assert_eq!(ids, ["flash", "pro"]);
+        provider.model = "pro".into();
+        assert!(
+            execute(&provider, Some("private"), true, &Cancel::default(), |_| {
+                true
+            })
+            .is_err()
+        );
+        for prompt in ["summary only", "priorTurns OK, next summary"] {
+            let mut result = String::new();
+            run(&provider, Some(prompt), &Cancel::default(), |event| {
+                if let Event::Delta(chunk) = event {
+                    result += &chunk;
+                }
+                true
+            })
+            .unwrap();
+            assert_eq!(result, "OK");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn acp_transport_returns_model_suggestions_only_during_explicit_probes() {

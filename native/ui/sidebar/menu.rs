@@ -31,6 +31,9 @@ fn item(
     let owner = owner.clone();
     PopupMenuItem::new(label).on_click(move |_, w, cx| {
         let _ = owner.update(cx, |view, cx| {
+            if view.explorer_visible() {
+                view.dismiss(w, cx);
+            }
             if matches!(view.panel, Panel::None) {
                 run(view, w, cx);
                 cx.notify();
@@ -128,6 +131,24 @@ pub(super) fn link_menu(
             menu = menu.separator();
         }
     }
+    if link.depth > 0
+        && let Action::Go(path) = &link.action
+    {
+        let folder = path.clone();
+        let target = path.clone();
+        return menu
+            .item(item(owner, "新建文件夹…", move |v, w, cx| {
+                v.act(Action::Edit(Edit::FolderAt(folder.clone())), w, cx)
+            }))
+            .item(
+                item(
+                    owner,
+                    platform_label("添加到个人收藏", "固定到快速访问"),
+                    move |v, _, cx| v.add_bookmarks("common", [target.clone()], cx),
+                )
+                .disabled(profile.has_bookmark(path)),
+            );
+    }
     let Some(path) = link.bookmark() else {
         if !matches!(link.action, Action::Go(_)) {
             let action = link.action.clone();
@@ -148,8 +169,11 @@ pub(super) fn link_menu(
                 )
                 .separator();
         }
+        if let Some(path) = link.tree_path() {
+            menu = menu.item(new_folder(owner, path));
+        }
         return menu
-            .item(hide(owner, &link.key, "从侧栏隐藏"))
+            .item(hide(owner, &link.visibility_key(), "从侧栏隐藏"))
             .item(settings(owner, section));
     };
     let groups = profile.sidebar.groups.clone();
@@ -230,6 +254,14 @@ pub(super) fn link_menu(
         }))
         .separator()
         .item(settings(owner, section))
+        .item(new_folder(owner, path))
+}
+
+fn new_folder(owner: &Owner, path: &Path) -> PopupMenuItem {
+    let target = path.to_owned();
+    item(owner, "新建文件夹…", move |v, w, cx| {
+        v.act(Action::Edit(Edit::FolderAt(target.clone())), w, cx)
+    })
 }
 
 pub(super) fn section_menu(
@@ -281,29 +313,29 @@ pub(super) fn section_menu(
                 );
             }))
             .separator();
-        let index = prefs
-            .groups
-            .iter()
-            .position(|g| g.id == section)
-            .unwrap_or_default();
-        for (label, up, enabled) in [
-            ("上移分组", true, index > 1),
-            ("下移分组", false, index + 1 < prefs.groups.len()),
-        ] {
-            let id = section.to_owned();
-            menu = menu.item(
-                item(owner, label, move |v, _, cx| {
-                    v.change_sidebar(cx, |p| p.sidebar.shift_group(&id, up))
-                })
-                .disabled(!enabled),
-            );
-        }
     } else if section == "common" && app.system.active(&app.profile) && prefs.local_order {
         menu = menu.item(item(
             owner,
             format!("跟随{}排序", crate::favorites::SOURCE),
             |v, _, cx| v.follow_system_order(cx),
         ));
+    }
+    let list = sections(&app, &view.tag_names);
+    let order: Vec<_> = list.iter().map(|s| s.id.clone()).collect();
+    if let Some(index) = order.iter().position(|s| s == section) {
+        for (label, up, enabled) in [
+            ("上移分组", true, index > 0),
+            ("下移分组", false, index + 2 < order.len()),
+        ] {
+            let id = section.to_owned();
+            let order = order.clone();
+            menu = menu.item(
+                item(owner, label, move |v, _, cx| {
+                    v.change_sidebar(cx, |p| p.sidebar.reorder_sections(order.clone(), &id, up))
+                })
+                .disabled(!enabled),
+            );
+        }
     }
     let id = section.to_owned();
     menu = menu
@@ -331,6 +363,27 @@ pub(super) fn section_menu(
             })
             .danger(),
         );
+    }
+    if prefs.tree_enabled
+        && let Some(s) = list.iter().find(|s| s.id == section)
+    {
+        let roots: Vec<_> = s
+            .links
+            .iter()
+            .filter(|l| l.visible(&app.profile))
+            .filter_map(|l| l.tree_path().map(Path::to_owned))
+            .collect();
+        if !roots.is_empty() {
+            menu = menu.separator();
+            for (label, open) in [("展开本组文件夹", true), ("收起全部子目录", false)]
+            {
+                let roots = roots.clone();
+                let id = s.id.clone();
+                menu = menu.item(item(owner, label, move |v, _, cx| {
+                    v.expand_roots(&roots, &id, open, cx)
+                }));
+            }
+        }
     }
     menu
 }

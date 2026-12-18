@@ -6,6 +6,7 @@ pub(super) enum Edit {
     Filter,
     Search,
     Folder,
+    FolderAt(PathBuf),
     File,
     Group(Vec<PathBuf>),
     Rename(PathBuf),
@@ -26,7 +27,7 @@ impl Edit {
             Self::Address => "前往文件夹",
             Self::Filter => "筛选当前列表",
             Self::Search => "搜索当前文件夹和子文件夹",
-            Self::Folder => "新建文件夹",
+            Self::Folder | Self::FolderAt(_) => "新建文件夹",
             Self::File => "新建文件",
             Self::Group(_) => "用所选项目新建文件夹",
             Self::Rename(_) => "重命名",
@@ -41,6 +42,10 @@ impl Edit {
 #[derive(Clone)]
 pub(super) enum Action {
     Go(PathBuf),
+    #[cfg(any(windows, test, feature = "ui-smoke"))]
+    Explorer(explorer::Kind),
+    #[cfg(any(windows, test, feature = "ui-smoke"))]
+    Place(crate::favorites::Place),
     #[cfg(target_os = "macos")]
     Finder(&'static str),
     Back,
@@ -290,6 +295,17 @@ impl Files {
                 })
                 .detach();
             }
+            #[cfg(any(windows, test, feature = "ui-smoke"))]
+            Explorer(kind) => self.open_explorer(kind, cx),
+            #[cfg(any(windows, test, feature = "ui-smoke"))]
+            Place(place) => {
+                #[cfg(windows)]
+                if let Err(err) = crate::favorites::open_place(place) {
+                    self.message = err;
+                }
+                #[cfg(not(windows))]
+                let _ = place;
+            }
             Go(to) => self.navigate(side, |b| b.go(side, to)),
             Back => self.navigate(side, |b| b.back(side)),
             Forward => self.navigate(side, |b| b.forward(side)),
@@ -299,6 +315,7 @@ impl Files {
                 self.tag_cache.invalidate();
                 self.refresh_tags(cx);
                 self.browser.refresh();
+                self.tree.cache.refresh();
             }
             FilterTag(label, color) => {
                 let dir = self.shared.borrow().dir.clone();
@@ -641,7 +658,7 @@ impl Files {
                 self.tag_color = 0;
                 String::new()
             }
-            Edit::Folder | Edit::Group(_) => "新建文件夹".into(),
+            Edit::Folder | Edit::FolderAt(_) | Edit::Group(_) => "新建文件夹".into(),
             Edit::File => "新建文件.txt".into(),
             Edit::SidebarGroup(id, _) => self
                 .shared
@@ -747,6 +764,7 @@ impl Files {
                 self.submitted_to(side, self.engine.group_in_folder(path, selected, value))
             }
             Edit::Folder => self.submitted_to(side, self.engine.create_directory(path, value)),
+            Edit::FolderAt(target) => self.submitted(self.engine.create_directory(target, value)),
             Edit::File => self.submitted_to(side, self.engine.create_file(path, value)),
             Edit::Tag(paths) => {
                 let dir = self.shared.borrow().dir.clone();

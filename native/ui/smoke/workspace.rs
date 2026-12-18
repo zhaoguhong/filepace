@@ -180,7 +180,16 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
                 Panel::Settings(SettingsPage::Assistants)
             ));
             draw(window, cx);
-            window.click(("assistant-item", 4usize), cx);
+            let item = |id: &str| {
+                (
+                    "assistant-item",
+                    crate::assistant::CATALOG
+                        .iter()
+                        .position(|p| p.id == id)
+                        .unwrap(),
+                )
+            };
+            window.click(item("qwen"), cx);
             window.click("assistant-hide", cx);
             assert!(
                 view.read(cx)
@@ -218,6 +227,12 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             view.read(cx).demo_model_chosen(cx);
             capture("assistant-deepseek-chosen.png", window, cx);
             window.click("assistant-reset", cx);
+            view.update(cx, |v, _| v.demo_antigravity_desktop());
+            window.click(item("antigravity"), cx);
+            draw(window, cx);
+            window.click("agy-install", cx);
+            capture("assistant-antigravity.png", window, cx);
+            window.click("agy-back", cx);
             for (id, shot) in [
                 ("zcode", "assistant-zcode.png"),
                 ("custom-acp", "assistant-custom.png"),

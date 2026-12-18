@@ -117,7 +117,14 @@ fn sidebar_display_and_order_survive_restart_without_changing_bookmarks() {
     });
     let bar = &mut profile.sidebar;
     assert_eq!(bar.groups[0].id, "common");
-    assert_eq!(bar.groups[0].name, "个人收藏");
+    assert_eq!(
+        bar.groups[0].name,
+        if cfg!(windows) {
+            "快速访问"
+        } else {
+            "个人收藏"
+        }
+    );
     assert_eq!(bar.group_of(&path), "common");
     assert!(bar.collapsed("tools"));
     assert!(bar.add_group(" ").is_err());
@@ -127,9 +134,16 @@ fn sidebar_display_and_order_survive_restart_without_changing_bookmarks() {
     assert!(bar.rename_group(&a, "图库").is_err());
     assert!(bar.remove_group("common").is_err());
     bar.rename_group(&a, "工程").unwrap();
-    bar.shift_group("common", false);
-    bar.shift_group(&a, true);
-    bar.shift_group(&a, false);
+    let order = vec![
+        "common".to_owned(),
+        a.clone(),
+        b.clone(),
+        "locations".to_owned(),
+        "footer".to_owned(),
+    ];
+    bar.reorder_sections(order, &a, false);
+    bar.reorder_sections(bar.section_order.clone(), "locations", true);
+    assert_eq!(bar.section_order, ["common", &b, "locations", &a]);
     assert_eq!(bar.groups[0].id, "common");
     assert_eq!(bar.groups[1].id, b);
     bar.toggle_visible(&a);
@@ -142,16 +156,36 @@ fn sidebar_display_and_order_survive_restart_without_changing_bookmarks() {
     bar.toggle_collapsed("tools");
     bar.toggle_visible("tag:红色");
     bar.toggle_visible("locations");
+    assert!(bar.tree_enabled && !bar.follow_folder && bar.expanded.is_empty());
+    let branch = (
+        bookmark_key(&path).into_owned(),
+        bookmark_key(&path.join("nested")).into_owned(),
+    );
+    bar.expanded.insert(branch.clone());
+    bar.expanded.insert((path.clone(), path.join("../outside")));
+    bar.expanded
+        .insert((path.clone(), dir.path().join("sibling")));
+    bar.follow_folder = true;
+    bar.tree_enabled = false;
     bar.toggle_favorite(&path);
     profile.save(dir.path()).unwrap();
     let mut next = Profile::load(dir.path()).unwrap();
     assert_eq!(next.favorites, profile.favorites);
     assert_eq!(next.sidebar.groups, profile.sidebar.groups);
     let bar = &mut next.sidebar;
+    assert_eq!(bar.section_order, profile.sidebar.section_order);
+    assert!(bar.follow_folder && !bar.tree_enabled);
+    assert_eq!(bar.expanded.iter().collect::<Vec<_>>(), [&branch]);
     assert!(!bar.visible("locations") && !bar.visible("tag:红色"));
     assert!(bar.visible("tags") && bar.visible("drives") && bar.visible("footer"));
     assert!(!bar.collapsed("tools") && !bar.favorite_visible(&path));
     bar.reset_display();
+    assert!(
+        bar.tree_enabled
+            && !bar.follow_folder
+            && bar.expanded.is_empty()
+            && bar.section_order.is_empty()
+    );
     assert!(bar.collapsed("tools") && bar.visible("tag:红色") && bar.favorite_visible(&path));
     assert_eq!(bar.group_of(&path), a);
     bar.remove_group(&a).unwrap();
@@ -181,7 +215,14 @@ fn upgrades_flattened_favorites_without_resurrecting_deleted_places() {
     let mut profile = Profile::load(root).unwrap();
     assert_eq!(profile.favorites.len(), 2);
     assert_eq!(profile.favorites[0].name, "新名称");
-    assert_eq!(profile.sidebar.groups[0].name, "个人收藏");
+    assert_eq!(
+        profile.sidebar.groups[0].name,
+        if cfg!(windows) {
+            "快速访问"
+        } else {
+            "个人收藏"
+        }
+    );
     assert_eq!(profile.sidebar.groups[1].name, "常用位置");
     assert_eq!(profile.sidebar.group_of(&one), "work");
     assert_eq!(profile.sidebar.group_of(&two), "common");

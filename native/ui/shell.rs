@@ -46,7 +46,7 @@ impl Files {
     pub(super) fn sidebar_width(&self) -> f32 {
         let preferences = &self.shared.borrow().profile.preferences;
         if preferences.show_sidebar {
-            preferences.sidebar_width.clamp(154., 280.)
+            preferences.sidebar_width.clamp(154., 400.)
         } else {
             0.
         }
@@ -121,7 +121,7 @@ impl Files {
                     match mode {
                         Resize::Sidebar => {
                             this.shared.borrow_mut().profile.preferences.sidebar_width =
-                                x.clamp(154., 280.);
+                                x.clamp(154., 400.);
                             cx.refresh_windows();
                         }
                         Resize::Chat => {
@@ -825,8 +825,12 @@ impl Render for Files {
             self.finish_reveal(side, window);
         }
         self.update_drag_hover(window, cx);
+        self.tree_hover(window, cx);
         self.refresh_marquee();
         let sidebar = self.shared.borrow().profile.preferences.show_sidebar;
+        if !sidebar || expanded {
+            self.tree.suspend();
+        }
         let message = self
             .shared
             .borrow()
@@ -838,6 +842,10 @@ impl Render for Files {
             .flex_1()
             .overflow_hidden()
             .when(!expanded, |el| {
+                #[cfg(any(windows, test, feature = "ui-smoke"))]
+                if let Panel::Explorer(page) = &self.panel {
+                    return el.child(self.explorer_page(page, self.workspace_width(window), cx));
+                }
                 self.prepare_columns(window, cx);
                 let enabled = self.shared.borrow().profile.preferences.show_thumbnails;
                 self.thumbnails.get_mut().begin(enabled, cx);
@@ -1001,13 +1009,15 @@ impl Render for Files {
             && view.is_menu()
         {
             root = root.child(self.context_menu(view, window, cx));
-        } else if !matches!(
-            self.panel,
-            Panel::None
-                | Panel::Editor(
-                    Edit::Filter | Edit::Rename(_) | Edit::Folder | Edit::File | Edit::Group(_)
-                )
-        ) {
+        } else if !self.explorer_visible()
+            && !matches!(
+                self.panel,
+                Panel::None
+                    | Panel::Editor(
+                        Edit::Filter | Edit::Rename(_) | Edit::Folder | Edit::File | Edit::Group(_)
+                    )
+            )
+        {
             root = root.child(self.overlay(window, cx));
         }
         root.child(self.marquee_layer(window, cx))

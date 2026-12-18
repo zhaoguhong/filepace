@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "filepace"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -1911,11 +1911,13 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "unicode-segmentation",
  "walkdir",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "windows-registry 0.6.1",
  "windows-sys 0.61.2",
  "xattr",
  "zip",
@@ -1923,7 +1925,7 @@ dependencies = [
 
 [[package]]
 name = "filepace-engine"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dirs 6.0.0",
  "dunce",

@@ -9,6 +9,9 @@ mod platform;
 #[path = "favorites/windows.rs"]
 mod platform;
 
+#[cfg(windows)]
+pub(crate) use platform::{open_place, read_home};
+
 use crate::profile::{Favorite, Profile, bookmark_key};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -49,8 +52,33 @@ impl VolumeSpace {
     }
 }
 
+#[cfg(any(windows, test, feature = "ui-smoke"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Explorer {
+    pub gallery: bool,
+    pub linux: bool,
+    pub known: Vec<Favorite>,
+}
+
+#[cfg(any(windows, test, feature = "ui-smoke"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Gallery,
+    Network,
+    Linux,
+}
+
+#[cfg(any(windows, test, feature = "ui-smoke"))]
+#[derive(Default)]
+pub struct Home {
+    pub frequent: Vec<Favorite>,
+    pub files: Vec<Favorite>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
+    #[cfg(any(windows, test, feature = "ui-smoke"))]
+    Explorer(Explorer),
     Cloud(Favorite),
     #[cfg(target_os = "macos")]
     ICloud {
@@ -570,11 +598,14 @@ mod tests {
     }
 
     #[test]
-    fn system_groups_cannot_be_renamed_reordered_or_removed_and_custom_groups_have_no_fixed_cap() {
+    fn system_groups_cannot_be_renamed_or_removed_and_custom_groups_have_no_fixed_cap() {
         let mut p = Profile::default();
         for key in [
             "locations",
             "common",
+            "explorer",
+            "cloud",
+            "network",
             "icloud",
             "tags",
             "tools",
@@ -583,7 +614,6 @@ mod tests {
         ] {
             assert!(p.sidebar.rename_group(key, "工作").is_err());
             assert!(p.sidebar.remove_group(key).is_err());
-            p.sidebar.shift_group(key, false);
             let shown = p.sidebar.visible(key);
             p.sidebar.toggle_visible(key);
             assert_ne!(shown, p.sidebar.visible(key));
@@ -593,7 +623,14 @@ mod tests {
             .map(|i| p.sidebar.add_group(&format!("项目 {i}")).unwrap())
             .collect::<Vec<_>>();
         assert_eq!(p.sidebar.groups.len(), 129);
-        assert_eq!(p.sidebar.groups[0].name, "个人收藏");
+        assert_eq!(
+            p.sidebar.groups[0].name,
+            if cfg!(windows) {
+                "快速访问"
+            } else {
+                "个人收藏"
+            }
+        );
         for key in groups {
             p.sidebar.remove_group(&key).unwrap();
         }

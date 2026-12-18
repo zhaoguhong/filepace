@@ -276,7 +276,7 @@ fn io_error(e: io::Error) -> String {
     format!("无法处理更新文件。{e}")
 }
 
-fn curl(url: &str, limit: u64, timeout: &str) -> Result<Command, String> {
+pub(crate) fn curl(url: &str, limit: u64, timeout: &str) -> Result<Command, String> {
     #[cfg(windows)]
     let bin = filepace_engine::system_process::system_directory()
         .ok_or("未找到 Windows 系统目录")?

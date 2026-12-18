@@ -42,6 +42,8 @@ impl Files {
                     icon("eye-off", 14., p.muted)
                 } else if prefs.default == item.id {
                     icon("star", 14., p.accent)
+                } else if item.id == "antigravity" && !seen && self.chat.management.agy_desktop {
+                    icon("monitor", 14., p.muted)
                 } else if seen {
                     icon("check", 14., p.accent)
                 } else {
@@ -222,6 +224,114 @@ impl Files {
         body
     }
 
+    fn antigravity_setup(
+        &self,
+        provider: Option<&Provider>,
+        pending: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = colors(cx);
+        let manager = &self.chat.management;
+        let edit = manager.editor.as_ref().unwrap();
+        let mut box_view = col()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .bg(p.sidebar)
+            .flex_shrink_0()
+            .text_xs();
+        let mut actions = row().gap_2().flex_wrap();
+        if let Some(install) = &manager.agy_install {
+            box_view = box_view.child("正在从 Google 下载并验证 Antigravity CLI…");
+            let stopping = install.0.load(std::sync::atomic::Ordering::Acquire);
+            actions = actions.child(
+                button(
+                    "agy-cancel",
+                    "square",
+                    if stopping {
+                        "正在取消…"
+                    } else {
+                        "取消安装"
+                    },
+                    p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(job) = &this.chat.management.agy_install {
+                        job.0.store(true, std::sync::atomic::Ordering::Release);
+                        cx.notify();
+                    }
+                })),
+            );
+        } else if let Some(provider) = provider {
+            let provider = provider.clone();
+            let note = if manager.agy_desktop {
+                "已检测到桌面版和 CLI。文件助手使用 CLI 的登录，首次连接可能需要单独登录。"
+            } else {
+                "先检查连接。已有的 CLI 登录可直接使用，也可以在浏览器中登录 Google。"
+            };
+            box_view = box_view.child(note);
+            if manager.testing.is_none() && !pending {
+                actions = actions.child(
+                    button("agy-login", "external-link", "使用 Google 登录", p)
+                        .text_color(p.accent)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.login_antigravity(provider.clone(), cx)
+                        }))
+                        .test_support(),
+                );
+            }
+        } else if !edit.initial.path.is_empty() {
+            return box_view.child("当前路径不可用。可选择 agy 程序，或清空路径并应用后重新检测。");
+        } else {
+            let confirm = edit.confirm_install;
+            box_view = box_view.child(if confirm {
+                "从 Google 下载并校验 CLI，保存在 Filepace 用户目录中。不会修改系统 PATH 或覆盖已有程序。"
+            } else if manager.agy_desktop {
+                "桌面版已安装。还需要官方 CLI 才能在这里对话，安装后可以直接在浏览器登录。"
+            } else {
+                "使用 Google 官方 CLI 连接，无需安装桌面版。"
+            });
+            if confirm {
+                actions = actions.child(
+                    button("agy-back", "", "取消", p)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(edit) = &mut this.chat.management.editor {
+                                edit.confirm_install = false;
+                            }
+                            cx.notify();
+                        }))
+                        .test_support(),
+                );
+            }
+            actions = actions.child(
+                button(
+                    "agy-install",
+                    "download",
+                    if confirm {
+                        "确认下载安装"
+                    } else {
+                        "安装 Antigravity CLI"
+                    },
+                    p,
+                )
+                .text_color(p.accent)
+                .bg(p.selected)
+                .when(pending, inactive)
+                .when(!pending, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.install_antigravity(cx)))
+                })
+                .test_support(),
+            );
+        }
+        if let Some(result) = &manager.agy_message {
+            box_view = box_view.child(match result {
+                Ok(s) => div().text_color(p.accent).child(s.clone()),
+                Err(s) => div().text_color(p.danger).child(s.clone()),
+            });
+        }
+        box_view.child(actions)
+    }
+
     fn assistant_diagnostics(&self, provider: Option<Provider>, cx: &Context<Self>) -> Div {
         let p = colors(cx);
         let manager = &self.chat.management;
@@ -235,7 +345,9 @@ impl Files {
                         .gap_2()
                         .child(hint(format!(
                             "正在{} {}…",
-                            if test.live {
+                            if test.login {
+                                "等待浏览器登录"
+                            } else if test.live {
                                 "测试回复"
                             } else {
                                 "检查连接"
@@ -356,6 +468,8 @@ impl Files {
             "检测中"
         } else if let Some(a) = &provider {
             manager.status(a)
+        } else if id == "antigravity" && manager.agy_desktop && !prefs.paths.contains_key(method) {
+            "仅检测到桌面版"
         } else if prefs.paths.contains_key(method) {
             "路径不可用"
         } else if id == "custom-acp" {
@@ -424,6 +538,9 @@ impl Files {
             .gap_2()
             .overflow_y_scroll()
             .child(header);
+        if id == "antigravity" && !scanning {
+            body = body.child(self.antigravity_setup(provider.as_ref(), pending, cx));
+        }
         if let Some(acp) = product.adapter() {
             let mut methods = row().flex_shrink_0().gap_1().child(hint("连接方式".into()));
             for (kind, title) in [(id, "原生"), (acp, "ACP 适配器")] {
@@ -670,9 +787,10 @@ impl Files {
             row()
                 .gap_1()
                 .flex_shrink_0()
-                .when(!matches!(id, "custom-acp" | "zcode"), |row| {
-                    row.child(hint(format!("在终端运行 {} 完成登录", product.login)))
-                })
+                .when(
+                    !matches!(id, "custom-acp" | "zcode" | "antigravity"),
+                    |row| row.child(hint(format!("在终端运行 {} 完成登录", product.login))),
+                )
                 .child(
                     button(
                         "assistant-help",

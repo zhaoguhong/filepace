@@ -78,21 +78,41 @@ Click a heading to collapse or expand it. Filepace remembers the state across la
 
 ### Personal Favorites and Locations
 
-Installed builds sync Personal Favorites (个人收藏) with visible Finder favorite folders or folders pinned to Quick Access in Windows Explorer. Click the star beside the path or drop a folder onto Personal Favorites to update the system list. Filepace asks before the first change to system favorites.
+Installed builds sync Personal Favorites (个人收藏) with Finder on macOS and Quick Access (快速访问) with Explorer pins on Windows. Click the star beside the path or drop a folder on the corresponding heading to update the system list. Filepace asks before the first change to system favorites.
 
 Right-click a favorite to open it in a new tab or the other pane, copy its path, move it to a group or remove the shortcut. Removing a local favorite leaves the folder intact. Removing a Finder favorite or unpinning a Quick Access folder also changes the system list. Choose Hide Only in Filepace (仅在 Filepace 中隐藏) to keep the system pin.
 
-Drag a favorite within a group or right-click and choose Move Up or Move Down. This order applies only to Filepace. To follow system order again, right-click the Personal Favorites heading and choose 跟随访达排序 or 跟随快速访问排序.
+Drag a favorite within a group or right-click and choose Move Up or Move Down. This order applies only to Filepace. To follow system order again, right-click the Personal Favorites or Quick Access heading and choose 跟随访达排序 or 跟随快速访问排序.
 
-The first sync keeps unmatched Filepace bookmarks in Local Favorites (本地收藏). Drag one to Personal Favorites to pin it in the system. Refresh or turn off sync under Settings → Sidebar → Personal Favorites. Turning sync off preserves the current bookmarks locally. Temporary profiles and unpackaged macOS binaries do not connect to system favorites.
+The first sync keeps unmatched Filepace bookmarks in Local Favorites (本地收藏). Drop a bookmark on the Personal Favorites or Quick Access heading to pin it in the system. Select that group under Settings → Sidebar to refresh or disable sync. Turning sync off preserves the current bookmarks locally. Temporary profiles and unpackaged macOS binaries do not connect to system favorites.
 
-On macOS, Personal Favorites and custom groups appear above iCloud, Locations (位置) and Tags. You can collapse or hide built-in groups and hide individual shortcuts locally. Only custom groups can be renamed or deleted. Choose 恢复默认侧栏 in Settings → Sidebar to restore visibility while keeping your favorites and custom groups.
+### Folder tree
+
+Folders start collapsed. Click the arrow to view subfolders without disturbing either pane. Click the name to open it in the active pane. Use 再显示 to load the next page of up to 48 folders. Right-click a nested folder to create a folder, copy its path, open it in another tab or pane, or add a bookmark.
+
+- Pause over a folder during a drag to reveal its children. Dropping within Filepace moves the items. Hold **Option** on macOS or **Ctrl** on Windows to copy. Drops from other apps copy by default.
+- Right-click the group heading and choose 展开本组文件夹 to open the first level or 收起全部子目录 to collapse its trees. Manual disclosures persist across launches.
+- Under Settings → Sidebar, select Personal Favorites or Quick Access. Turn off 显示目录树 to hide the arrows. Enable 跟随当前目录 to reveal the active folder under the closest visible parent. Automatic expansion leaves the saved branches unchanged.
+
+### System groups
+
+Reorder, collapse or hide a built-in group using its heading. You can also hide individual shortcuts. These preferences affect Filepace only. Only custom groups can be renamed or deleted. Choose 恢复默认侧栏 in Settings → Sidebar to reset the display and keep your favorites and custom groups.
+
+On macOS, Personal Favorites and custom groups appear above iCloud, Locations (位置) and Tags by default.
 
 Recents (最近使用) opens in Finder. Applications, Downloads and your home folder open in the active pane. Pinned folders appear only once.
 
-On macOS, Locations shows the startup disk and other mounted volumes listed in Finder’s sidebar. Click the computer name to browse mount points in the current pane. Network opens Finder’s network browser. Same-name volumes show their mount paths. Hover for the full path. Click the eject icon beside an eligible volume to request a safe eject. Windows lists logical drives. Paths already shown as bookmarks appear only once.
+On macOS, Locations shows the startup disk and other mounted volumes listed in Finder’s sidebar. Click the computer name to browse mount points in the current pane. Network opens Finder’s network browser. Same-name volumes show their mount paths. Hover for the full path. Click the eject icon beside an eligible volume to request a safe eject. Paths already shown as bookmarks appear only once.
 
-On macOS, open iCloud Drive (iCloud 云盘) under iCloud. Documents and Desktop appear there when synced and under Personal Favorites otherwise. Shared (共享) opens in Finder. Other cloud providers remain under Locations. On Windows, it looks for personal and work OneDrive folders and iCloudDrive under the user profile. Check Favorites first if you have already pinned the same folder.
+On macOS, open iCloud Drive (iCloud 云盘) under iCloud. Documents and Desktop appear there when synced and under Personal Favorites otherwise. Shared (共享) opens in Finder. Other cloud providers remain under Locations.
+
+Windows follows the File Explorer layout.
+
+- **Home (主页)** shows the active tab’s recent folders, frequent folders and recent files from Explorer. When the frequent list is empty, visible Quick Access bookmarks appear in its place. Click a recent file to reveal and select it in its parent folder. Windows privacy settings may leave recent files empty.
+- **Quick Access (快速访问)** follows the actual pinned list. When sync is off or unavailable, Filepace uses Windows paths for accessible local Desktop, Downloads, Documents, Pictures, Music and Videos folders.
+- **This PC (此电脑)** shows drives, usage, total capacity and available space. Open a drive or choose Directory Analysis or Smart Diagnosis. Use the back arrow, **Alt+Left** or **Esc** to return to your previous file list.
+- **Cloud (云盘)** checks registered sync roots and local account paths for OneDrive, iCloud Drive and Dropbox. Google Drive, Baidu Netdisk and Aliyun Drive need to expose an identifiable sync root or mounted volume. Filepace shows accessible folders and favors existing bookmarks over duplicate shortcuts.
+- **Gallery, Network and Linux** open in Explorer. Gallery appears when registered on the system. Linux requires a registered WSL distribution.
 
 A cloud marks an online-only item. A down arrow on the cloud means macOS reports an active download. Hover for details. Filepace skips automatic thumbnails and text excerpts for these items. Download the file in Finder or Explorer, then refresh the list to preview it locally.
 
@@ -189,9 +209,10 @@ Use 附上列表 or 附上所选 to attach up to the first 20 items. Selecting f
 
 ### Connect an assistant
 
-Filepace looks for Codex, Claude Code, OpenCode, Gemini CLI, Qwen Code, Kimi CLI, DeepSeek Harness, CodeBuddy Code, Qoder, Qoder CN, Cursor Agent, GitHub Copilot CLI and ZCode. Codex and Claude Code prefer their native connections and can use installed ACP adapters. The others require an ACP-compatible version.
+Filepace looks for Codex, Claude Code, Antigravity, OpenCode, Gemini CLI, Qwen Code, Kimi CLI, DeepSeek Harness, CodeBuddy Code, Qoder, Qoder CN, Cursor Agent, GitHub Copilot CLI and ZCode. Codex and Claude Code prefer their native connections and can use installed ACP adapters. The others require an ACP-compatible version.
 
 - Rescan (重新检测) only looks for programs. Check connection (检查连接) starts the selected tool without sending a prompt. Pick a model if the tool supplies a list, or enter its ID. After confirmation, Test reply (测试回复) sends a fixed message without attachments or history and may use account quota.
+- **Antigravity** uses Google's [CLI and ACP interface](https://antigravity.google/docs/cli/acp/). In Settings → AI Assistant → Antigravity, select 安装 Antigravity CLI if you only have the desktop app. After confirmation Filepace verifies the download's SHA-512 digest and publisher signature and installs it under Filepace user data. Existing programs and the system PATH are unchanged. Choose 检查连接 to use the CLI's sign-in. If needed, select 使用 Google 登录 to authorize in your browser. You may need to sign in separately from the desktop app. The CLI supplies the available models.
 - **DeepSeek Harness** connects through `dsh --profile acp`. Choose 检查连接, then 选择 next to the model. Choose the provider and model and use the reasoning levels advertised for the session. Apply the change and check again to refresh them. If a saved model is unavailable, choose another or clear the model and restore default effort. Enter only the full path to `dsh` or `dsh.cmd` on Windows. Filepace checks global pnpm directories. If it finds only a cached npx installation, review the suggested path before using it.
 - **ZCode** requires a signed-in ZCode installation and a separately installed third-party [zcode-acp-server](https://github.com/william0wang/zcode-acp) adapter. Select the adapter executable. Filepace requests `plan` mode and stops if the session does not confirm it.
 - **Custom ACP** (自定义 ACP) stores one name, executable path and argument list. Use a trusted ACP program that supports standard input and output. Separate arguments with spaces, as in `--profile acp`. Use a JSON array for arguments containing spaces, as in `["--name","my agent"]`. Names and arguments are saved locally in plain text. Keep credentials out of these fields.

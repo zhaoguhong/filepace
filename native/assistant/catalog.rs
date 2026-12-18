@@ -95,6 +95,16 @@ pub const CATALOG: &[Product] = &[
         aliases: &[],
     },
     Product {
+        id: "antigravity",
+        label: "Antigravity",
+        command: "agy",
+        login: "agy",
+        help: "https://antigravity.google/docs/cli/acp/",
+        driver: Driver::Acp,
+        args: &["acp", "--disable-telemetry"],
+        aliases: &[],
+    },
+    Product {
         id: "opencode",
         label: "OpenCode",
         command: "opencode",
@@ -367,6 +377,7 @@ pub(super) fn locations() -> Vec<PathBuf> {
         }
         if let Some(dir) = dirs::data_local_dir() {
             for suffix in [
+                "agy/bin",
                 "Programs/OpenAI/Codex/bin",
                 "Microsoft/WinGet/Links",
                 "pnpm",
@@ -385,7 +396,7 @@ pub(super) fn locations() -> Vec<PathBuf> {
     dirs
 }
 
-fn local_path(path: &Path) -> bool {
+pub(super) fn local_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -677,8 +688,8 @@ mod tests {
         binary(dir, "codex-acp");
         binary(dir, "claude-agent-acp");
         let found = scan(&[dir.to_owned(), dir.to_owned()], &HashMap::new(), &[]);
-        assert_eq!(found.len(), 15);
-        assert_eq!(found.iter().map(|p| p.id).collect::<HashSet<_>>().len(), 13);
+        assert_eq!(found.len(), 16);
+        assert_eq!(found.iter().map(|p| p.id).collect::<HashSet<_>>().len(), 14);
         let methods: Vec<_> = found.iter().map(|p| p.method).collect();
         assert_eq!(
             methods[..4],
@@ -689,6 +700,7 @@ mod tests {
                 "codex" => CODEX_ARGS,
                 "claude" => CLAUDE_ARGS,
                 "codex-acp" | "claude-agent-acp" | "zcode" => &[],
+                "antigravity" => &["acp", "--disable-telemetry"],
                 "deepseek" => &["--profile", "acp"],
                 "kimi" | "opencode" | "cursor" => &["acp"],
                 "copilot" => &["--acp", "--stdio"],

@@ -13,6 +13,14 @@ on:
         description: Sign stable updates from main after testing both platforms
         type: boolean
         default: false
+      verify_antigravity:
+        description: Check the official Google CLI installer and ACP help in a temporary profile
+        type: boolean
+        default: false
+      verify_sidebar:
+        description: Verify Windows sidebar discovery, Home, This PC and tree gestures with temporary profiles
+        type: boolean
+        default: false
       run_ui_smoke:
         description: Run the native GUI tests (requires a graphical session)
         type: boolean
@@ -65,6 +73,22 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.run_ui_smoke
         timeout-minutes: 25
         run: cargo run --locked --features ui-smoke
+      - name: Verify Windows sidebar and directory tree
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.verify_sidebar
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          cargo test --locked -p filepace windows_sidebar_discovery -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($scenario in 'explorer','sidebar-tree') {
+            $env:FILEPACE_SMOKE_ONLY = $scenario
+            cargo run --locked --features ui-smoke
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Verify optional Antigravity CLI setup without signing in
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_antigravity
+        timeout-minutes: 15
+        run: cargo test --locked -p filepace verify_google_install_in_temp_profile -- --ignored
       - name: Test the standalone settings exporter
         run: cargo test --locked --manifest-path migration/Cargo.toml
       - name: Prepare a clean build from the committed source archive

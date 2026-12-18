@@ -231,14 +231,13 @@ impl Files {
         );
         if !current.bookmarks || current.id == "common" {
             heading = heading.child(div().text_xs().text_color(p.muted).child("系统分组"));
-        } else {
-            let index = prefs
-                .groups
-                .iter()
-                .position(|g| g.id == current.id)
-                .unwrap_or_default();
+        }
+        if current.id != "footer" {
+            let index = sections.iter().position(|s| s.id == current.id).unwrap();
+            let order: Vec<_> = sections.iter().map(|s| s.id.clone()).collect();
             let arrow = |up: bool| {
                 let id = current.id.clone();
+                let order = order.clone();
                 small_icon(
                     if up { "up-group" } else { "down-group" },
                     if up { "arrow-up" } else { "arrow-down" },
@@ -246,15 +245,16 @@ impl Files {
                     p,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_sidebar(cx, |p| p.sidebar.shift_group(&id, up))
+                    this.change_sidebar(cx, |p| p.sidebar.reorder_sections(order.clone(), &id, up))
                 }))
             };
+            heading = heading
+                .when(index > 0, |el| el.child(arrow(true)))
+                .when(index + 2 < sections.len(), |el| el.child(arrow(false)));
+        }
+        if current.bookmarks && current.id != "common" {
             let id = current.id.clone();
             heading = heading
-                .when(index > 1, |el| el.child(arrow(true)))
-                .when(index > 0 && index + 1 < prefs.groups.len(), |el| {
-                    el.child(arrow(false))
-                })
                 .child(
                     small_icon("rename-group", "pencil", "重命名分组", p).on_click(cx.listener(
                         move |this, _, w, cx| {
@@ -269,7 +269,7 @@ impl Files {
                         },
                     )),
                 )
-                .when(index > 0, |el| {
+                .map(|el| {
                     let id = current.id.clone();
                     el.child(small_icon("remove-group", "trash", "删除分组", p).on_click(
                         cx.listener(move |this, _, _, cx| {
@@ -398,7 +398,7 @@ impl Files {
             .overflow_y_scroll()
             .gap_1();
         for (i, link) in current.links.iter().enumerate() {
-            let key = link.key.clone();
+            let key = link.visibility_key().into_owned();
             let path = link.bookmark().map(Path::to_owned);
             let visible = link.enabled(profile);
             let mut line = row()
@@ -500,6 +500,9 @@ impl Files {
                 .error
                 .as_deref()
                 .unwrap_or("增删收藏会同步到系统。取消勾选只在 Filepace 中隐藏。"),
+            "explorer" => "主页在 Filepace 中打开，图库由资源管理器打开。",
+            "cloud" => "显示系统可用的同步目录。已在快速访问中显示的目录会省略。",
+            "network" => "在资源管理器中浏览网络和已安装的 Linux 发行版。",
             "icloud" => "文稿和桌面开启 iCloud 同步后会在这里显示。「共享」在访达中打开。",
             "locations" => app
                 .system
@@ -518,6 +521,34 @@ impl Files {
             .p_4()
             .gap_2()
             .child(heading)
+            .when(current.id == "common", |el| {
+                el.child(
+                    row()
+                        .gap_3()
+                        .flex_shrink_0()
+                        .flex_wrap()
+                        .child(
+                            checkbox("sidebar-tree", "显示目录树", prefs.tree_enabled, p)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.change_sidebar(cx, |p| {
+                                        p.sidebar.tree_enabled = !p.sidebar.tree_enabled
+                                    })
+                                }))
+                                .test_support(),
+                        )
+                        .when(prefs.tree_enabled, |row| {
+                            row.child(
+                                checkbox("sidebar-follow", "跟随当前目录", prefs.follow_folder, p)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.change_sidebar(cx, |p| {
+                                            p.sidebar.follow_folder = !p.sidebar.follow_folder
+                                        })
+                                    }))
+                                    .test_support(),
+                            )
+                        }),
+                )
+            })
             .child(options)
             .when_some(sync_row, |el, row| el.child(row))
             .child(div().h(px(1.)).bg(p.line).flex_shrink_0())

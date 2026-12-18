@@ -6,6 +6,7 @@ use std::path::Path;
 
 enum Phase {
     Initialize,
+    GoogleLogin,
     NewSession,
     Model,
     LegacyModel,
@@ -22,6 +23,8 @@ pub(super) struct Acp {
     effort: String,
     version: String,
     require_plan: bool,
+    google_login: bool,
+    antigravity: bool,
     pub(super) options: Option<ModelOptions>,
 }
 
@@ -31,6 +34,7 @@ impl Acp {
             model: provider.model.clone(),
             effort: provider.effort.clone(),
             require_plan: provider.method == "zcode",
+            antigravity: provider.method == "antigravity",
             ..Self::new()
         }
     }
@@ -44,8 +48,14 @@ impl Acp {
             effort: String::new(),
             version: String::new(),
             require_plan: false,
+            google_login: false,
+            antigravity: false,
             options: None,
         }
+    }
+
+    pub(super) fn request_google_login(&mut self) {
+        self.google_login = self.antigravity;
     }
 
     pub(super) fn start(&self) -> Value {
@@ -106,6 +116,9 @@ impl Acp {
             // Agents may include credentials, environment or command output
             // in the error payload. Only the numeric code reaches the UI.
             return Err(match code {
+                -32000 if self.antigravity => {
+                    "请先登录 Antigravity，在「设置 → AI 助手」选择「使用 Google 登录」。".into()
+                }
                 -32000 => "请先登录对应的 ACP 客户端，然后重新检测".into(),
                 -32601 => "ACP 助手不支持所需的协议方法".into(),
                 _ => format!("ACP 助手请求失败（错误码 {code}）"),
@@ -140,18 +153,27 @@ impl Acp {
                 if !cwd.is_absolute() {
                     return Err("ACP 会话需要绝对工作目录".into());
                 }
-                let cwd = cwd.to_str().ok_or("ACP 工作目录无法转换为 UTF-8")?;
                 self.version = result["agentInfo"]["version"]
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                self.expected += 1;
-                self.phase = Phase::NewSession;
-                Ok(Step::reply(json!({
-                    "jsonrpc":"2.0","id":2,"method":"session/new",
-                    "params":{"cwd":cwd,"mcpServers":[]}
-                })))
+                if self.google_login {
+                    if !result["authMethods"]
+                        .as_array()
+                        .is_some_and(|methods| methods.iter().any(|m| m["id"] == "oauth-personal"))
+                    {
+                        return Err("当前 agy 未提供浏览器登录，请更新 Antigravity CLI。".into());
+                    }
+                    self.expected += 1;
+                    self.phase = Phase::GoogleLogin;
+                    return Ok(Step::reply(json!({
+                        "jsonrpc":"2.0","id":self.expected,"method":"authenticate",
+                        "params":{"methodId":"oauth-personal"}
+                    })));
+                }
+                self.new_session(cwd)
             }
+            Phase::GoogleLogin => self.new_session(cwd),
             Phase::NewSession => {
                 let id = result["sessionId"]
                     .as_str()
@@ -257,8 +279,17 @@ impl Acp {
         }
     }
 
-    // Select only explicit, advertised values. Never set other controls
-    // such as mode, permissions, tools or authentication via this path.
+    fn new_session(&mut self, cwd: &Path) -> Result<Step, String> {
+        let cwd = cwd.to_str().ok_or("ACP 工作目录无法转换为 UTF-8")?;
+        self.expected += 1;
+        self.phase = Phase::NewSession;
+        Ok(Step::reply(json!({
+            "jsonrpc":"2.0","id":self.expected,"method":"session/new",
+            "params":{"cwd":cwd,"mcpServers":[]}
+        })))
+    }
+
+    // Only set model and effort values advertised by this agent.
     fn change(&self, option: &Value, setting: Setting) -> Result<Option<Step>, String> {
         let value = match setting {
             Setting::Model => &self.model,
@@ -531,6 +562,58 @@ mod tests {
 
     fn response(id: u32, result: Value) -> Value {
         json!({"jsonrpc":"2.0","id":id,"result":result})
+    }
+
+    #[test]
+    fn google_login_is_explicit_and_separate_from_questions() {
+        let init = response(
+            1,
+            json!({"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}),
+        );
+        let mut agy = Acp {
+            antigravity: true,
+            ..Acp::new()
+        };
+        let new = agy.receive(&init, cwd(), None).unwrap().reply.unwrap();
+        assert_eq!(new["method"], "session/new");
+        let err = agy
+            .receive(
+                &json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"secret"}}),
+                cwd(),
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("使用 Google 登录") && !err.contains("secret"));
+        let mut login = Acp {
+            antigravity: true,
+            ..Acp::new()
+        };
+        login.request_google_login();
+        let request = login.receive(&init, cwd(), None).unwrap().reply.unwrap();
+        assert_eq!(
+            request,
+            json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-personal"}})
+        );
+        let session = login
+            .receive(&response(2, json!({})), cwd(), None)
+            .unwrap()
+            .reply
+            .unwrap();
+        assert_eq!(session["method"], "session/new");
+        assert_eq!(session["id"], 3);
+        let done = login.receive(&response(3,json!({"sessionId":"s","models":{"currentModelId":"gemini","availableModels":[{"modelId":"gemini"}]}})),cwd(),None).unwrap();
+        assert!(done.done && done.reply.is_none());
+        assert_eq!(login.options.unwrap().current, "gemini");
+        let mut unsupported = Acp {
+            antigravity: true,
+            ..Acp::new()
+        };
+        unsupported.request_google_login();
+        assert!(
+            unsupported
+                .receive(&response(1, json!({"protocolVersion":1})), cwd(), None)
+                .is_err()
+        );
     }
 
     fn active() -> Acp {

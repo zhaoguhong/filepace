@@ -120,6 +120,7 @@ fn capture(file: &str, window: &mut Window, cx: &mut App) {
 
 mod appearance;
 mod comparison;
+mod explorer_pages;
 mod failures;
 mod file_ops;
 mod marquee;
@@ -127,6 +128,7 @@ mod navigation;
 mod organize;
 mod previews;
 mod sidebar_menu;
+mod sidebar_tree;
 mod terminal;
 mod visuals;
 mod windows;
@@ -137,6 +139,16 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         let (handle, view) = task.await.expect("open a GPUI window");
         wait_for!(cx, &view, |v| !v.browser.tab(0).loading);
         let root = view.read_with(cx, |v, _| v.shared.borrow().dir.clone());
+        if std::env::var("FILEPACE_SMOKE_ONLY").is_ok_and(|s| s == "explorer") {
+            explorer_pages::check(&root, handle, &view, cx).await;
+            cx.update(|app| app.quit());
+            return;
+        }
+        if std::env::var("FILEPACE_SMOKE_ONLY").is_ok_and(|s| s == "sidebar-tree") {
+            sidebar_tree::check(&root, handle, &view, cx).await;
+            cx.update(|app| app.quit());
+            return;
+        }
         terminal::check(handle, &view, cx).await;
         marquee::check(handle, &view, cx);
         workspace::check(handle, &view, cx).await;
@@ -148,6 +160,8 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         windows::check(&root, handle, &view, cx).await;
         visuals::check(&root, handle, &view, cx).await;
         file_ops::check(&root, handle, &view, cx).await;
+        sidebar_tree::check(&root, handle, &view, cx).await;
+        explorer_pages::check(&root, handle, &view, cx).await;
         eprintln!("Filepace UI smoke OK");
         cx.update(|app| app.quit());
     })

@@ -2,6 +2,8 @@ mod actions;
 mod analysis;
 mod chat;
 mod columns;
+#[cfg(any(windows, test, feature = "ui-smoke"))]
+mod explorer;
 mod files;
 mod geometry;
 mod marquee;
@@ -99,6 +101,8 @@ pub fn open(app: Shared, id: usize, state: profile::Window, cx: &mut App) {
 enum Panel {
     #[default]
     None,
+    #[cfg(any(windows, test, feature = "ui-smoke"))]
+    Explorer(Box<explorer::Page>),
     Editor(Edit),
     Extension(PathBuf, String),
     Summary(properties::Summary),
@@ -203,6 +207,7 @@ struct Files {
     tag_cache: tag_cache::TagCache,
     thumbnails: std::cell::RefCell<thumbnails::Thumbnails>,
     columns: columns::Columns,
+    tree: sidebar::Tree,
     sidebar_tab: String,
     sidebar_popup: Option<(String, gpui::WeakFocusHandle)>,
     sidebar_error: Option<String>,
@@ -415,6 +420,7 @@ impl Files {
             tag_cache: tag_cache::TagCache::new(dir),
             thumbnails: Default::default(),
             columns: Default::default(),
+            tree: Default::default(),
             sidebar_tab: "common".into(),
             sidebar_popup: None,
             sidebar_error: None,
@@ -433,15 +439,16 @@ impl Files {
     }
 
     fn watch_directory(&self, cx: &mut Context<Self>) {
-        let ready = self.browser.events();
-        cx.spawn(async move |this, cx| {
-            while ready.recv().await.is_ok() {
-                if this.update(cx, |this, cx| this.poll(cx)).is_err() {
-                    break;
+        for ready in [self.browser.events(), self.tree.cache.events()] {
+            cx.spawn(async move |this, cx| {
+                while ready.recv().await.is_ok() {
+                    if this.update(cx, |this, cx| this.poll(cx)).is_err() {
+                        break;
+                    }
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) -> bool {
@@ -486,6 +493,7 @@ impl Files {
             };
             if !changes.is_empty() {
                 self.browser.reconcile(&changes);
+                self.tree.cache.invalidate(&changes);
                 self.save();
             }
             let latest = self.engine.tasks();
@@ -541,7 +549,7 @@ impl Files {
             self.revision = revision;
             changed = true;
         }
-        changed |= self.browser.poll();
+        changed |= self.browser.poll() | self.tree.cache.poll();
         if changed
             && let Panel::Editor(Edit::Rename(path)) = &self.panel
             && self
@@ -804,6 +812,17 @@ impl Files {
         self.preview_return = Some(Box::new(std::mem::take(&mut self.panel)));
         self.preview_file(path, None, cx);
         cx.notify();
+    }
+
+    fn explorer_visible(&self) -> bool {
+        #[cfg(any(windows, test, feature = "ui-smoke"))]
+        {
+            matches!(self.panel, Panel::Explorer(_))
+        }
+        #[cfg(not(any(windows, test, feature = "ui-smoke")))]
+        {
+            false
+        }
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -73,6 +73,7 @@ impl Files {
     ) {
         let mods = event.keystroke.modifiers;
         if event.keystroke.key != "tab"
+            || self.explorer_visible()
             || event.prefer_character_input
             || mods.alt
             || mods.control
@@ -229,6 +230,8 @@ impl Files {
         // GPUI stores the scroll offset under the element ID. A new panel
         // must not inherit the offset from the previous panel's long list.
         let (title, content_id) = match &self.panel {
+            #[cfg(any(windows, test, feature = "ui-smoke"))]
+            Panel::Explorer(_) => unreachable!(),
             Panel::None => unreachable!(),
             Panel::Loading(title, _) => (*title, "panel-loading"),
             Panel::Updates(_) | Panel::Installer { .. } => {
@@ -287,6 +290,17 @@ impl Files {
                 ("搜索当前文件夹和子文件夹", "panel-search")
             }
             Panel::Editor(edit) => {
+                if let Edit::FolderAt(path) = edit {
+                    body = body.child(
+                        row().gap_2().child(icon("folder", 16., p.muted)).child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_ellipsis_middle()
+                                .child(path.display().to_string()),
+                        ),
+                    );
+                }
                 if let Edit::SidebarGroup(None, GroupOrigin::Move(path)) = edit {
                     body = body.child(
                         row().gap_2().child(icon("folder", 16., p.muted)).child(

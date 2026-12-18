@@ -100,6 +100,10 @@ impl Drag {
         self.0.items.get().map(Vec::as_slice).unwrap_or_default()
     }
 
+    pub(super) fn allows_hover(&self, target: &Path) -> bool {
+        self.destination(target) != DirectoryHint::InsideSelection
+    }
+
     fn destination(&self, target: &Path) -> DirectoryHint {
         if let Some((path, hint)) = self.0.directory.borrow().as_ref()
             && path == target
@@ -329,7 +333,7 @@ impl Files {
         copy: bool,
         cx: &mut Context<Self>,
     ) {
-        if paths.is_empty() || !matches!(self.panel, Panel::None) {
+        if paths.is_empty() || !(matches!(self.panel, Panel::None) || self.explorer_visible()) {
             return;
         }
         if self
@@ -1159,6 +1163,7 @@ pub(super) struct HoverDrag {
 
 impl Files {
     pub(super) fn track_drag(&mut self, pointer: gpui::Point<gpui::Pixels>, source: Option<Drag>) {
+        self.tree.drag_position(pointer);
         let state = self.hover_drag.get_or_insert_with(|| HoverDrag {
             pointer,
             source,

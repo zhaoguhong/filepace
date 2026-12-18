@@ -4,6 +4,8 @@ mod bookmarks;
 mod manage;
 mod menu;
 mod sections;
+mod tree;
+pub(super) use tree::Tree;
 
 use super::*;
 use crate::profile::{Favorite, Profile};
@@ -136,7 +138,7 @@ impl Files {
             .iter()
             .find(|g| g.id == id)
             .map(|g| g.name.to_string())
-            .unwrap_or_else(|| "个人收藏".into());
+            .unwrap_or_else(|| platform_label("个人收藏", "快速访问").into());
         let el = files::drag_hint(el, files::Target::Group(label), p).on_drop(cx.listener(
             move |this, drag: &files::Drag, _, cx| {
                 if matches!(this.panel, Panel::None) {
@@ -182,7 +184,15 @@ impl Files {
         let p = colors(cx);
         let tab = self.browser.tab(self.browser.active_pane);
         let active = match &item.action {
-            Action::Go(path) => path == &tab.path && tab.search.tag_filter().is_none(),
+            #[cfg(any(windows, test, feature = "ui-smoke"))]
+            Action::Explorer(kind) => {
+                matches!(&self.panel, Panel::Explorer(page) if page.kind == *kind)
+            }
+            _ if self.explorer_visible() => false,
+            Action::Go(path) => {
+                profile::bookmark_key(path) == profile::bookmark_key(&tab.path)
+                    && tab.search.tag_filter().is_none()
+            }
             Action::FilterTag(name, color) => {
                 tab.search.tag_filter() == Some((name.as_str(), *color))
             }
@@ -206,6 +216,14 @@ impl Files {
             .when_some(item.space, |el, space| el.aria_description(space.summary()))
             .when(active, |s| s.bg(p.selected).text_color(p.accent))
             .when(!active, |s| s.hover(move |s| s.bg(p.hover)))
+            .when_some(
+                item.tree_path().filter(|_| self.tree.enabled),
+                |el, path| self.folder_control(el, item, path, cx),
+            )
+            .when(
+                self.tree.enabled && !compact && item.tree_path().is_none(),
+                |el| el.pl(px(24.)).gap(px(5.)),
+            )
             .child(item.symbol(p, active))
             .when(compact, |el| {
                 let title = item.title.clone();
@@ -222,6 +240,7 @@ impl Files {
                 el.child(
                     col()
                         .flex_1()
+                        .min_w_0()
                         .child(div().truncate().child(item.title.clone()))
                         .when_some(item.path_hint.clone(), |el, path| {
                             el.child(
@@ -248,7 +267,11 @@ impl Files {
                                             .h_full()
                                             .w(gpui::relative(space.used_fraction()))
                                             .rounded_full()
-                                            .bg(p.accent)
+                                            .bg(if space.used_fraction() >= 0.9 {
+                                                p.danger
+                                            } else {
+                                                p.accent
+                                            })
                                             .test_support(),
                                     )
                                     .test_support(),
@@ -257,6 +280,17 @@ impl Files {
                 )
             })
             .on_click(cx.listener(move |this, _, w, cx| this.act(action.clone(), w, cx)));
+        #[cfg(any(windows, test, feature = "ui-smoke"))]
+        if matches!(item.action, Action::Place(_)) {
+            el = el.tooltip(|w, cx| {
+                gpui::component::tooltip::Tooltip::new("在资源管理器中打开").build(w, cx)
+            });
+        }
+        if !self.tree.enabled
+            && let Some(path) = item.tree_path()
+        {
+            el = self.drop_target(el, path.to_owned(), cx);
+        }
         #[cfg(target_os = "macos")]
         if matches!(item.action, Action::Finder(_)) {
             el = el.tooltip(|w, cx| {
@@ -338,7 +372,7 @@ impl Files {
                 })
                 .on_drop(cx.listener(move |this, item: &Bookmark, _, cx| {
                     cx.stop_propagation();
-                    if !matches!(this.panel, Panel::None) {
+                    if !matches!(this.panel, Panel::None) && !this.explorer_visible() {
                         return;
                     }
                     let source = &item.favorite.path;
@@ -550,11 +584,11 @@ impl Files {
                         ),
                     );
                 }
-                let items = visible
-                    .into_iter()
-                    .filter(|link| !compact || !link.swatch())
-                    .map(|link| self.sidebar_link(link, false, target, cx));
                 if compact {
+                    let items = visible
+                        .into_iter()
+                        .filter(|l| !l.swatch())
+                        .map(|link| self.sidebar_link(link, false, target, cx));
                     body = body.child(
                         col()
                             .id("custom-tags")
@@ -563,7 +597,10 @@ impl Files {
                             .children(items),
                     );
                 } else {
-                    body = body.children(items);
+                    for link in visible {
+                        body = body.child(self.sidebar_link(link, false, target, cx));
+                        body = self.tree_rows(body, link, target, cx);
+                    }
                 }
             }
         }
@@ -574,11 +611,19 @@ impl Files {
         }
     }
 
-    pub(super) fn sidebar(&self, window: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar(&mut self, window: &Window, cx: &Context<Self>) -> Div {
         let p = colors(cx);
         let app = self.shared.borrow();
         let profile = &app.profile;
         let list = sections(&app, &self.tag_names);
+        let side = self.browser.active_pane;
+        self.tree.prepare(
+            &list,
+            profile,
+            side,
+            &self.browser.tab(side).path,
+            self.browser.show_hidden,
+        );
         let target = self.sidebar_popup_target(window, cx);
         let heading = row()
             .h(px(TOOLBAR_HEIGHT))
@@ -608,6 +653,7 @@ impl Files {
             );
         let mut links = col()
             .id("sidebar-places")
+            .track_scroll(&self.tree.scroll)
             .flex_1()
             .overflow_y_scroll()
             .pb_2();
@@ -626,9 +672,17 @@ impl Files {
                 .find(|l| l.key == key && l.enabled(profile))
         };
         let mut add = shortcut("footer:new-group");
+        let after_groups = list.iter().rposition(|s| s.bookmarks).map_or(0, |i| i + 1);
+        // Keep the compact footer when only bookmarks or upper sections move.
+        let ordered = !list
+            .iter()
+            .rev()
+            .take(3)
+            .map(|s| s.id.as_str())
+            .eq(["footer", "tools", "tags"]);
         // Reserve room for the standard colors even when a long list of
         // bookmarks would push the tag section below the fold.
-        let mut height = TOOLBAR_HEIGHT + 9. + 8.;
+        let mut height = TOOLBAR_HEIGHT + 9. + 8. + self.tree.added_height();
         if add.is_some() {
             height += 34.;
         }
@@ -637,7 +691,7 @@ impl Files {
         }
         for section in &list {
             if !profile.sidebar.visible(&section.id)
-                || (section.id == "locations"
+                || (matches!(section.id.as_str(), "locations" | "cloud")
                     && !section.links.iter().any(|item| item.visible(profile)))
             {
                 continue;
@@ -664,8 +718,8 @@ impl Files {
         }
         let compact = height > f32::from(window.viewport_size().height);
         let mut tag_strip = None;
-        for section in &list {
-            if !section.bookmarks
+        for (index, section) in list.iter().enumerate() {
+            if index == after_groups
                 && let Some(link) = add.take()
             {
                 let button = self
@@ -683,16 +737,16 @@ impl Files {
                 links = links.child(link_popup(button, link, target, cx));
             }
             if !profile.sidebar.visible(&section.id)
-                || (section.id == "locations"
+                || (matches!(section.id.as_str(), "locations" | "cloud")
                     && !section.links.iter().any(|item| item.visible(profile)))
             {
                 continue;
             }
             match section.id.as_str() {
-                "tags" if compact => {
+                "tags" if compact && !ordered => {
                     tag_strip = Some(self.sidebar_section(section, true, target, profile, cx))
                 }
-                "tools" => {
+                "tools" if !ordered => {
                     footer = footer.child(self.sidebar_section(section, false, target, profile, cx))
                 }
                 "footer" => {
@@ -779,7 +833,7 @@ impl Files {
                 )
             })
             .when(
-                profile.sidebar.visible("tools") || profile.sidebar.visible("footer"),
+                (!ordered && profile.sidebar.visible("tools")) || profile.sidebar.visible("footer"),
                 |s| s.child(footer),
             )
     }

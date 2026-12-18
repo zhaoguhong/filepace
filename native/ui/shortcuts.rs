@@ -54,6 +54,16 @@ impl Files {
         cx: &mut Context<Self>,
     ) {
         let unmodified = !m.alt && !m.platform && !m.control && !m.shift;
+        #[cfg(any(windows, test, feature = "ui-smoke"))]
+        if let Panel::Explorer(page) = &self.panel {
+            if k == "left" && m.alt {
+                self.dismiss(window, cx);
+            } else if k == "f5" || (k == "r" && primary_modifier(m)) {
+                self.act(Action::Explorer(page.kind), window, cx);
+            } else if k != "escape" {
+                return;
+            }
+        }
         if k == "escape" {
             self.cancel_overlay(window, cx);
             return;

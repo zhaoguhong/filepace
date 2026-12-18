@@ -9,12 +9,24 @@ mod view;
 pub(super) struct Management {
     editor: Option<Editor>,
     pub(super) cached_dsh: Option<PathBuf>,
+    pub(super) agy_desktop: bool,
+    agy_install: Option<Install>,
+    agy_message: Option<Result<String, String>>,
     checks: HashMap<&'static str, Check>,
     testing: Option<Testing>,
     confirm: Option<Provider>,
 }
 
+struct Install(crate::tools::Cancel);
+
+impl Drop for Install {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 struct Testing {
+    login: bool,
     provider: Provider,
     live: bool,
     run: Running,
@@ -194,6 +206,7 @@ struct Editor {
     model: Entity<InputState>,
     effort: String,
     choosing_model: bool,
+    confirm_install: bool,
     busy: bool,
     error: Option<String>,
 }
@@ -254,6 +267,13 @@ impl Files {
         assert_eq!(self.chat.management.status(&program), "已回复");
         program.model = "changed-model".into();
         assert_eq!(self.chat.management.status(&program), "已检测到");
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(in crate::ui) fn demo_antigravity_desktop(&mut self) {
+        self.chat.management.agy_desktop = true;
+        self.chat.scanning = false;
+        self.chat.all_providers.retain(|p| p.id != "antigravity");
     }
 
     #[cfg(feature = "ui-smoke")]
@@ -340,6 +360,7 @@ impl Files {
                     InputEvent::Change => {
                         if let Some(edit) = &mut this.chat.management.editor {
                             edit.error = None;
+                            edit.confirm_install = false;
                         }
                         this.chat.management.confirm = None;
                         cx.notify();
@@ -370,6 +391,7 @@ impl Files {
             effort: initial.effort.clone(),
             initial,
             choosing_model: false,
+            confirm_install: false,
             busy: false,
             error: None,
         });
@@ -548,6 +570,73 @@ impl Files {
 }
 
 impl Files {
+    fn install_antigravity(&mut self, cx: &mut Context<Self>) {
+        let manager = &mut self.chat.management;
+        let Some(edit) = &mut manager.editor else {
+            return;
+        };
+        if self.chat.scanning
+            || edit.method != "antigravity"
+            || manager.agy_install.is_some()
+            || !edit.read(cx).path.is_empty()
+            || edit.read(cx) != edit.initial
+            || self
+                .chat
+                .all_providers
+                .iter()
+                .any(|p| p.id == "antigravity")
+        {
+            return;
+        }
+        if !edit.confirm_install {
+            edit.confirm_install = true;
+            manager.agy_message = None;
+            cx.notify();
+            return;
+        }
+        edit.confirm_install = false;
+        if cfg!(feature = "ui-smoke") {
+            return;
+        }
+        let dir = self.shared.borrow().dir.clone();
+        let stop = crate::tools::Cancel::default();
+        manager.agy_install = Some(Install(stop.clone()));
+        let task = cx
+            .background_executor()
+            .spawn(async move { assistant::antigravity::install(&dir, &stop) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.management.agy_install = None;
+                this.chat.management.agy_message =
+                    Some(result.map(|v| format!("CLI {v} 安装完成。请检查连接，按提示登录。")));
+                this.refresh_assistants(cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn login_antigravity(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        if provider.method != "antigravity"
+            || self.chat.scanning
+            || self.chat.prefs != self.shared.borrow().profile.preferences.assistants
+            || self.chat.management.testing.is_some()
+        {
+            return;
+        }
+        self.chat.management.confirm = None;
+        self.chat.management.testing = Some(Testing {
+            run: assistant::login_antigravity(provider.clone()),
+            provider,
+            login: true,
+            live: false,
+            reply: String::new(),
+            models: Default::default(),
+        });
+        cx.notify();
+    }
+
     fn check_assistant(&mut self, provider: Provider, live: bool, cx: &mut Context<Self>) {
         if self.chat.scanning
             || self.chat.prefs != self.shared.borrow().profile.preferences.assistants
@@ -572,6 +661,7 @@ impl Files {
                 assistant::probe(provider.clone())
             };
             manager.testing = Some(Testing {
+                login: false,
                 provider,
                 live,
                 run,

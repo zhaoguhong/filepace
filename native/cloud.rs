@@ -1,10 +1,14 @@
 //! Metadata only. Both sidebar discovery and per-item checks run on workers.
 //! Never create a cloud directory, request a download or open a document here.
+#[cfg(windows)]
+mod windows;
 use crate::profile::Favorite;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
+pub(crate) use windows::local_drive;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
@@ -107,14 +111,19 @@ pub fn state(path: &Path, meta: &fs::Metadata) -> Option<State> {
 
 fn available(candidates: impl IntoIterator<Item = Favorite>) -> Vec<Favorite> {
     let mut seen = std::collections::HashSet::new();
-    candidates.into_iter().filter(|f| {
-        if !f.path.is_absolute() || f.name.trim().is_empty() { return false; }
-        #[cfg(windows)]
-        if !matches!(f.path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))) {
-            return false; // never wake a mapped UNC share from an environment variable
-        }
-        seen.insert(crate::profile::bookmark_key(&f.path).into_owned()) && f.path.is_dir()
-    }).collect()
+    candidates
+        .into_iter()
+        .filter(|f| {
+            if !f.path.is_absolute() || f.name.trim().is_empty() {
+                return false;
+            }
+            #[cfg(windows)]
+            if !local_drive(&f.path) {
+                return false; // never wake a mapped UNC share from an environment variable
+            }
+            seen.insert(crate::profile::bookmark_key(&f.path).into_owned()) && f.path.is_dir()
+        })
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -150,11 +159,11 @@ fn apple_locations(home: &Path) -> Vec<Favorite> {
 
 #[cfg(windows)]
 fn onedrive() -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows::Win32::{
+    use ::windows::Win32::{
         System::Com::CoTaskMemFree,
         UI::Shell::{FOLDERID_OneDrive, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath},
     };
+    use std::os::windows::ffi::OsStringExt;
     // SAFETY: a successful Shell call returns a terminated, task-allocated
     // string. Copy it and release it exactly once. Never request KF_FLAG_CREATE.
     unsafe {
@@ -175,32 +184,69 @@ pub fn locations() -> Vec<Favorite> {
     }
     #[cfg(windows)]
     {
-        let personal = std::env::var_os("OneDriveConsumer").map(PathBuf::from);
-        let work = std::env::var_os("OneDriveCommercial").map(PathBuf::from);
-        let default = std::env::var_os("OneDrive").map(PathBuf::from);
-        let apple = dirs::home_dir().map(|home| home.join("iCloudDrive"));
-        available(
-            [
-                ("OneDrive 个人", personal),
-                ("OneDrive 工作", work),
-                ("OneDrive", default),
-                ("OneDrive", onedrive()),
-                ("iCloud 云盘", apple),
-            ]
-            .into_iter()
-            .filter_map(|(name, path)| {
-                Some(Favorite {
-                    name: name.into(),
-                    path: path?,
-                })
-            }),
-        )
+        windows::discover()
     }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn provider(id: &str) -> Option<&'static str> {
+    let normalized = id
+        .split('|')
+        .next()?
+        .to_lowercase()
+        .replace([' ', '-', '_'], "");
+    [
+        ("onedrive", "OneDrive"),
+        ("icloud", "iCloud 云盘"),
+        ("googledrive", "Google Drive"),
+        ("drivefs", "Google Drive"),
+        ("dropbox", "Dropbox"),
+        ("baidunetdisk", "百度网盘"),
+        ("baidusyncdisk", "百度网盘"),
+        ("baiduyun", "百度网盘"),
+        ("百度网盘", "百度网盘"),
+        ("aliyundrive", "阿里云盘"),
+        ("alidrive", "阿里云盘"),
+        ("alipan", "阿里云盘"),
+        ("阿里云盘", "阿里云盘"),
+    ]
+    .into_iter()
+    .find_map(|(key, label)| normalized.starts_with(key).then_some(label))
+}
+
+#[cfg(any(windows, test))]
+fn dropbox(bytes: &[u8]) -> Vec<Favorite> {
+    let Ok(data) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    [("personal", "Dropbox 个人"), ("business", "Dropbox 工作")]
+        .into_iter()
+        .filter_map(|(account, name)| {
+            let path = data.get(account)?.get("path")?.as_str()?;
+            Some(Favorite {
+                name: name.into(),
+                path: path.into(),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_names_do_not_expose_account_ids_and_paths_come_from_the_provider() {
+        assert_eq!(provider("OneDrive|S-1|private-account"), Some("OneDrive"));
+        assert_eq!(provider("BaiduSyncDisk|id"), Some("百度网盘"));
+        assert_eq!(provider("AliyunDrive"), Some("阿里云盘"));
+        assert_eq!(provider("Google Drive"), Some("Google Drive"));
+        assert_eq!(provider("Archive|Dropbox"), None);
+        let rows = dropbox(br#"{"business":{"path":"C:\\Work"},"personal":{"path":"D:\\Docs"}}"#);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].path, Path::new(r"C:\Work"));
+        assert!(dropbox(b"{}").is_empty());
+    }
 
     #[test]
     fn status_prioritizes_an_active_download_and_ignores_local_files() {

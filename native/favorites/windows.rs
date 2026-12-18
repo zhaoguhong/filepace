@@ -1,6 +1,6 @@
 //! Explorer Quick Access mixes pins, frequent folders and recent documents.
 //! Ask the Shell for its pin flag instead of guessing from localized menu text.
-use super::{Location, VolumeSpace};
+use super::{Explorer, Home, Location, Place, VolumeSpace};
 use crate::profile::Favorite;
 use filepace_engine::system_process;
 use std::{
@@ -19,6 +19,7 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
         .into_iter()
         .map(Location::Cloud)
         .collect();
+    rows.push(Location::Explorer(explorer()));
     for i in 0..26 {
         if mask & (1 << i) == 0 {
             continue;
@@ -26,6 +27,16 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
         let drive = char::from(b'A' + i);
         let path = format!("{drive}:\\");
         let (label, space) = drive_info(&path);
+        if let Some(name) = label.as_deref().and_then(crate::cloud::provider)
+            && !rows
+                .iter()
+                .any(|row| matches!(row, Location::Cloud(f) if f.path == Path::new(&path)))
+        {
+            rows.push(Location::Cloud(Favorite {
+                name: name.into(),
+                path: path.clone().into(),
+            }));
+        }
         let name = label.map_or_else(
             || format!("{drive}:"),
             |label| format!("{label} ({drive}:)"),
@@ -39,6 +50,76 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
         });
     }
     Ok(rows)
+}
+
+const GALLERY: &str = "{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
+
+fn explorer() -> Explorer {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    let gallery = [CURRENT_USER, LOCAL_MACHINE].iter().any(|hive| {
+        hive.open(format!(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{GALLERY}"
+        ))
+        .is_ok()
+    });
+    let linux = CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
+        .is_ok_and(|key| {
+            key.keys().is_ok_and(|mut keys| {
+                keys.any(|name| {
+                    name.starts_with('{')
+                        && key
+                            .open(name)
+                            .and_then(|k| k.get_string("DistributionName"))
+                            .is_ok_and(|s| !s.trim().is_empty())
+                })
+            })
+        });
+    // The redirected paths are also useful when Quick Access is unavailable.
+    // Do not create missing folders or send these fallbacks to Explorer.
+    let known = [
+        ("桌面", dirs::desktop_dir()),
+        ("下载", dirs::download_dir()),
+        ("文档", dirs::document_dir()),
+        ("图片", dirs::picture_dir()),
+        ("音乐", dirs::audio_dir()),
+        ("视频", dirs::video_dir()),
+    ]
+    .into_iter()
+    .filter_map(|(name, path)| {
+        let path = path?;
+        (crate::cloud::local_drive(&path) && path.is_dir()).then(|| Favorite {
+            name: name.into(),
+            path,
+        })
+    })
+    .collect();
+    Explorer {
+        gallery,
+        linux,
+        known,
+    }
+}
+
+// Virtual shell folders have no ordinary filesystem path. Only pass fixed
+// destinations to the system Explorer, never a display name or user input.
+pub(crate) fn open_place(place: Place) -> Result<(), String> {
+    let system = system_process::system_directory().ok_or("找不到 Windows 系统目录")?;
+    let windows = system.parent().ok_or("找不到 Windows 目录")?;
+    let target = match place {
+        Place::Gallery => format!("shell:::{GALLERY}"),
+        Place::Network => "shell:NetworkPlacesFolder".into(),
+        Place::Linux => r"\\wsl$".into(),
+    };
+    let mut child = Command::new(windows.join("explorer.exe"))
+        .current_dir(windows)
+        .arg(target)
+        .spawn()
+        .map_err(|e| format!("无法打开资源管理器。{e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 fn drive_info(path: &str) -> (Option<String>, Option<VolumeSpace>) {
@@ -118,6 +199,23 @@ function Get-Pins {
     }
 }
 $mode = $env:FILEPACE_PIN_MODE
+if ($mode -eq 'home') {
+    $folder = $shell.NameSpace('shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}')
+    $items = $folder.Items()
+    if ($null -eq $items -or $null -eq $items.Count) { throw 'No Home' }
+    $rows = @(for ($i = 0; $i -lt [Math]::Min(160, [int]$items.Count); $i++) {
+        try {
+            $item = $items.Item($i)
+            if (!$item.IsFileSystem) { continue }
+            $flags = $item.ExtendedProperty('System.FileAttributes')
+            $dir = if ($flags) { [bool]($flags -band [IO.FileAttributes]::Directory) } else { [bool]$item.IsFolder }
+            if ($dir -and ($item.ExtendedProperty('System.Home.IsPinned') -eq $true)) { continue }
+            @{ name = [string]$item.Name; path = [string]$item.Path; directory = $dir }
+        } catch { continue }
+    })
+    [Console]::Write((ConvertTo-Json -InputObject $rows -Compress))
+    exit 0
+}
 if ($mode -eq 'read') {
     $rows = @(foreach ($item in Get-Pins) {
         @{name = [string]$item.Name; path = [string]$item.Path}
@@ -232,6 +330,51 @@ fn decode(bytes: &[u8]) -> Result<Vec<Favorite>, String> {
     Ok(pins)
 }
 
+fn home_rows(bytes: &[u8]) -> Result<Home, String> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+        #[serde(flatten)]
+        entry: Favorite,
+        directory: bool,
+    }
+    let items: Vec<Item> = serde_json::from_slice(bytes).map_err(|_| "无法读取资源管理器主页")?;
+    let mut seen = std::collections::HashSet::new();
+    let mut home = Home::default();
+    for Item {
+        mut entry,
+        directory,
+    } in items
+    {
+        let Some(path) = shell_path(&entry.path) else {
+            continue;
+        };
+        entry.path = path.into();
+        if !seen.insert(crate::profile::bookmark_key(&entry.path).into_owned()) {
+            continue;
+        }
+        if entry.name.trim().is_empty() {
+            entry.name = crate::tools::name(&entry.path);
+        }
+        if directory {
+            home.frequent.push(entry);
+        } else {
+            home.files.push(entry);
+        }
+    }
+    Ok(home)
+}
+
+pub(crate) fn read_home() -> Result<Home, String> {
+    let mut cmd = command(None)?;
+    cmd.env("FILEPACE_PIN_MODE", "home");
+    let output = system_process::run(cmd, || false, Some(Duration::from_secs(8)))
+        .map_err(|e| format!("无法访问资源管理器主页。{e}"))?;
+    if !output.status.success() {
+        return Err("资源管理器主页暂时不可用".into());
+    }
+    home_rows(&output.stdout)
+}
+
 pub(super) fn read() -> Result<Vec<Favorite>, String> {
     decode(&run(None)?)
 }
@@ -273,6 +416,56 @@ mod tests {
         ] {
             assert!(command(Some((Path::new(unsafe_path), false))).is_err());
         }
+    }
+
+    #[test]
+    #[ignore = "reads native Explorer metadata on a disposable Windows runner"]
+    fn windows_sidebar_discovery() {
+        let items = locations().unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|row| matches!(row, Location::Volume { space: Some(_), .. }))
+        );
+        assert!(items.iter().any(|row| matches!(row, Location::Explorer(_))));
+        let pins = read();
+        let home = read_home();
+        // A Windows Server image can omit the client Home namespace or
+        // its pin flag. Keep saved favorites and report the fallback.
+        eprintln!(
+            "Shell pins supported: {}. Home supported: {}.",
+            pins.is_ok(),
+            home.is_ok()
+        );
+        if let Ok(home) = home {
+            assert!(
+                home.frequent
+                    .iter()
+                    .chain(&home.files)
+                    .all(|item| item.path.is_absolute())
+            );
+        }
+        if let Ok(pins) = pins {
+            assert!(pins.iter().all(|pin| pin.path.is_absolute()));
+        }
+    }
+
+    #[test]
+    fn home_separates_recent_files_and_frequent_folders_without_reading_them() {
+        let rows = home_rows(
+            br#"[
+            {"name":"Pictures","path":"C:\\Pictures","directory":true},
+            {"name":"Pictures","path":"c:\\pictures","directory":true},
+            {"name":"","path":"D:\\archive.zip","directory":false},
+            {"name":"device","path":"\\\\.\\PhysicalDrive0","directory":false},
+            {"name":"virtual","path":"::","directory":false}
+        ]"#,
+        )
+        .unwrap();
+        assert_eq!(rows.frequent.len(), 1);
+        assert_eq!(rows.files.len(), 1);
+        assert_eq!(rows.files[0].name, "archive.zip");
+        assert!(home_rows(b"not-json").is_err());
     }
 
     #[test]

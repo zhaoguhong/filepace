@@ -14,6 +14,8 @@ pub(super) struct Link {
     pub key: String,
     bookmark: bool,
     pub position: usize,
+    pub root: Option<PathBuf>,
+    pub depth: usize,
     pub title: String,
     pub icon: &'static str,
     pub path_hint: Option<String>,
@@ -38,6 +40,8 @@ impl Section {
             key: format!("{}:{key}", self.id),
             bookmark: false,
             position: self.links.len(),
+            root: None,
+            depth: 0,
             title: title.into(),
             icon,
             path_hint: None,
@@ -50,7 +54,32 @@ impl Section {
 }
 
 impl Link {
+    pub(super) fn subfolder(
+        root: &Path,
+        root_id: usize,
+        depth: usize,
+        entry: &crate::browser::Entry,
+    ) -> Self {
+        Self {
+            key: format!("tree:{root_id}:{}", entry.path.display()),
+            bookmark: false,
+            position: 0,
+            root: Some(root.to_owned()),
+            depth,
+            title: entry.name.clone(),
+            icon: folder_icon(&entry.path),
+            path_hint: None,
+            space: None,
+            action: Action::Go(entry.path.clone()),
+            #[cfg(target_os = "macos")]
+            eject: None,
+        }
+    }
+
     pub fn height(&self) -> f32 {
+        if self.depth > 0 {
+            return 27.;
+        }
         let base = if self.path_hint.is_some() { 46. } else { 30. };
         if self.space.is_some() {
             base + 10.
@@ -76,15 +105,24 @@ impl Link {
         matches!(&self.action,Action::FilterTag(name,color) if crate::tags::default_color(name)==Some(*color))
     }
 
+    // Keep per-folder hide settings when Windows sync roots move out
+    // of the old locations section.
+    pub fn visibility_key(&self) -> std::borrow::Cow<'_, str> {
+        if let Some(path) = self.key.strip_prefix("cloud:") {
+            return format!("locations:{path}").into();
+        }
+        self.key.as_str().into()
+    }
+
     pub fn enabled(&self, profile: &Profile) -> bool {
         match self.bookmark() {
             Some(path) => profile.sidebar.favorite_visible(path),
-            None => profile.sidebar.visible(&self.key),
+            None => profile.sidebar.visible(&self.visibility_key()),
         }
     }
 
     pub fn visible(&self, profile: &Profile) -> bool {
-        if self.key.starts_with("locations:")
+        if (self.key.starts_with("locations:") || self.key.starts_with("cloud:"))
             && let Action::Go(path) = &self.action
             && profile.has_bookmark(path)
             && profile.sidebar.favorite_visible(path)
@@ -138,6 +176,8 @@ fn locations(items: &[Location]) -> Section {
     let mut places = Section::new("locations", "位置", "map-pin");
     for item in items {
         match item {
+            #[cfg(any(windows, test, feature = "ui-smoke"))]
+            Location::Explorer(_) => continue,
             #[cfg(target_os = "macos")]
             Location::Computer(name) => {
                 places.push("computer", name, "laptop", Action::Go("/Volumes".into()))
@@ -267,6 +307,93 @@ fn finder_sections(personal: &mut Section, profile: &Profile, items: &[Location]
     cloud
 }
 
+#[cfg(any(windows, test, feature = "ui-smoke"))]
+fn explorer_sections(app: &Desktop, sections: &mut Vec<Section>, mut disks: Section) {
+    use crate::favorites::Place;
+    use explorer::Kind;
+    let profile = &app.profile;
+    let shell = app.system.locations.iter().find_map(|item| match item {
+        Location::Explorer(config) => Some(config),
+        _ => None,
+    });
+    let mut start = Section::new("explorer", "资源管理器", "house");
+    start.push("home", "主页", "house", Action::Explorer(Kind::Home));
+    if shell.is_some_and(|s| s.gallery) {
+        start.push("gallery", "图库", "image", Action::Place(Place::Gallery));
+    }
+    if let Some(config) = shell
+        && (!app.system.active(profile) || app.system.error.is_some())
+    {
+        let mut seen = std::collections::HashSet::new();
+        for folder in &config.known {
+            if !profile.has_bookmark(&folder.path)
+                && seen.insert(profile::bookmark_key(&folder.path))
+            {
+                sections[0].push(
+                    &folder.path.to_string_lossy(),
+                    &folder.name,
+                    folder_icon(&folder.path),
+                    Action::Go(folder.path.clone()),
+                );
+            }
+        }
+    }
+    sections.insert(0, start);
+    let mut cloud = Section::new("cloud", "云盘", "cloud");
+    for item in &app.system.locations {
+        if let Location::Cloud(folder) = item {
+            cloud.push(
+                &folder.path.to_string_lossy(),
+                &folder.name,
+                "cloud",
+                Action::Go(folder.path.clone()),
+            );
+        }
+    }
+    // Mapped providers can be both a drive and a sync root. Retain the full
+    // drive snapshot for This PC, and display just one sidebar shortcut.
+    disks.links.retain(|link| {
+        if link.icon == "cloud" { return false; }
+        if let Action::Go(path) = &link.action && let Some(sync) = cloud.links.iter_mut().find(|c|
+            matches!(&c.action, Action::Go(p) if profile::bookmark_key(p) == profile::bookmark_key(path))
+        ) {
+            sync.space = link.space;
+            return !profile.sidebar.visible("cloud") || !sync.visible(profile);
+        }
+        true
+    });
+    if !cloud.links.is_empty() {
+        let mut names = std::collections::HashMap::new();
+        for link in &cloud.links {
+            *names.entry(link.title.clone()).or_insert(0) += 1;
+        }
+        for link in &mut cloud.links {
+            if names[&link.title] > 1
+                && let Action::Go(path) = &link.action
+            {
+                link.path_hint = Some(path.display().to_string());
+            }
+        }
+        sections.insert(1, cloud);
+    }
+    disks.title = "设备和驱动器".into();
+    disks.icon = "monitor";
+    disks.push(
+        "computer",
+        "此电脑",
+        "monitor",
+        Action::Explorer(Kind::Computer),
+    );
+    disks.links.rotate_right(1);
+    sections.push(disks);
+    let mut network = Section::new("network", "网络位置", "globe");
+    network.push("network", "网络", "globe", Action::Place(Place::Network));
+    if shell.is_some_and(|s| s.linux) {
+        network.push("linux", "Linux", "terminal", Action::Place(Place::Linux));
+    }
+    sections.push(network);
+}
+
 pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> {
     let profile = &app.profile;
     let mut sections = Vec::new();
@@ -285,13 +412,24 @@ pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> 
         section.bookmarks = true;
         sections.push(section);
     }
+    #[cfg(any(windows, test, feature = "ui-smoke"))]
+    let explorer = cfg!(windows)
+        || app
+            .system
+            .locations
+            .iter()
+            .any(|l| matches!(l, Location::Explorer(_)));
+    #[cfg(all(target_os = "macos", not(any(test, feature = "ui-smoke"))))]
+    let explorer = false;
     #[cfg(target_os = "macos")]
-    sections[0].push(
-        "recents",
-        "最近使用",
-        "clock",
-        Action::Finder("Applications/Recents.app"),
-    );
+    if !explorer {
+        sections[0].push(
+            "recents",
+            "最近使用",
+            "clock",
+            Action::Finder("Applications/Recents.app"),
+        );
+    }
     let locations = locations(&app.system.locations);
     let capacities: std::collections::HashMap<_, _> = locations
         .links
@@ -318,12 +456,21 @@ pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> 
                 .copied();
         }
     }
-    #[cfg(target_os = "macos")]
-    {
-        let cloud = finder_sections(&mut sections[0], profile, &app.system.locations);
-        sections.push(cloud);
+    if explorer {
+        #[cfg(any(windows, test, feature = "ui-smoke"))]
+        {
+            sections[0].title = "快速访问".into();
+            sections[0].icon = "bookmark";
+            explorer_sections(app, &mut sections, locations);
+        }
+    } else {
+        #[cfg(target_os = "macos")]
+        {
+            let cloud = finder_sections(&mut sections[0], profile, &app.system.locations);
+            sections.push(cloud);
+            sections.push(locations);
+        }
     }
-    sections.push(locations);
     let mut labels = Section::new("tags", "标签", "tags");
     let mut names = tags.clone();
     if let Some(pins) = profile.pinned_tags.as_object() {
@@ -360,6 +507,15 @@ pub(super) fn sections(app: &Desktop, tags: &crate::tags::Tags) -> Vec<Section> 
     footer.push("trash", TRASH_NAME, "trash", Action::Bin);
     footer.push("tasks", "文件任务", "list-checks", Action::Tasks);
     footer.push("settings", "设置", "settings", Action::Settings);
+    let order = &profile.sidebar.section_order;
+    if !order.is_empty() {
+        sections.sort_by_key(|section| {
+            order
+                .iter()
+                .position(|id| id == &section.id)
+                .unwrap_or(usize::MAX)
+        });
+    }
     sections.push(footer);
     sections
 }
@@ -390,7 +546,19 @@ mod tests {
             .map(|section| section.id.as_str())
             .collect::<Vec<_>>();
         #[cfg(windows)]
-        assert_eq!(ids, ["common", &id, "locations", "tags", "tools", "footer"]);
+        assert_eq!(
+            ids,
+            [
+                "explorer",
+                "common",
+                &id,
+                "locations",
+                "network",
+                "tags",
+                "tools",
+                "footer"
+            ]
+        );
         #[cfg(target_os = "macos")]
         assert_eq!(
             ids,
@@ -404,17 +572,91 @@ mod tests {
                 "footer"
             ]
         );
-        let favorite = list[0]
+        let favorite = list
+            .iter()
+            .find(|s| s.id == "common")
+            .unwrap()
             .links
             .iter()
             .find(|l| l.bookmark().is_some())
             .unwrap();
         assert_eq!(favorite.icon, "folder");
         assert_eq!(favorite.space, VolumeSpace::new(100, 40));
-        let disk = &list.iter().find(|s| s.id == "locations").unwrap().links[0];
+        let disk = list
+            .iter()
+            .find(|s| s.id == "locations")
+            .unwrap()
+            .links
+            .iter()
+            .find(|link| link.icon == "hard-drive")
+            .unwrap();
         assert!(!disk.visible(&app.profile));
         app.profile.sidebar.toggle_visible("common");
         assert!(disk.visible(&app.profile));
+    }
+
+    #[test]
+    fn explorer_respects_unpins_offline_fallback_and_preexisting_hidden_drives() {
+        use crate::favorites::Explorer;
+        let temp = tempfile::tempdir().unwrap();
+        let mut app = Desktop::load(temp.path().into()).unwrap();
+        let known = Favorite {
+            name: "文档".into(),
+            path: temp.path().join("redirected"),
+        };
+        let cloud = Favorite {
+            name: "OneDrive 工作".into(),
+            path: temp.path().join("corporate"),
+        };
+        let config = Explorer {
+            gallery: false,
+            linux: false,
+            known: vec![known.clone(), known.clone()],
+        };
+        app.system.available = true;
+        app.system.locations = vec![
+            Location::Explorer(config.clone()),
+            Location::Cloud(cloud.clone()),
+        ];
+        let links = |app: &Desktop, id: &str| {
+            sections(app, &Default::default())
+                .into_iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .links
+        };
+        assert!(links(&app, "common").is_empty());
+        assert_eq!(links(&app, "network").len(), 1);
+        assert_eq!(links(&app, "explorer").len(), 1);
+        let entry = &links(&app, "cloud")[0];
+        assert!(entry.visible(&app.profile));
+        app.profile
+            .sidebar
+            .toggle_visible(&format!("locations:{}", cloud.path.display()));
+        assert!(!entry.visible(&app.profile));
+        app.profile.sidebar.toggle_visible(&entry.visibility_key());
+        app.profile.favorites.push(cloud);
+        assert!(!entry.visible(&app.profile));
+        app.system.error = Some("offline".into());
+        let shortcuts = links(&app, "common");
+        assert_eq!(shortcuts.len(), 2);
+        assert!(matches!(&shortcuts[1].action, Action::Go(path) if *path == known.path));
+        assert!(shortcuts[1].bookmark().is_none());
+        assert_eq!(app.profile.favorites.len(), 1);
+        assert!(!app.system.writing());
+        app.system.locations[0] = Location::Explorer(Explorer {
+            gallery: true,
+            linux: true,
+            ..config
+        });
+        assert_eq!(links(&app, "network").len(), 2);
+        assert_eq!(links(&app, "explorer").len(), 2);
+        assert_eq!(links(&app, "locations")[0].title, "此电脑");
+        assert!(
+            sections(&app, &Default::default())
+                .iter()
+                .all(|s| s.id != "icloud")
+        );
     }
 
     #[cfg(target_os = "macos")]
