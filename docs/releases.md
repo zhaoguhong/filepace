@@ -14,7 +14,7 @@ Pushes use the Intel pool to avoid delays when Apple Silicon runners are scarce.
 
 Pushes that change only the top-level guides, `docs/` or `migration/README.md` skip desktop builds. Pull requests and manual runs still check these commits. A newer automatic run supersedes an older one for the same branch or pull request. Manual builds and explicit reruns run independently.
 
-If GitHub reports that no runner acquired a job, check the job annotations before retrying. For a failed DMG build, look for the command, line number and exit status in the packaging step. Creation and detachment retry an explicit `Resource busy` error after one and two seconds. Checksum, signature and file comparison failures stop the build immediately.
+If GitHub reports that no runner acquired a job, check the job annotations before retrying. For a failed DMG build, look for the command, line number and exit status in the packaging step. The log shows the size of the staged files, the image capacity and free space on the host. Each image reserves 64 MiB above the payload for filesystem overhead. Empty space compresses when creating the download. Creation and detachment retry an explicit `Resource busy` error after one and two seconds. Checksum, signature and file comparison failures stop the build immediately.
 
 ## Build
 

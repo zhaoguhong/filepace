@@ -72,9 +72,16 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 ln -s /Applications "$stage/image/Applications"
 dmg="Filepace_${version}_${arch}.dmg"
-echo "Creating and verifying $dmg"
+# The automatic size can run out of space while copying the Universal binary
+# into the image. Count logical bytes even on a compressed or cloned volume,
+# then reserve room for the filesystem and temporary allocation during copy.
+payload_mib="$(du -Asm "$stage/image" | awk '{print $1}')"
+image_mib=$((payload_mib + 64))
+echo "Creating $dmg with $payload_mib MiB of files in a $image_mib MiB image"
+df -h "$stage"
 # Only the private staging directory can contain a partial image from a prior attempt.
-retry_busy_image_operation create -ov -volname Filepace -srcfolder "$stage/image" -format UDZO "$stage/$dmg"
+retry_busy_image_operation create -ov -size "${image_mib}m" -volname Filepace \
+    -srcfolder "$stage/image" -format UDZO "$stage/$dmg"
 hdiutil verify "$stage/$dmg"
 mkdir "$stage/mount"
 hdiutil attach -readonly -nobrowse -mountpoint "$stage/mount" "$stage/$dmg"
