@@ -73,6 +73,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.run_ui_smoke
         timeout-minutes: 25
         run: cargo run --locked --features ui-smoke
+      - name: Verify optional Antigravity CLI setup without signing in
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_antigravity
+        timeout-minutes: 15
+        run: cargo test --locked -p filepace verify_google_install_in_temp_profile -- --ignored
       - name: Verify Windows sidebar and directory tree
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.verify_sidebar
         timeout-minutes: 30
@@ -80,15 +84,18 @@ jobs:
         run: |
           cargo test --locked -p filepace windows_sidebar_discovery -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:RUST_BACKTRACE = '1'
+          $failed = @()
           foreach ($scenario in 'explorer','sidebar-tree') {
             $env:FILEPACE_SMOKE_ONLY = $scenario
             cargo run --locked --features ui-smoke
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE -ne 0) {
+              $failed += "$scenario ($LASTEXITCODE)"
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = (Get-Date).AddMinutes(-2) } -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'filepace.exe' } | Select-Object -First 1 -ExpandProperty Message
+            }
           }
-      - name: Verify optional Antigravity CLI setup without signing in
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_antigravity
-        timeout-minutes: 15
-        run: cargo test --locked -p filepace verify_google_install_in_temp_profile -- --ignored
+          if ($failed.Count) { throw "UI checks failed: $($failed -join ', ')" }
       - name: Test the standalone settings exporter
         run: cargo test --locked --manifest-path migration/Cargo.toml
       - name: Prepare a clean build from the committed source archive

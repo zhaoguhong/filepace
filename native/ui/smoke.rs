@@ -141,12 +141,12 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         let root = view.read_with(cx, |v, _| v.shared.borrow().dir.clone());
         if std::env::var("FILEPACE_SMOKE_ONLY").is_ok_and(|s| s == "explorer") {
             explorer_pages::check(&root, handle, &view, cx).await;
-            cx.update(|app| app.quit());
+            finish(handle, view, cx).await;
             return;
         }
         if std::env::var("FILEPACE_SMOKE_ONLY").is_ok_and(|s| s == "sidebar-tree") {
             sidebar_tree::check(&root, handle, &view, cx).await;
-            cx.update(|app| app.quit());
+            finish(handle, view, cx).await;
             return;
         }
         terminal::check(handle, &view, cx).await;
@@ -163,7 +163,26 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         sidebar_tree::check(&root, handle, &view, cx).await;
         explorer_pages::check(&root, handle, &view, cx).await;
         eprintln!("Filepace UI smoke OK");
-        cx.update(|app| app.quit());
+        finish(handle, view, cx).await;
     })
     .detach();
+}
+
+// Use the same close path as the last real Filepace window. In particular,
+// Windows needs the HWND to be removed while its message loop is still alive.
+async fn finish(handle: AnyWindowHandle, view: Entity<Files>, cx: &mut gpui::AsyncApp) {
+    wait_for!(cx, &view, |v| !v.engine.has_active()
+        && (0..=usize::from(v.browser.split))
+            .all(|side| !v.browser.tab(side).loading));
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            view.update(cx, |files, cx| {
+                assert!(files.allow_close(cx), "{}", files.message)
+            });
+            drop(view);
+            w.remove_window();
+        })
+        .expect("close the smoke window");
+    eprintln!("Filepace smoke window closed");
 }
