@@ -13,6 +13,7 @@ pub(super) struct Section {
 pub(super) struct Link {
     pub key: String,
     bookmark: bool,
+    pub(super) quick_access: bool,
     pub position: usize,
     pub root: Option<PathBuf>,
     pub depth: usize,
@@ -55,6 +56,7 @@ impl Section {
         self.links.push(Link {
             key: format!("{}:{key}", self.id),
             bookmark: false,
+            quick_access: false,
             position: self.links.len(),
             root: None,
             depth: 0,
@@ -79,6 +81,7 @@ impl Link {
         Self {
             key: format!("tree:{root_id}:{}", entry.path.display()),
             bookmark: false,
+            quick_access: false,
             position: 0,
             root: Some(root.to_owned()),
             depth,
@@ -367,6 +370,10 @@ fn explorer_sections(app: &Desktop, sections: &mut Vec<Section>, mut disks: Sect
             }
         }
     }
+    // Both real pins and known-folder fallbacks are direct shortcuts.
+    for link in &mut sections[0].links {
+        link.quick_access = true;
+    }
     if !start.links.is_empty() {
         sections.insert(0, start);
     }
@@ -611,6 +618,7 @@ mod tests {
             .find(|l| l.bookmark().is_some())
             .unwrap();
         assert_eq!(favorite.icon, "folder");
+        assert_eq!(favorite.tree_path().is_some(), cfg!(target_os = "macos"));
         assert_eq!(favorite.space, VolumeSpace::new(100, 40));
         let disk = list
             .iter()
@@ -700,6 +708,16 @@ mod tests {
         app.system.error = Some("offline".into());
         let shortcuts = links(&app, "common");
         assert_eq!(shortcuts.len(), 2);
+        assert!(
+            shortcuts
+                .iter()
+                .all(|l| l.tree_path().is_none() && l.folder_path().is_some())
+        );
+        let custom = app.profile.sidebar.add_group("项目").unwrap();
+        app.profile
+            .sidebar
+            .set_group(&app.profile.favorites[0].path, &custom);
+        assert!(links(&app, &custom)[0].tree_path().is_some());
         assert!(matches!(&shortcuts[1].action, Action::Go(path) if *path == known.path));
         assert!(shortcuts[1].bookmark().is_none());
         assert_eq!(app.profile.favorites.len(), 1);

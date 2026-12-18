@@ -11,6 +11,7 @@ use crate::{
 pub(super) enum Task {
     Location,
     Capacity,
+    Cleanup,
     Size,
     SelectedFolder,
     Largest,
@@ -43,6 +44,12 @@ fn intent(question: &str) -> Option<Task> {
                 | "硬盘还剩多少"
                 | "还剩多少空间"
                 | "磁盘空间够用吗"
+                | "空间不足"
+                | "空间不够了"
+                | "怎么腾空间"
+                | "清理建议"
+                | "给我清理建议"
+                | "disk full"
         )
     {
         return Some(Task::Capacity);
@@ -54,6 +61,12 @@ fn intent(question: &str) -> Option<Task> {
         .trim_start_matches("看看");
     let q = q.trim().strip_prefix("查看一下").unwrap_or(q.trim());
     match q {
+        "分析此目录并给出清理建议"
+        | "当前目录清理建议"
+        | "这个文件夹怎么清理"
+        | "当前目录怎么清理"
+        | "分析当前目录并给出清理建议"
+        | "folder cleanup suggestions" => Some(Task::Cleanup),
         "当前目录"
         | "当前路径"
         | "当前目录是哪个"
@@ -263,7 +276,7 @@ impl Files {
                 }
                 self.chat.push_local(turn, ResultCard::Zip(items));
             }
-            Task::Capacity | Task::Size | Task::Largest | Task::SelectedFolder => {
+            Task::Capacity | Task::Cleanup | Task::Size | Task::Largest | Task::SelectedFolder => {
                 if task != Task::Capacity
                     && (root.parent().is_none() || self.chat_volume(&root).as_ref() == Some(&root))
                 {
@@ -289,10 +302,10 @@ impl Files {
                                     "无法读取所在卷的空间，请检查目录权限和磁盘连接。".to_owned()
                                 })
                         } else {
-                            let section = if task == Task::Largest {
-                                analysis::Section::Largest
-                            } else {
-                                analysis::Section::Children
+                            let section = match task {
+                                Task::Largest => analysis::Section::Largest,
+                                Task::Cleanup => analysis::Section::Diagnosis,
+                                _ => analysis::Section::Children,
                             };
                             usage::scan(&root, cancel)
                                 .map(|r| ResultCard::Folder(Box::new(r), section))
@@ -485,30 +498,33 @@ impl Files {
                 let volume = self.chat_volume(root);
                 if root.parent().is_some() && volume.as_ref() != Some(root) {
                     let path = root.clone();
-                    buttons =
-                        buttons.child(action("local-folder", "folder", "分析此目录").on_click(
-                            cx.listener(move |this, _, w, cx| {
+                    buttons = buttons.child(
+                        action("local-folder", "folder", "分析此目录并给出清理建议")
+                            .bg(p.selected)
+                            .text_color(p.accent)
+                            .on_click(cx.listener(move |this, _, w, cx| {
                                 if this.chat_root() == path
                                     && this.chat.attachment.is_none()
                                     && this.chat.input.read(cx).value().trim().is_empty()
                                 {
                                     this.run_local(
-                                        Task::Largest,
-                                        "这个目录里哪些文件最大？".into(),
+                                        Task::Cleanup,
+                                        "分析此目录并给出清理建议".into(),
                                         w,
                                         cx,
                                     )
                                 } else {
                                     this.analyze_folder(
                                         path.clone(),
-                                        analysis::Section::Children,
+                                        analysis::Section::Diagnosis,
                                         cx,
                                     )
                                 }
-                            }),
-                        ));
+                            })),
+                    );
                 }
-                if let Some(path) = volume {
+                if let Some(path) = volume.or_else(|| root.parent().is_none().then(|| root.clone()))
+                {
                     buttons =
                         buttons.child(action("local-volume", "hard-drive", "分析整盘…").on_click(
                             cx.listener(move |this, _, _, cx| {
@@ -538,38 +554,91 @@ impl Files {
                         "含子目录 · 文件逻辑大小 · 跳过 {} 项",
                         report.skipped
                     )));
-                for (n, item) in report.largest.iter().take(3).enumerate() {
+                let diagnosis = *section == analysis::Section::Diagnosis;
+                if diagnosis {
+                    card = card.child(div().text_xs().text_color(p.muted).child(
+                        if report.bytes == 0 {
+                            "在已统计的文件中没有发现占用空间的项目。"
+                        } else {
+                            "建议先核对以下类别。占用大小不代表可释放空间。"
+                        },
+                    ));
+                }
+                let file_row = |n: usize, item: &usage::Item| {
                     let path = item.path.clone();
                     let label = path
                         .strip_prefix(root)
                         .unwrap_or(&path)
                         .display()
                         .to_string();
-                    card = card.child(
-                        row()
+                    row()
+                        .gap_1()
+                        .text_xs()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_ellipsis_middle()
+                                .child(label),
+                        )
+                        .child(display_size(item.bytes))
+                        .child(
+                            glyph(("locate-large", i * 3 + n), "folder-open", "定位文件", p)
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.locate_result(&path, w, cx)
+                                }))
+                                .test_support(),
+                        )
+                };
+                if diagnosis {
+                    for (n, finding) in report
+                        .findings
+                        .iter()
+                        .take(2)
+                        .filter(|f| f.bytes > 0)
+                        .enumerate()
+                    {
+                        let mut tip = col()
                             .gap_1()
+                            .p_2()
+                            .rounded_lg()
+                            .bg(p.sidebar)
                             .text_xs()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_ellipsis_middle()
-                                    .child(label),
+                                row()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(finding.label),
+                                    )
+                                    .child(display_size(finding.bytes)),
                             )
-                            .child(display_size(item.bytes))
-                            .child(
-                                glyph(("locate-large", i * 3 + n), "folder-open", "定位文件", p)
-                                    .on_click(cx.listener(move |this, _, w, cx| {
-                                        this.locate_result(&path, w, cx)
-                                    }))
-                                    .test_support(),
-                            ),
-                    );
+                            .child(finding.advice);
+                        if let Some(item) = finding.examples.first() {
+                            tip = tip.child(file_row(n, item));
+                        }
+                        card = card.child(tip);
+                    }
+                } else {
+                    for (n, item) in report.largest.iter().take(3).enumerate() {
+                        card = card.child(file_row(n, item));
+                    }
                 }
                 let section = *section;
-                buttons = buttons.child(action("local-results", "list", "查看结果").on_click(
-                    cx.listener(move |this, _, w, cx| {
+                buttons = buttons.child(
+                    action(
+                        "local-results",
+                        "list",
+                        if diagnosis {
+                            "完整诊断"
+                        } else {
+                            "查看结果"
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
                         if let Some(ResultCard::Folder(report, _)) =
                             this.chat.turns.get(i).and_then(|t| t.local.as_ref())
                         {
@@ -577,9 +646,10 @@ impl Files {
                             this.dialog_focus.focus(w, cx);
                             cx.notify();
                         }
-                    }),
-                ));
-                if t.side == self.browser.active_pane
+                    })),
+                );
+                if !diagnosis
+                    && t.side == self.browser.active_pane
                     && self.browser.tab(t.side).path == *root
                     && report.largest.len() >= 2
                     && report
@@ -676,6 +746,11 @@ mod tests {
     fn only_explicit_folder_questions_trigger_walks() {
         for (text, task) in [
             ("查看磁盘使用情况，给我清理建议", Task::Capacity),
+            ("磁盘快满了！", Task::Capacity),
+            ("怎么腾空间？", Task::Capacity),
+            ("给我清理建议", Task::Capacity),
+            ("请帮我分析此目录并给出清理建议", Task::Cleanup),
+            ("这个文件夹怎么清理？", Task::Cleanup),
             ("这个文件夹有多大？", Task::Size),
             ("哪几个文件最大？", Task::Largest),
             ("今天修改了哪些文件？", Task::Today),
@@ -687,11 +762,31 @@ mod tests {
             "怎么用脚本查找大文件？",
             "今天修改的文件如何打包？",
             "整理下载目录",
+            "清理这个文件夹",
+            "帮我删除缓存",
+            "其他目录怎么清理",
             "删除最大的文件",
             "",
         ] {
             assert_eq!(intent(text), None);
         }
+    }
+
+    #[test]
+    fn cleanup_examples_stay_local_while_review_keeps_the_advice() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("private-name.zip");
+        std::fs::write(&file, b"unchanged").unwrap();
+        let report = usage::scan(root.path(), &Default::default()).unwrap();
+        assert_eq!(report.findings[0].examples[0].path, file);
+        let turn = Turn {
+            context: Some(Attachment::report(&report)),
+            ..Default::default()
+        };
+        let data = turn.request().to_string();
+        assert!(data.contains(report.findings[0].advice));
+        assert!(!data.contains("private-name"));
+        assert_eq!(std::fs::read(file).unwrap(), b"unchanged");
     }
 
     #[test]

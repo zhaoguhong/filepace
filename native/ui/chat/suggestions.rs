@@ -166,6 +166,12 @@ impl Files {
                     Task::Installers,
                 ))
                 .child(query("idea-largest", "list", "找出大文件", Task::Largest))
+                .child(query(
+                    "idea-cleanup",
+                    "chart-pie",
+                    "这个文件夹怎么清理？",
+                    Task::Cleanup,
+                ))
                 .child(idea("idea-organize", "整理下载文件", Idea::Organize));
         } else if matches!(
             folder.as_str(),
@@ -231,6 +237,12 @@ impl Files {
                     "list",
                     "哪几个文件最大？",
                     Task::Largest,
+                ))
+                .child(query(
+                    "idea-cleanup",
+                    "chart-pie",
+                    "这个文件夹怎么清理？",
+                    Task::Cleanup,
                 ))
                 .child(query(
                     "idea-today",

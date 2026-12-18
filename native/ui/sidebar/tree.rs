@@ -57,6 +57,10 @@ pub(in crate::ui) struct Tree {
 
 impl Link {
     pub(super) fn tree_path(&self) -> Option<&Path> {
+        self.folder_path().filter(|_| !self.quick_access)
+    }
+
+    pub(super) fn folder_path(&self) -> Option<&Path> {
         if let Action::Go(path) = &self.action
             && self.key != "locations:computer"
         {
@@ -473,7 +477,7 @@ impl Files {
                 )
             });
         }
-        self.drop_target(el, path.to_owned(), cx)
+        el
     }
 
     pub(super) fn tree_rows(
@@ -574,6 +578,8 @@ mod tests {
             name: "top".into(),
             path: root.clone(),
         });
+        let group = app.profile.sidebar.add_group("Projects").unwrap();
+        app.profile.sidebar.set_group(&root, &group);
         app.profile.sidebar.follow_folder = true;
         let list = sections(&app, &Default::default());
         let mut tree = Tree::default();
@@ -601,12 +607,46 @@ mod tests {
         assert_eq!(app.profile.sidebar.expanded.len(), 2);
         tree.prepare(&list, &app.profile, 1, temp.path(), false);
         assert!(!tree.rows.is_empty() && tree.automatic.is_empty());
-        app.profile.sidebar.toggle_collapsed("common");
+        app.profile.sidebar.toggle_collapsed(&group);
         tree.prepare(&list, &app.profile, 1, &leaf, false);
         assert!(tree.rows.is_empty());
         assert!(tree.cache.children(&root).rows.is_empty());
         tree.suspend();
         assert!(!tree.enabled);
+    }
+
+    #[test]
+    fn explorer_follows_the_drive_even_with_saved_pin_disclosures() {
+        use crate::favorites::Location;
+        let temp = tempfile::tempdir().unwrap();
+        let drive = temp.path().to_path_buf();
+        let pin = drive.join("Documents");
+        let mut app = Desktop::load(drive.clone()).unwrap();
+        app.system.locations = vec![
+            Location::Explorer(Default::default()),
+            Location::Volume {
+                folder: Favorite {
+                    name: "drive".into(),
+                    path: drive.clone(),
+                },
+                space: None,
+                #[cfg(target_os = "macos")]
+                target: None,
+            },
+        ];
+        app.profile.favorites.push(Favorite {
+            name: "Documents".into(),
+            path: pin.clone(),
+        });
+        app.profile.sidebar.expanded.insert(key(&pin, &pin));
+        app.profile.sidebar.follow_folder = true;
+        let list = sections(&app, &Default::default());
+        let mut tree = Tree::default();
+        let active = pin.join("Project");
+        tree.prepare(&list, &app.profile, 0, &active, false);
+        assert_eq!(tree.followed, Some((0, key(&drive, &active))));
+        assert!(!tree.rows.contains_key(&pin));
+        assert!(app.profile.sidebar.expanded.contains(&key(&pin, &pin)));
     }
 
     #[test]

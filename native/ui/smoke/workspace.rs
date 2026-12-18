@@ -476,6 +476,32 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             window.click("scope-send", cx);
             view.update(cx, |this, cx| this.demo_space_sent(window, cx));
             draw(window, cx);
+            window.click("idea-disk", cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| matches!(v.panel, Panel::None));
+    handle
+        .update(cx, |_, window, cx| {
+            draw(window, cx);
+            window.click(("local-folder", 0usize), cx);
+        })
+        .unwrap();
+    wait_for!(cx, view, |v| matches!(v.panel, Panel::None));
+    handle.update(cx, |_,window,cx| {
+            capture("assistant-cleanup.png",window,cx);
+            assert!(!view.read(cx).chat.busy());
+            assert!(window.try_find(("locate-large",3usize)).is_some());
+            assert!(window.try_find(("local-choose",1usize)).is_none());
+            window.click(("local-results",1usize),cx);
+            assert!(matches!(&view.read(cx).panel, Panel::Analysis(report,analysis::Section::Diagnosis) if report.root == view.read(cx).browser.tab(0).path && !report.findings.is_empty()));
+            key("escape",window,cx);
+            draw(window,cx);
+            window.click(("local-share",1usize),cx);
+            assert!(matches!(view.read(cx).panel, Panel::ChatScope { .. }));
+            assert!(!view.read(cx).chat.busy());
+            window.click("back-chat",cx);
+            view.update(cx, |this,cx| this.demo_local_reset(window,cx));
+            draw(window,cx);
             window.click("idea-selected", cx);
         })
         .unwrap();

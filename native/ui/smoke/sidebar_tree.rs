@@ -43,6 +43,11 @@ pub(super) async fn check(
                         name: "摄影项目".into(),
                         path: album.clone(),
                     }];
+                    #[cfg(windows)]
+                    {
+                        let group = app.profile.sidebar.add_group("项目").unwrap();
+                        app.profile.sidebar.set_group(&album, &group);
+                    }
                     app.system.locations.clear();
                     app.system.available = false;
                 }
@@ -63,7 +68,15 @@ pub(super) async fn check(
         && !f.browser.tab(1).loading
         && f.browser.entries(0).len() == 1
         && f.browser.entries(1).len() == 1);
-    let toggle = "tree-toggle-common:0";
+    let group = v.read_with(cx, |f, _| {
+        f.shared
+            .borrow()
+            .profile
+            .sidebar
+            .group_of(&album)
+            .to_owned()
+    });
+    let toggle = format!("tree-toggle-{group}:0");
     let branch = format!("sidebar-link-tree:0:{}", shoot.display());
     let leaf = format!("sidebar-link-tree:0:{}", final_dir.display());
     handle
@@ -76,7 +89,7 @@ pub(super) async fn check(
             });
             draw(w, cx);
             assert!(w.try_find(branch.clone()).is_none());
-            w.click(toggle, cx);
+            w.click(toggle.clone(), cx);
             draw(w, cx);
             let f = v.read(cx);
             assert_eq!(f.browser.active_pane, 0);
@@ -191,7 +204,7 @@ pub(super) async fn check(
             w.click(leaf.clone(), cx);
             assert_eq!(v.read(cx).browser.tab(0).path, final_dir);
             assert_eq!(v.read(cx).browser.tab(1).path, other);
-            w.click(toggle, cx);
+            w.click(toggle.clone(), cx);
             draw(w, cx);
             assert!(w.try_find(leaf.clone()).is_none());
             w.click("sidebar-settings", cx);

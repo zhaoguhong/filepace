@@ -1,5 +1,12 @@
 # Native desktop verification
 
+## Filepace 0.25.0 · Quick Access and local cleanup suggestions · 2026-12-18
+
+On Apple Silicon, 295 workspace tests passed and 8 were skipped. The locked release build, Clippy and graphical suite passed. Temporary profiles covered the following cases.
+
+- **Quick Access.** An Explorer fixture restored an expanded shortcut. The shortcut showed no arrow, opened in the active pane and accepted a file drop. The destination contained the original bytes, the source was gone and the bookmark count stayed the same. With folder following enabled, the tree chose the drive even with an old saved expansion for the pin. Mac favorites still expanded on click and on drag hover.
+- **File Assistant.** Opened the current folder’s cleanup suggestions from a capacity result, checked the example link and opened the full diagnosis. The review step left the assistant idle. A separate test checked that the summary included the advice and omitted the example name, and that the file contents were unchanged.
+
 ## Filepace 0.24.0 · update preferences and platform navigation · 2026-12-18
 
 [Release checks](https://github.com/zhaoguhong/filepace/actions/runs/50236308483) built [the release commit](https://github.com/zhaoguhong/filepace/commit/744949e9dd6b8b0fe763f9223e8787a44bf2152e) from the archived source on Apple Silicon. Windows x64 checked native discovery, navigation, tree gestures, PDF preview and the current-user installer. The [main branch checks](https://github.com/zhaoguhong/filepace/actions/runs/50236308747) ran on an Intel Mac and Windows x64.

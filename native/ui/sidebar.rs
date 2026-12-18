@@ -320,9 +320,7 @@ impl Files {
                 gpui::component::tooltip::Tooltip::new("在资源管理器中打开").build(w, cx)
             });
         }
-        if !self.tree.enabled
-            && let Some(path) = item.tree_path()
-        {
+        if let Some(path) = item.folder_path() {
             el = self.drop_target(el, path.to_owned(), cx);
         }
         #[cfg(target_os = "macos")]

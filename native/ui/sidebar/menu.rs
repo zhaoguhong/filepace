@@ -169,7 +169,7 @@ pub(super) fn link_menu(
                 )
                 .separator();
         }
-        if let Some(path) = link.tree_path() {
+        if let Some(path) = link.folder_path() {
             menu = menu.item(new_folder(owner, path));
         }
         if link.computer() {

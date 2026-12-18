@@ -536,13 +536,18 @@ impl Files {
                         .flex_shrink_0()
                         .flex_wrap()
                         .child(
-                            checkbox("sidebar-tree", "显示目录树", prefs.tree_enabled, p)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.change_sidebar(cx, |p| {
-                                        p.sidebar.tree_enabled = !p.sidebar.tree_enabled
-                                    })
-                                }))
-                                .test_support(),
+                            checkbox(
+                                "sidebar-tree",
+                                platform_label("显示目录树", "显示目录树（快速访问除外）"),
+                                prefs.tree_enabled,
+                                p,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.change_sidebar(cx, |p| {
+                                    p.sidebar.tree_enabled = !p.sidebar.tree_enabled
+                                })
+                            }))
+                            .test_support(),
                         )
                         .when(prefs.tree_enabled, |row| {
                             row.child(

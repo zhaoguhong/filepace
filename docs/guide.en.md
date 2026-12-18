@@ -88,11 +88,13 @@ The first sync keeps unmatched Filepace bookmarks in Local Favorites (本地收�
 
 ### Folder tree
 
-Folders start collapsed. Click the arrow to view subfolders without disturbing either pane. Click the name to open it in the active pane. Use 再显示 to load the next page of up to 48 folders. Right-click a nested folder to create a folder, copy its path, open it in another tab or pane, or add a bookmark.
+On Windows, collapse Quick Access as a group. Click a shortcut to open the folder or drop files on it. To expand subfolders, use a drive under This PC or place a bookmark in a custom group. On macOS, Personal Favorites still supports the folder tree.
+
+Folders with arrows start collapsed. Click the arrow to view subfolders without disturbing either pane. Click the name to open it in the active pane. Use 再显示 to load the next page of up to 48 folders. Right-click a nested folder to create a folder, copy its path, open it in another tab or pane, or add a bookmark.
 
 - Pause over a folder during a drag to reveal its children. Dropping within Filepace moves the items. Hold **Option** on macOS or **Ctrl** on Windows to copy. Drops from other apps copy by default.
 - Right-click the group heading and choose 展开本组文件夹 to open the first level or 收起全部子目录 to collapse its trees. Manual disclosures persist across launches.
-- Under Settings → Sidebar, select Personal Favorites or Quick Access. Turn off 显示目录树 to hide the arrows. Enable 跟随当前目录 to reveal the active folder under the closest visible parent. Automatic expansion leaves the saved branches unchanged.
+- Under Settings → Sidebar, select Personal Favorites or Quick Access. Turn off 显示目录树 to hide the arrows. Enable 跟随当前目录 to reveal the active folder under the closest visible, expandable parent. Automatic expansion leaves the saved branches unchanged.
 
 ### System groups
 
@@ -183,7 +185,8 @@ The folder at the top follows the active tab and pane. Hover over its name for t
 No assistant account is needed. Try these prompts without attachments. When the button reads 本机查询, Enter runs a local query. To send the question to an external assistant instead, choose 改用助手… and review the outgoing information.
 
 - **你在哪个目录？** or **pwd** shows the full path used by local tools. External assistants start in a separate temporary directory.
-- **How much free space is left?** shows capacity and free space for the volume. Choose 分析此目录 to find large files or 分析整盘… to review a volume scan before starting it.
+- **How much free space is left?** shows capacity and free space for the volume. Choose 分析此目录并给出清理建议 for local cleanup suggestions or 分析整盘… to review a volume scan before starting it.
+- **Folder cleanup suggestions** scans the folder at the top of the assistant panel. Review up to two categories ranked by size. Click the folder icon beside an example to locate the file or 完整诊断 for all categories. Sizes are logical file lengths. Actual space savings may differ. The scan leaves files untouched.
 - **Folder size** scans the current folder recursively. To scan a selected subfolder, choose 统计所选文件夹.
 - **Largest files** shows up to three files with buttons to reveal them. Select the top two together when both are directly inside the current folder.
 - **Files modified today** opens a search tab using local calendar dates. Choose 选中结果 to select the visible results.

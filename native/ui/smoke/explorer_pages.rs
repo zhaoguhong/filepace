@@ -48,6 +48,9 @@ pub(super) async fn check(
                     app.profile.preferences.sidebar_width = 225.;
                     app.profile.sidebar = Default::default();
                     app.profile.favorites = vec![item("文档", &docs), item("设计资源", &art)];
+                    // An old saved disclosure must not turn a shortcut back into a tree.
+                    let key = profile::bookmark_key(&docs).into_owned();
+                    app.profile.sidebar.expanded.insert((key.clone(), key));
                     app.system.available = false;
                     app.system.locations = vec![
                         Location::Explorer(Explorer {
@@ -85,6 +88,13 @@ pub(super) async fn check(
             assert!(w.try_find("disclose-explorer").is_none());
             assert!(w.try_find("disclose-cloud").is_none());
             assert!(w.try_find("disclose-network").is_none());
+            assert!(w.try_find("sidebar-link-common:0").is_some());
+            assert!(w.try_find("tree-toggle-common:0").is_none());
+            assert!(
+                w.try_find(format!("tree-toggle-locations:{}", drive.display()))
+                    .is_some()
+            );
+            capture("explorer-shortcuts.png", w, cx);
             let disk = format!("sidebar-link-locations:{}", drive.display());
             assert!(w.try_find(disk.clone()).is_some());
             w.click("disclose-locations", cx);
@@ -167,6 +177,31 @@ pub(super) async fn check(
             assert_eq!(other.selected, peer.1);
         })
         .unwrap();
-    assert_eq!(fs::read(recent).unwrap(), b"recent document");
+    wait_for!(cx, v, |f| !f.browser.tab(0).loading);
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            w.click("sidebar-link-common:0", cx);
+            assert_eq!(v.read(cx).browser.tab(0).path, docs);
+            v.update(cx, |f, cx| f.act(Action::View(View::List), w, cx));
+        })
+        .unwrap();
+    wait_for!(cx, v, |f| !f.browser.tab(0).loading
+        && f.browser.entries(0).len() == 1);
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            assert!(w.try_find("tree-toggle-common:0").is_none());
+            w.drag_to(("left-label", 0usize), "sidebar-link-common:1", cx);
+        })
+        .unwrap();
+    let moved = art.join(recent.file_name().unwrap());
+    wait_for!(cx, v, |f| !f.engine.has_active() && moved.is_file());
+    assert_eq!(fs::read(moved).unwrap(), b"recent document");
+    assert!(!recent.exists());
+    assert_eq!(
+        v.read_with(cx, |f, _| f.shared.borrow().profile.favorites.len()),
+        2
+    );
     eprintln!("Filepace Explorer page smoke OK");
 }
