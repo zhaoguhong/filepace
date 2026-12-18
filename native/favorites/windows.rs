@@ -52,16 +52,29 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
     Ok(rows)
 }
 
+const HOME: &str = "{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
 const GALLERY: &str = "{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
 
 fn explorer() -> Explorer {
     use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
-    let gallery = [CURRENT_USER, LOCAL_MACHINE].iter().any(|hive| {
-        hive.open(format!(
-            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{GALLERY}"
-        ))
-        .is_ok()
-    });
+    // Older versions expose Quick Access without a separate Home. Check
+    // Explorer's registered desktop entries and explicit navigation overrides.
+    let visible = |id: &str| {
+        let hives = [CURRENT_USER, LOCAL_MACHINE];
+        let pinned = hives.iter().find_map(|hive| {
+            hive.open(format!(r"Software\Classes\CLSID\{id}"))
+                .and_then(|key| key.get_u32("System.IsPinnedToNameSpaceTree"))
+                .ok()
+        });
+        pinned != Some(0)
+            && hives.iter().any(|hive| {
+                ["NameSpace", "NameSpace_36354489"].iter().any(|namespace| {
+                    hive.open(format!(
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\{namespace}\{id}"
+                )).is_ok()
+                })
+            })
+    };
     let linux = CURRENT_USER
         .open(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
         .is_ok_and(|key| {
@@ -95,7 +108,8 @@ fn explorer() -> Explorer {
     })
     .collect();
     Explorer {
-        gallery,
+        home: visible(HOME),
+        gallery: visible(GALLERY),
         linux,
         known,
     }

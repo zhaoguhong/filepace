@@ -523,7 +523,8 @@ pub(super) async fn check_split(
     // A failed check offers manual download without opening a browser here.
     main.update(cx, |_, w, cx| {
         first.update(cx, |v, cx| {
-            v.panel = Panel::Updates(Err("GitHub API 请求受限（HTTP 403）".into()));
+            v.shared.borrow_mut().update.error = Some("GitHub API 请求受限（HTTP 403）".into());
+            v.show_updates(w, cx);
             v.dialog_focus.focus(w, cx);
             cx.notify();
         });
@@ -536,34 +537,56 @@ pub(super) async fn check_split(
     // has a live but collapsed terminal. No real installer is opened.
     main.update(cx, |_, w, cx| {
         first.update(cx, |v, cx| {
-            v.panel = Panel::Installer {
-                installer: crate::updates::Installer::smoke_fixture(),
-                confirm_terminals: false,
-                error: None,
-            };
-            v.dialog_focus.focus(w, cx);
+            v.shared.borrow_mut().update.error = None;
+            v.shared.borrow_mut().update.ready = Some(crate::updates::Installer::smoke_fixture());
             cx.notify();
         });
+        draw(w, cx);
+        capture("update-ready.png", w, cx);
+        assert!(w.try_find("update-now").is_some());
+        w.click("remind-later", cx);
+        draw(w, cx);
+        assert!(w.try_find("update-now").is_none());
+        first.update(cx, |v, cx| v.show_updates(w, cx));
         draw(w, cx);
         w.click("install-update", cx);
     })
     .unwrap();
     wait_for!(cx, first, |v| matches!(
         v.panel,
-        Panel::Installer {
-            confirm_terminals: true,
+        Panel::Updates {
+            confirm_terminals: Some(_),
             ..
         }
     ));
-    main.update(cx, |_,w,cx| {
-        draw(w,cx);
-        key("escape",w,cx);
-        draw(w,cx);
-        assert!(matches!(&first.read(cx).panel, Panel::Installer {installer, confirm_terminals: false, ..} if installer.version() == "test"));
-        key("escape",w,cx);
-        draw(w,cx);
+    main.update(cx, |_, w, cx| {
+        draw(w, cx);
+        key("escape", w, cx);
+        draw(w, cx);
+        assert!(matches!(
+            &first.read(cx).panel,
+            Panel::Updates {
+                confirm_terminals: None,
+                ..
+            }
+        ));
+        key("escape", w, cx);
+        draw(w, cx);
         assert!(matches!(first.read(cx).panel, Panel::None));
-    }).unwrap();
+        assert_eq!(
+            first
+                .read(cx)
+                .shared
+                .borrow()
+                .update
+                .ready
+                .as_ref()
+                .unwrap()
+                .version(),
+            "test"
+        );
+    })
+    .unwrap();
     main.update(cx, |_, w, cx| w.dispatch_action(Box::new(crate::Quit), cx))
         .unwrap();
     wait_for!(cx, view, |v| matches!(

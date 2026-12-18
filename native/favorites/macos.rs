@@ -278,8 +278,7 @@ fn icloud_aliases_are_resolved_only_when_available() {
     ));
 }
 
-/// Include the startup disk even when Finder omits it from the sidebar.
-/// Keep the Finder order for other disks and ignore APFS helper volumes.
+/// Respect Finder’s visible disks and order, including the startup disk.
 pub(super) fn locations() -> Result<Vec<Location>, String> {
     let state = List::open(true).map_err(|_| "暂时无法读取访达位置")?;
     let visible = NSFileManager::defaultManager()
@@ -302,19 +301,7 @@ pub(super) fn locations() -> Result<Vec<Location>, String> {
         locations.push(Location::Computer(computer_name()))
     }
     locations.extend(crate::cloud::locations().into_iter().map(cloud_location));
-    let mut disks = visible_volumes(folders, &mounted);
-    if !disks.iter().any(|f| f.path == Path::new("/")) {
-        let name = NSFileManager::defaultManager()
-            .displayNameAtPath(&NSString::from_str("/"))
-            .to_string();
-        disks.insert(
-            0,
-            Favorite {
-                name,
-                path: "/".into(),
-            },
-        );
-    }
+    let disks = visible_volumes(folders, &mounted);
     for folder in disks {
         let space = volume_space(&folder.path);
         let target = eject::Target::probe(&folder.path);

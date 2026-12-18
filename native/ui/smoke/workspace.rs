@@ -294,6 +294,34 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             capture("settings-about.png", window, cx);
             assert!(window.try_find("project-link").is_some());
             assert!(window.try_find("copy-project-link").is_some());
+            let prefs = || view.read(cx).shared.borrow().profile.preferences.clone();
+            assert!(prefs().auto_update && prefs().auto_download);
+            window.click("toggle-auto-download", cx);
+            draw(window, cx);
+            assert!(
+                !view
+                    .read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .preferences
+                    .auto_download
+            );
+            window.click("toggle-auto-download", cx);
+            draw(window, cx);
+            window.click("toggle-auto-update", cx);
+            draw(window, cx);
+            assert!(
+                !view
+                    .read(cx)
+                    .shared
+                    .borrow()
+                    .profile
+                    .preferences
+                    .auto_update
+            );
+            window.click("toggle-auto-update", cx);
+            draw(window, cx);
             window.click("license", cx);
             assert!(matches!(
                 view.read(cx).panel,

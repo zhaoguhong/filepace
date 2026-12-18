@@ -221,9 +221,43 @@ impl Files {
                 |el, path| self.folder_control(el, item, path, cx),
             )
             .when(
-                self.tree.enabled && !compact && item.tree_path().is_none(),
+                self.tree.enabled && !compact && !item.computer() && item.tree_path().is_none(),
                 |el| el.pl(px(24.)).gap(px(5.)),
             )
+            .when(item.computer(), |el| {
+                let expanded = !self.shared.borrow().profile.sidebar.collapsed("locations");
+                el.pl(px(2.)).gap(px(5.)).child(
+                    row()
+                        .id("disclose-locations")
+                        .w(px(17.))
+                        .h(px(25.))
+                        .justify_center()
+                        .role(Role::Button)
+                        .aria_expanded(expanded)
+                        .aria_label(if expanded {
+                            "收起此电脑"
+                        } else {
+                            "展开此电脑"
+                        })
+                        .rounded_sm()
+                        .hover(move |s| s.bg(p.muted.opacity(0.13)))
+                        .child(icon(
+                            if expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            13.,
+                            p.muted,
+                        ))
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.focus.focus(w, cx);
+                            this.collapse_section("locations", cx);
+                        }))
+                        .test_support(),
+                )
+            })
             .child(item.symbol(p, active))
             .when(compact, |el| {
                 let title = item.title.clone();
@@ -460,12 +494,30 @@ impl Files {
     ) -> Stateful<Div> {
         let p = colors(cx);
         let id = section.id.clone();
-        let expanded = !profile.sidebar.collapsed(&id);
+        let expanded = section.expanded(profile);
         let visible = section
             .links
             .iter()
             .filter(|l| l.visible(profile))
             .collect::<Vec<_>>();
+        let computer = visible.first().is_some_and(|link| link.computer());
+        if section.inline() || computer {
+            let mut body = col().id(format!("group-{id}")).flex_shrink_0().mt(px(6.));
+            for link in visible {
+                if link.computer() {
+                    body = body.child(self.sidebar_link(link, false, target, cx));
+                } else if expanded {
+                    let mut children = col()
+                        .id(format!("branch-{}", link.key))
+                        .flex_shrink_0()
+                        .when(computer, |el| el.pl(px(15.)))
+                        .child(self.sidebar_link(link, false, target, cx));
+                    children = self.tree_rows(children, link, target, cx);
+                    body = body.child(children);
+                }
+            }
+            return body;
+        }
         let tools = id == "tools";
         let header = row()
             .id(format!("disclose-{id}"))
@@ -686,14 +738,11 @@ impl Files {
         if add.is_some() {
             height += 34.;
         }
-        if app.update.is_some() {
+        if app.update.release.is_some() {
             height += 30.;
         }
         for section in &list {
-            if !profile.sidebar.visible(&section.id)
-                || (matches!(section.id.as_str(), "locations" | "cloud")
-                    && !section.links.iter().any(|item| item.visible(profile)))
-            {
+            if !section.shown(profile) {
                 continue;
             }
             if section.id == "footer" {
@@ -703,6 +752,22 @@ impl Files {
                     } else {
                         0.
                     };
+                continue;
+            }
+            let computer = section
+                .links
+                .first()
+                .is_some_and(|link| link.computer() && link.visible(profile));
+            if section.inline() || computer {
+                height += 6.
+                    + section
+                        .links
+                        .iter()
+                        .filter(|link| {
+                            link.visible(profile) && (link.computer() || section.expanded(profile))
+                        })
+                        .map(Link::height)
+                        .sum::<f32>();
                 continue;
             }
             height += if section.id == "tools" { 29. } else { 35. };
@@ -736,10 +801,7 @@ impl Files {
                     .text_color(p.muted);
                 links = links.child(link_popup(button, link, target, cx));
             }
-            if !profile.sidebar.visible(&section.id)
-                || (matches!(section.id.as_str(), "locations" | "cloud")
-                    && !section.links.iter().any(|item| item.visible(profile)))
-            {
+            if !section.shown(profile) {
                 continue;
             }
             match section.id.as_str() {
@@ -816,19 +878,27 @@ impl Files {
             .child(heading)
             .child(links)
             .when_some(tag_strip, |el, tags| el.child(tags.mb_1()))
-            .when_some(app.update.clone(), |el, release| {
+            .when_some(app.update.release.as_ref(), |el, release| {
                 el.child(
                     button(
                         "new-release",
                         "download",
-                        &format!("更新至 {}", release.version),
+                        &format!(
+                            "{} {}",
+                            if app.update.ready.is_some() {
+                                "更新已就绪"
+                            } else if app.update.downloading() {
+                                "正在下载"
+                            } else {
+                                "更新至"
+                            },
+                            release.version
+                        ),
                         p,
                     )
                     .bg(p.selected)
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        this.dismiss(w, cx);
-                        this.panel = Panel::Updates(Ok(Some(release.clone())));
-                        cx.notify();
+                        this.show_updates(w, cx);
                     })),
                 )
             })

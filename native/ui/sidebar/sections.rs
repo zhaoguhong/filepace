@@ -26,6 +26,22 @@ pub(super) struct Link {
 }
 
 impl Section {
+    // Explorer presents these as direct entries. Keep section IDs for
+    // visibility, ordering and existing custom layouts.
+    pub fn inline(&self) -> bool {
+        !self.bookmarks && matches!(self.id.as_str(), "explorer" | "cloud" | "network")
+    }
+
+    pub fn expanded(&self, profile: &Profile) -> bool {
+        self.inline() || !profile.sidebar.collapsed(&self.id)
+    }
+
+    pub fn shown(&self, profile: &Profile) -> bool {
+        profile.sidebar.visible(&self.id)
+            && (!(self.inline() || self.id == "locations")
+                || self.links.iter().any(|link| link.visible(profile)))
+    }
+
     fn new(id: &str, title: &str, icon: &'static str) -> Self {
         Self {
             id: id.into(),
@@ -73,6 +89,17 @@ impl Link {
             action: Action::Go(entry.path.clone()),
             #[cfg(target_os = "macos")]
             eject: None,
+        }
+    }
+
+    pub fn computer(&self) -> bool {
+        #[cfg(any(windows, test, feature = "ui-smoke"))]
+        {
+            matches!(self.action, Action::Explorer(explorer::Kind::Computer))
+        }
+        #[cfg(not(any(windows, test, feature = "ui-smoke")))]
+        {
+            false
         }
     }
 
@@ -316,8 +343,10 @@ fn explorer_sections(app: &Desktop, sections: &mut Vec<Section>, mut disks: Sect
         Location::Explorer(config) => Some(config),
         _ => None,
     });
-    let mut start = Section::new("explorer", "资源管理器", "house");
-    start.push("home", "主页", "house", Action::Explorer(Kind::Home));
+    let mut start = Section::new("explorer", "主页与图库", "house");
+    if shell.is_some_and(|s| s.home) {
+        start.push("home", "主页", "house", Action::Explorer(Kind::Home));
+    }
     if shell.is_some_and(|s| s.gallery) {
         start.push("gallery", "图库", "image", Action::Place(Place::Gallery));
     }
@@ -338,7 +367,9 @@ fn explorer_sections(app: &Desktop, sections: &mut Vec<Section>, mut disks: Sect
             }
         }
     }
-    sections.insert(0, start);
+    if !start.links.is_empty() {
+        sections.insert(0, start);
+    }
     let mut cloud = Section::new("cloud", "云盘", "cloud");
     for item in &app.system.locations {
         if let Location::Cloud(folder) = item {
@@ -374,9 +405,9 @@ fn explorer_sections(app: &Desktop, sections: &mut Vec<Section>, mut disks: Sect
                 link.path_hint = Some(path.display().to_string());
             }
         }
-        sections.insert(1, cloud);
+        sections.insert(usize::from(sections[0].id == "explorer"), cloud);
     }
-    disks.title = "设备和驱动器".into();
+    disks.title = "此电脑".into();
     disks.icon = "monitor";
     disks.push(
         "computer",
@@ -386,7 +417,7 @@ fn explorer_sections(app: &Desktop, sections: &mut Vec<Section>, mut disks: Sect
     );
     disks.links.rotate_right(1);
     sections.push(disks);
-    let mut network = Section::new("network", "网络位置", "globe");
+    let mut network = Section::new("network", "网络", "globe");
     network.push("network", "网络", "globe", Action::Place(Place::Network));
     if shell.is_some_and(|s| s.linux) {
         network.push("linux", "Linux", "terminal", Action::Place(Place::Linux));
@@ -549,7 +580,6 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "explorer",
                 "common",
                 &id,
                 "locations",
@@ -596,6 +626,31 @@ mod tests {
     }
 
     #[test]
+    fn classic_explorer_keeps_tags_and_custom_groups_without_optional_providers() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut app = Desktop::load(temp.path().into()).unwrap();
+        app.system
+            .locations
+            .push(Location::Explorer(Default::default()));
+        let id = app.profile.sidebar.add_group("工作").unwrap();
+        let list = sections(&app, &Default::default());
+        let titles: Vec<_> = list
+            .iter()
+            .filter(|s| s.shown(&app.profile) && s.id != "footer")
+            .map(|s| s.title.as_str())
+            .collect();
+        assert_eq!(titles, ["快速访问", "工作", "此电脑", "网络", "标签"]);
+        assert!(list[2].links[0].computer());
+        app.profile.sidebar.toggle_collapsed("locations");
+        assert!(!list[2].expanded(&app.profile));
+        assert!(list[2].shown(&app.profile));
+        app.profile.sidebar.toggle_visible("locations");
+        assert!(!list[2].shown(&app.profile));
+        assert!(app.profile.sidebar.remove_group("locations").is_err());
+        app.profile.sidebar.remove_group(&id).unwrap();
+    }
+
+    #[test]
     fn explorer_respects_unpins_offline_fallback_and_preexisting_hidden_drives() {
         use crate::favorites::Explorer;
         let temp = tempfile::tempdir().unwrap();
@@ -609,6 +664,7 @@ mod tests {
             path: temp.path().join("corporate"),
         };
         let config = Explorer {
+            home: false,
             gallery: false,
             linux: false,
             known: vec![known.clone(), known.clone()],
@@ -627,7 +683,11 @@ mod tests {
         };
         assert!(links(&app, "common").is_empty());
         assert_eq!(links(&app, "network").len(), 1);
-        assert_eq!(links(&app, "explorer").len(), 1);
+        assert!(
+            sections(&app, &Default::default())
+                .iter()
+                .all(|s| s.id != "explorer")
+        );
         let entry = &links(&app, "cloud")[0];
         assert!(entry.visible(&app.profile));
         app.profile
@@ -645,6 +705,7 @@ mod tests {
         assert_eq!(app.profile.favorites.len(), 1);
         assert!(!app.system.writing());
         app.system.locations[0] = Location::Explorer(Explorer {
+            home: true,
             gallery: true,
             linux: true,
             ..config

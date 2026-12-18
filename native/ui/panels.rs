@@ -106,12 +106,12 @@ impl Files {
     }
 
     pub(super) fn cancel_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Panel::Installer {
+        if let Panel::Updates {
             confirm_terminals, ..
         } = &mut self.panel
-            && *confirm_terminals
+            && confirm_terminals.is_some()
         {
-            *confirm_terminals = false;
+            *confirm_terminals = None;
             cx.notify();
             return;
         }
@@ -234,14 +234,9 @@ impl Files {
             Panel::Explorer(_) => unreachable!(),
             Panel::None => unreachable!(),
             Panel::Loading(title, _) => (*title, "panel-loading"),
-            Panel::Updates(_) | Panel::Installer { .. } => {
+            Panel::Updates { .. } => {
                 body = self.update_panel(cx);
-                let id = if matches!(self.panel, Panel::Installer { .. }) {
-                    "panel-installer"
-                } else {
-                    "panel-updates"
-                };
-                ("软件更新", id)
+                ("软件更新", "panel-updates")
             }
             Panel::Summary(summary) => {
                 body = summary.render(cx);

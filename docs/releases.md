@@ -122,7 +122,9 @@ Upload each installer and its adjacent `.sig` file to the same release. Publish 
 
 ## Download and install an update
 
-In Settings, turn startup checks on or off, or choose **Check for updates**. Startup checks only fetch release information. A launch with `FILEPACE_DATA_DIR` set skips the startup check. When a matching installer and signature are available, choose **Download and verify signature**. Filepace verifies the downloaded bytes, version and platform before offering to open the installer. Finish any file tasks and confirm to save the workspace, open the installer and exit Filepace.
+By default, Filepace checks on startup and every six hours. Failed background requests retry after 5, 15 and 60 minutes before returning to the six-hour interval. The download setting controls whether to fetch a signed stable installer automatically. Disabling automatic checks disables automatic downloads too. Runs with `FILEPACE_DATA_DIR` or `ui-smoke` skip all automatic network activity for updates. Manual checks remain available.
+
+Filepace verifies the downloaded bytes, version and platform before offering to open the installer. All windows share one download. Remind me later keeps the verified package for this session and postpones the banner for an hour. Finish any file tasks and confirm to save the workspace, open the installer and exit Filepace.
 
 For a preview or a release without a matching signature, download the installer for your platform from [Filepace releases](https://github.com/zhaoguhong/filepace/releases). Compare its SHA-256 digest with the published value. On macOS run `shasum -a 256 <installer>`. On Windows run `Get-FileHash -Algorithm SHA256 -LiteralPath <installer>` in PowerShell. Replace `<installer>` with the quoted download path. If a digest or signature fails verification, discard the download and report the mismatch.
 

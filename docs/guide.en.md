@@ -102,15 +102,15 @@ On macOS, Personal Favorites and custom groups appear above iCloud, Locations (�
 
 Recents (最近使用) opens in Finder. Applications, Downloads and your home folder open in the active pane. Pinned folders appear only once.
 
-On macOS, Locations shows the startup disk and other mounted volumes listed in Finder’s sidebar. Click the computer name to browse mount points in the current pane. Network opens Finder’s network browser. Same-name volumes show their mount paths. Hover for the full path. Click the eject icon beside an eligible volume to request a safe eject. Paths already shown as bookmarks appear only once.
+On macOS, Locations follows Finder’s visible mounted volumes and their order. Click the computer name to browse mount points in the current pane. Network opens Finder’s network browser. Same-name volumes show their mount paths. Hover for the full path. Click the eject icon beside an eligible volume to request a safe eject. Paths already shown as bookmarks appear only once.
 
 On macOS, open iCloud Drive (iCloud 云盘) under iCloud. Documents and Desktop appear there when synced and under Personal Favorites otherwise. Shared (共享) opens in Finder. Other cloud providers remain under Locations.
 
-Windows follows the File Explorer layout.
+Windows shows Quick Access, This PC and Network. Home and Gallery appear when registered and enabled in Explorer. Cloud shortcuts require available sync folders. Both platforms support tags and custom groups. Built-in groups can be hidden and restored. Only custom groups can be deleted.
 
 - **Home (主页)** shows the active tab’s recent folders, frequent folders and recent files from Explorer. When the frequent list is empty, visible Quick Access bookmarks appear in its place. Click a recent file to reveal and select it in its parent folder. Windows privacy settings may leave recent files empty.
 - **Quick Access (快速访问)** follows the actual pinned list. When sync is off or unavailable, Filepace uses Windows paths for accessible local Desktop, Downloads, Documents, Pictures, Music and Videos folders.
-- **This PC (此电脑)** shows drives, usage, total capacity and available space. Open a drive or choose Directory Analysis or Smart Diagnosis. Use the back arrow, **Alt+Left** or **Esc** to return to your previous file list.
+- **This PC (此电脑)** expands with the arrow. Click the name to see drives, usage, total capacity and available space. Open a drive or choose Directory Analysis or Smart Diagnosis. Use the back arrow, **Alt+Left** or **Esc** to return to your previous file list.
 - **Cloud (云盘)** checks registered sync roots and local account paths for OneDrive, iCloud Drive and Dropbox. Google Drive, Baidu Netdisk and Aliyun Drive need to expose an identifiable sync root or mounted volume. Filepace shows accessible folders and favors existing bookmarks over duplicate shortcuts.
 - **Gallery, Network and Linux** open in Explorer. Gallery appears when registered on the system. Linux requires a registered WSL distribution.
 
@@ -235,6 +235,10 @@ Filepace starts assistants in a temporary directory and declines protocol reques
 
 Under Settings → Updates and About (更新与关于), click the [GitHub project address](https://github.com/zhaoguhong/filepace) to open the repository or use the adjacent button to copy the URL.
 
-Use Settings → Updates & About to check for updates manually or on startup. Confirm the download to verify the signature for a stable native installer, then confirm again to quit Filepace and open the installer. If the check fails, choose **Download stable release manually** to open the release page. Install previews manually.
+Starting with 0.24.0, Filepace checks at launch and every six hours by default. It downloads matching signed stable installers in the background, verifies their signatures and retries failed checks quietly. Existing opt-outs are preserved.
+
+- **Update now (立即更新)** saves your workspace, opens the installer and exits. Finish active file tasks first. Running terminals require another confirmation. On macOS drag the app into Applications. On Windows follow the setup wizard. Reopen Filepace to restore your windows, panes and tabs.
+- **Remind me later (稍后提醒)** delays the banner by one hour. The verified installer stays available from the sidebar until you quit.
+- Turn off **后台自动下载并验证签名** to keep automatic checks and choose when to download. Turning off **启动时及每 6 小时检查更新** stops automatic checks and downloads. You can still check manually or open the release page if a check fails. Install previews manually.
 
 On Windows, stable setup asks Filepace to quit. If the app is still in use, finish file tasks and respond to any terminal prompt before choosing **Retry**. On older versions with multiple windows, press **Ctrl+Q** in Filepace to save the entire workspace and quit. See the [platform verification notes](scope.md).

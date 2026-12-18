@@ -129,10 +129,8 @@ enum Panel {
         id: String,
         manage: bool,
     },
-    Updates(Result<Option<crate::updates::Release>, String>),
-    Installer {
-        installer: crate::updates::Installer,
-        confirm_terminals: bool,
+    Updates {
+        confirm_terminals: Option<String>,
         error: Option<String>,
     },
     Layouts(UniformListScrollHandle),
@@ -463,7 +461,12 @@ impl Files {
             crate::request_quit(self.shared.clone(), cx);
         }
         crate::favorites::poll(&self.shared, cx);
-        if self.shared.borrow_mut().poll_writer() {
+        let mut desktop = self.shared.borrow_mut();
+        let prefs = &desktop.profile.preferences;
+        let (check, download) = (prefs.auto_update, prefs.auto_download);
+        let updated = desktop.update.poll(check, download, cx);
+        drop(desktop);
+        if self.shared.borrow_mut().poll_writer() || updated {
             cx.refresh_windows();
         }
         if self

@@ -51,6 +51,7 @@ pub(super) async fn check(
                     app.system.available = false;
                     app.system.locations = vec![
                         Location::Explorer(Explorer {
+                            home: true,
                             gallery: true,
                             linux: true,
                             known: vec![],
@@ -81,6 +82,18 @@ pub(super) async fn check(
             assert!(w.try_find("disclose-icloud").is_none());
             assert!(w.try_find("sidebar-link-explorer:gallery").is_some());
             assert!(w.try_find("sidebar-link-network:linux").is_some());
+            assert!(w.try_find("disclose-explorer").is_none());
+            assert!(w.try_find("disclose-cloud").is_none());
+            assert!(w.try_find("disclose-network").is_none());
+            let disk = format!("sidebar-link-locations:{}", drive.display());
+            assert!(w.try_find(disk.clone()).is_some());
+            w.click("disclose-locations", cx);
+            draw(w, cx);
+            assert!(w.try_find(disk.clone()).is_none());
+            assert!(matches!(v.read(cx).panel, Panel::None));
+            w.click("disclose-locations", cx);
+            draw(w, cx);
+            assert!(w.try_find(disk).is_some());
             w.click(home, cx);
             v.update(cx, |f, cx| {
                 let Panel::Explorer(page) = &mut f.panel else {

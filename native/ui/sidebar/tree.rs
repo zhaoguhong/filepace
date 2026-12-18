@@ -118,7 +118,7 @@ impl Tree {
         self.enabled = true;
         let roots: Vec<_> = sections
             .iter()
-            .filter(|s| prefs.visible(&s.id) && !prefs.collapsed(&s.id))
+            .filter(|s| prefs.visible(&s.id) && s.expanded(profile))
             .flat_map(|s| &s.links)
             .filter(|link| link.visible(profile))
             .filter_map(|link| link.tree_path().map(Path::to_owned))

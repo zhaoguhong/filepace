@@ -1,7 +1,10 @@
-//! Synchronous update checks and opt-in installer downloads for background workers.
+//! Synchronous update checks and verified installer downloads for background workers.
 //! The old latest.json feed is intentionally separate from this release channel.
 #[cfg(windows)]
 pub(crate) mod setup;
+
+mod scheduler;
+pub use scheduler::State;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use filepace_engine::system_process::run_with_stdout_limit;
@@ -58,10 +61,6 @@ fn suffix() -> Result<&'static str, String> {
         ("windows", "x86_64") => Ok("x64-setup.exe"),
         _ => Err("没有适用于此平台的 Filepace 安装包".into()),
     }
-}
-
-pub fn check() -> Result<Option<Release>, String> {
-    check_cancellable(&AtomicBool::new(false))
 }
 
 pub fn check_cancellable(cancel: &AtomicBool) -> Result<Option<Release>, String> {
@@ -191,8 +190,8 @@ impl Release {
         self.size
     }
 
-    /// Called only for an explicit request. The private temporary directory
-    /// is removed on failure, cancellation, or dropping the prompt.
+    /// Keep the private temporary directory only while a verified installer
+    /// is pending or the system installer needs it.
     pub fn download(&self, cancel: &AtomicBool) -> Result<Installer, String> {
         if !self.signed {
             return Err("此版本未提供安装包签名，请查看官方发布页".into());
@@ -469,7 +468,7 @@ pub struct Installer {
 }
 
 impl Installer {
-    #[cfg(feature = "ui-smoke")]
+    #[cfg(any(test, feature = "ui-smoke"))]
     pub(crate) fn smoke_fixture() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("placeholder");

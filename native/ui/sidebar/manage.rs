@@ -398,6 +398,9 @@ impl Files {
             .overflow_y_scroll()
             .gap_1();
         for (i, link) in current.links.iter().enumerate() {
+            if link.computer() && link.enabled(profile) {
+                continue;
+            }
             let key = link.visibility_key().into_owned();
             let path = link.bookmark().map(Path::to_owned);
             let visible = link.enabled(profile);
@@ -504,6 +507,11 @@ impl Files {
             "cloud" => "显示系统可用的同步目录。已在快速访问中显示的目录会省略。",
             "network" => "在资源管理器中浏览网络和已安装的 Linux 发行版。",
             "icloud" => "文稿和桌面开启 iCloud 同步后会在这里显示。「共享」在访达中打开。",
+            "locations" if current.links.first().is_some_and(Link::computer) => app
+                .system
+                .locations_error
+                .as_deref()
+                .unwrap_or("点击「此电脑」查看磁盘，点击箭头展开或收起驱动器。"),
             "locations" => app
                 .system
                 .locations_error

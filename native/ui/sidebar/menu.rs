@@ -172,6 +172,11 @@ pub(super) fn link_menu(
         if let Some(path) = link.tree_path() {
             menu = menu.item(new_folder(owner, path));
         }
+        if link.computer() {
+            return menu
+                .item(hide(owner, section, "隐藏此电脑"))
+                .item(settings(owner, section));
+        }
         return menu
             .item(hide(owner, &link.visibility_key(), "从侧栏隐藏"))
             .item(settings(owner, section));

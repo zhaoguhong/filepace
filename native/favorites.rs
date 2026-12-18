@@ -55,6 +55,7 @@ impl VolumeSpace {
 #[cfg(any(windows, test, feature = "ui-smoke"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Explorer {
+    pub home: bool,
     pub gallery: bool,
     pub linux: bool,
     pub known: Vec<Favorite>,

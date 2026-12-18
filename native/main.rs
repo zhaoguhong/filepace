@@ -36,7 +36,7 @@ struct Desktop {
     // Shared, on-demand discovery results only. Each window owns its PTYs.
     terminal_tools: Option<Vec<terminal::Terminal>>,
     system: favorites::System,
-    update: Option<updates::Release>,
+    update: updates::State,
     #[cfg(windows)]
     setup_request: Option<updates::setup::SetupRequest>,
     sessions: BTreeMap<usize, SavedWindow>,
@@ -87,7 +87,7 @@ impl Desktop {
             profile,
             terminal_tools: None,
             system: favorites::System::new(),
-            update: None,
+            update: updates::State::new(),
             #[cfg(windows)]
             setup_request: updates::setup::SetupRequest::listen(),
             engine: Engine::new(dir.clone())?,
@@ -276,23 +276,6 @@ fn main() -> Result<(), String> {
         .run(move |cx| {
             gpui::init(cx);
             ui::apply_appearance(&app.borrow().profile.preferences, cx);
-            // A portable or UI test profile never checks the network on startup.
-            if !cfg!(feature = "ui-smoke")
-                && std::env::var_os("FILEPACE_DATA_DIR").is_none()
-                && app.borrow().profile.preferences.auto_update
-            {
-                let shared = app.clone();
-                let check = cx.background_executor().spawn(async { updates::check() });
-                cx.spawn(async move |cx| {
-                    if let Ok(Some(release)) = check.await
-                        && shared.borrow().profile.preferences.auto_update
-                    {
-                        shared.borrow_mut().update = Some(release);
-                        cx.update(|app| app.refresh_windows());
-                    }
-                })
-                .detach();
-            }
             let quit = app.clone();
             cx.on_action(move |_: &Quit, cx| {
                 request_quit(quit.clone(), cx);

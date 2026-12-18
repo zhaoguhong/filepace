@@ -1,5 +1,9 @@
 # Native desktop verification
 
+## Filepace 0.24.0 · update preferences and platform navigation · 2026-12-18
+
+On Apple Silicon, 293 workspace tests passed with 8 skipped. The locked release build and Clippy with the graphical harness passed. Tests covered existing update opt-outs, cancellation, shared verified files, retry delays, replacing superseded downloads and the classic Windows layout with tags and a custom group. The Explorer window fixture exercised Home, drive disclosure independent of navigation, the This PC overview and both disk tools.
+
 ## Desktop CI · 2026-12-18
 
 Two runs of [the same commit](https://github.com/zhaoguhong/filepace/commit/3c2c4b3304cf1801e8b6599a8938b8b18cc817b0) ran concurrently and passed. All four jobs restored their caches and passed both exporter tests. Both Mac hosts built all three disk images. Update signing was disabled.

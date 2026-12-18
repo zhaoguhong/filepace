@@ -891,6 +891,11 @@ impl Render for Files {
                         ))),
                 )
             });
+        let reminder = self.shared.borrow().update.reminder().map(str::to_owned);
+        let work = work.when_some(
+            reminder.filter(|_| matches!(self.panel, Panel::None)),
+            |el, version| el.child(self.update_banner(version, cx)),
+        );
         let main = row()
             .size_full()
             .when(sidebar && !expanded, |el| {
