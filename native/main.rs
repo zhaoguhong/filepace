@@ -260,6 +260,16 @@ fn main() -> Result<(), String> {
     #[cfg(windows)]
     let _runtime =
         windows_runtime::Apartment::ui().map_err(|e| format!("无法初始化 Windows 运行时。{e}"))?;
+    // Load the system PDF component before GPUI initializes its Direct3D
+    // device. On software-rendered Windows desktops the reverse order can
+    // leave the PDF renderer using a WARP timer during process teardown.
+    // No document is opened. The desktop still works without PDF support.
+    #[cfg(windows)]
+    let _pdf_factory = windows::core::factory::<
+        windows::Data::Pdf::PdfDocument,
+        windows::Data::Pdf::IPdfDocumentStatics,
+    >()
+    .ok();
     let app = Rc::new(RefCell::new(Desktop::load(dir)?));
     gpui::application()
         .with_assets(gpui::assets::AllAssets)
