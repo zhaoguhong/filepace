@@ -203,7 +203,13 @@ Right-click the drive and choose 智能诊断. For the current folder, use 目�
 
 ### Choose what to send
 
-Use 附上列表 or 附上所选 to attach up to the first 20 items. Selecting files alone keeps them local. Click the eye icon below the input to review 发送范围. Remove individual references with ×. If the list or selection changes, refresh or remove the attachment. Use `@` to reference individual items. Lists show names, types and file sizes. Choose optional details under 发送范围.
+Click the eye icon below the input to review 发送范围. Selecting files alone keeps their names local.
+
+- **Counts, types and sizes.** Choose 列表概况 for the visible list or 选区概况 for the selection. For example, select files and ask “How much space do these files take up?” Press Enter to review the summary, then 确认发送 to send it. The overview includes all displayed or selected rows, even beyond the first 20. Search and filters limit the rows included. It omits names, paths, search terms and file contents and does not scan inside folders.
+- **Grouping and renaming.** Use 附上列表 or 附上所选 to replace the overview with names, types and sizes for up to the first 20 items. Use 附上所选 for a rename preview. Use `@` for individual references and × to remove one.
+- **No new attachment.** Choose 移除附件. Select 不附带 under 历史 to exclude earlier attachments and messages too. Refresh or remove an outdated attachment if the location, list or selection changes.
+
+For additional details under 发送范围, remove the overview or switch to an item list first.
 
 - 修改时间 adds modification times. 磁盘空间 adds total and available space on the volume. For individual references, Filepace uses the first item's parent folder.
 - 仅统计一层 counts direct files and subfolders in each listed folder and sums just the direct files. 递归统计 includes all levels. Both add totals without child names.
@@ -228,9 +234,15 @@ Press Enter to send or review the draft and Shift+Enter for a new line. You can 
 - Select 2–10,000 items in one folder and choose 批量改名与预览 to edit the rename rule locally, or 让助手设计改名规则 to draft a question. The assistant receives names and attributes for up to the first 20 items. Filepace previews numbering, find-and-replace or prefix and suffix rules locally for the entire selection. Keep the selection and order unchanged, then review and confirm the rename.
 - 整理文件分组 includes modification dates when available and groups only the items shared. With a selection attached, select a group or choose 移到… to pick a destination and confirm the move. Directory analysis, duplicate results, folder comparisons and ZIP previews can also prepare a summary and question for review before sending.
 
-New chats start without file information. File references and lists omit file contents and full paths. Filepace keeps drafts and conversations separate by connection in each window, with up to 30 turns per chat, and leaves them out of the saved profile. Follow-ups include completed questions and attachments from the last three turns and the first 3,000 characters of each answer by default. Turn off history under 发送范围.
+打包为 ZIP… checks the selection again at confirmation.
 
-Filepace prompts for review before sending history from another folder or pane. 打包为 ZIP… checks the selection again at confirmation.
+### Continue across folders
+
+Switching folders, tabs or panes keeps the conversation open. For example, ask “What types of files are in this folder?” in the right pane and send its list overview. Switch to the left pane and ask “What about here?” Review the new overview and the history from the right pane. An intervening request like “Use four columns” can carry over to the new list. If you had shared only a selection, select items in the new location first. Folder labels and path tooltips next to earlier questions stay local. Filepace identifies the locations of past questions relative to this one using labels such as 本轮目录 and 其他目录 1. The numbering applies only to the current request.
+
+Under 发送范围, 最近 3 轮 includes the three most recent completed external exchanges, including questions, shared attachments and the first 3,000 characters of each answer. Local queries, errors and stopped replies do not count. Choose 仅当前位置 to keep only exchanges from the same folder and pane within those three, or 不附带 to turn off history. Each conversation keeps its own setting.
+
+New chats start without file information. Filepace keeps drafts and conversations separate by connection in each window, with up to 30 turns per chat. Closing the window discards them. File references and lists omit file contents and full paths.
 
 Filepace starts assistants in a temporary directory and declines protocol requests for file operations or terminal access. External tools may send data to their services, retain logs and use account quota. ACP assistants retain their own OS permissions. Choose tools you trust.
 

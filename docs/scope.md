@@ -1,5 +1,17 @@
 # Native desktop verification
 
+## Filepace 0.26.0 · Cross-folder follow-ups · 2026-12-19
+
+Used the local Codex CLI through Filepace’s native read-only adapter with two temporary folders that shared the same final name. Asked for the largest category by size, count, total and percentage, navigated in the same pane, then sent only “这边呢”. The answer changed from two images (6.0 MB, 85.7%) to three archives (12.0 MB, 80.0%). Inserting a request for four pipe-separated columns initially left the new request without statistics. After the fix, both sequences passed. The second kept all four columns. The requests contained synthetic summaries without sample names or paths.
+
+## File assistant context · local macOS build · 2026-12-19
+
+On Apple Silicon, 300 locked workspace tests passed and 8 were skipped. Formatting, Clippy with the graphical harness, the locked release build and the full desktop run passed. The desktop run produced 161 captures. The Windows GNU target passed a cross-platform Cargo check. This build was not run on Windows.
+
+- **Overview and history.** Checked the summary of a filtered list, a recursive search result and selections of 21 and 71 items. Changing the final selected item blocked submission even when the count stayed the same. The desktop harness switched between aggregate counts and file names, removed the attachment and continued in a second pane. A 780 × 500 window showed the new question, summary and warning about earlier messages from another location.
+- **Packaged app.** Used a temporary profile with a local ACP fixture. Inspected three outgoing requests. The first contained a left-pane summary. The second contained the right-pane summary and the left-pane exchange with a relative location label. Limiting history to the current location kept only the right-pane exchange on the third request. All three omitted sample names, paths and file contents. Verified that the four sample files were unchanged, the three working directories were distinct and removed, and no chat text was stored in the temporary profile. A separate cancellation test also verified cleanup. The ACP fixture ran offline.
+- **Local installation.** Verified the disk image and ad hoc signature, extracted and compared the rollback archive, then swapped the staged app into place after normal exit and release of the profile lock. The installed executable matched the packaged build. The new process acquired the original profile lock, restored six tabs and left the profile saved at quit byte-for-byte unchanged at startup.
+
 ## Filepace 0.25.1 · Windows update confirmation · 2026-12-18
 
 [Release verification](https://github.com/zhaoguhong/filepace/actions/runs/50246500915) and [main checks](https://github.com/zhaoguhong/filepace/actions/runs/50246498770) passed for [the tagged source](https://github.com/zhaoguhong/filepace/commit/6cc000fad25904911bce4d089ca17d089cfff635). The workspace passed 266 tests on Windows x64 with 7 skipped and 295 on Apple Silicon with 8 skipped. Both platforms passed both exporter tests. The locked release build, Mac graphical suite and Clippy checks for Mac and Windows passed.

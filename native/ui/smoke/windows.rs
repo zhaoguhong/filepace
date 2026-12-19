@@ -75,9 +75,33 @@ pub(super) async fn check(
             assert_eq!(other.read(cx).browser.panes[0].tabs.len(), 2);
             draw(w, cx);
             w.click("chat-pin", cx);
+            other.update(cx, |v, cx| {
+                v.demo_connect_fixture();
+                v.chat.draft("这个文件夹有哪些类型的文件？", w, cx);
+            });
+            draw(w, cx);
+            w.click("send-chat", cx);
+            other.read(cx).demo_overview(false, false);
+            draw(w, cx);
+            w.click("scope-send", cx);
+            other.update(cx, |v, _| {
+                v.chat.poll();
+            });
             draw(w, cx);
             w.click("chat-pane", cx);
             assert_eq!(other.read(cx).browser.active_pane, 0);
+            other.update(cx, |v, cx| v.chat.draft("和刚才的有什么区别？", w, cx));
+            draw(w, cx);
+            w.click("send-chat", cx);
+            other.read(cx).demo_cross_folder(true);
+            capture("assistant-cross-folder.png", w, cx);
+            w.click("here-history", cx);
+            other.read(cx).demo_cross_folder(false);
+            draw(w, cx);
+            w.click("recent-history", cx);
+            other.read(cx).demo_cross_folder(true);
+            key("escape", w, cx);
+            other.update(cx, |v, cx| v.demo_reset(w, cx));
             draw(w, cx);
             w.click("idea-largest", cx);
         })

@@ -69,7 +69,7 @@ fn is_link(meta: &fs::Metadata) -> bool {
     meta.is_symlink()
 }
 
-fn category(path: &Path) -> &'static str {
+pub(crate) fn category(path: &Path) -> &'static str {
     use crate::file_kind::Kind::*;
     match crate::file_kind::Kind::for_path(path, false) {
         Picture | Design => "图片",

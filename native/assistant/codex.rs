@@ -159,6 +159,8 @@ mod tests {
         let mut send = |v: Value| model.receive(&v, tmp.path(), Some("question"));
         let init = send(json!({"id":1,"result":{}})).unwrap().reply.unwrap();
         assert_eq!(init["params"]["sandbox"], "read-only");
+        assert_eq!(init["params"]["ephemeral"], true);
+        assert_eq!(init["params"]["cwd"], json!(tmp.path()));
         assert!(send(json!({"id":2,"result":{"sandbox":{"type":"workspaceWrite"}}})).is_err());
         assert!(
             send(json!({"id":2,"result":{"sandbox":{"type":"readOnly","networkAccess":true}}}))

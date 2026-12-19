@@ -18,7 +18,7 @@ struct Conversation {
     mention: Option<String>,
     turns: Vec<Turn>,
     attachment: Option<Attachment>,
-    history: bool,
+    history: HistoryScope,
     scroll: ScrollHandle,
 }
 
@@ -54,7 +54,7 @@ impl Chat {
             mention: None,
             turns: vec![],
             attachment: None,
-            history: true,
+            history: HistoryScope::default(),
             scroll: ScrollHandle::new(),
         });
         self.choosing = false;
@@ -68,7 +68,7 @@ impl Chat {
             mention: std::mem::replace(&mut self.mention, next.mention),
             turns: std::mem::replace(&mut self.turns, next.turns),
             attachment: std::mem::replace(&mut self.attachment, next.attachment),
-            history: std::mem::replace(&mut self.include_history, next.history),
+            history: std::mem::replace(&mut self.history, next.history),
             scroll: std::mem::replace(&mut self.scroll, next.scroll),
         };
         self.focus(w, cx);
@@ -288,6 +288,11 @@ impl Files {
 
 #[cfg(feature = "ui-smoke")]
 impl Files {
+    pub(in crate::ui) fn demo_connect_fixture(&mut self) {
+        self.chat.scan_id += 1;
+        self.chat.finish_scan(vec![assistant::fixture()]);
+    }
+
     pub(in crate::ui) fn demo_connections(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let c = &mut self.chat;
         c.scan_id += 1;

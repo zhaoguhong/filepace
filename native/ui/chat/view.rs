@@ -221,6 +221,29 @@ impl Files {
                     .py_2()
                     .rounded_lg()
                     .bg(p.selected)
+                    .when(t.local.is_none() && t.directory != self.chat_root(), |el| {
+                        let path = t.directory.display().to_string();
+                        el.child(
+                            row()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(icon("folder", 13., p.muted))
+                                .child(
+                                    div()
+                                        .id(("question-folder", i))
+                                        .flex_1()
+                                        .truncate()
+                                        .child(name(&t.directory))
+                                        .tooltip(move |w, cx| {
+                                            gpui::component::tooltip::Tooltip::new(format!(
+                                                "提问时的目录（仅本机）\n{path}"
+                                            ))
+                                            .build(w, cx)
+                                        }),
+                                ),
+                        )
+                    })
                     .when_some(t.context.as_ref(), |el, a| {
                         el.child(div().text_xs().text_color(p.accent).child(a.label.clone()))
                     })
@@ -424,6 +447,8 @@ impl Files {
                 } else {
                     "列表已变，请更新或移除".to_string()
                 }
+            } else if a.overview.is_some() {
+                a.label.clone()
             } else if a.total > a.items.len() {
                 format!("已附前 {} 项 · 共 {} 项", a.items.len(), a.total)
             } else if !a.items.is_empty() {
@@ -458,15 +483,25 @@ impl Files {
                                 .when(changed, |el| el.text_color(p.danger))
                                 .child(label),
                         )
-                        .when(a.directory.is_some() && !a.items.is_empty(), |el| {
-                            el.child(
-                                glyph("update-context", "refresh-cw", "更新为当前选区或列表", p)
-                                    .on_click(cx.listener(move |this, _, w, cx| {
-                                        this.attach_chat(selected, w, cx)
-                                    }))
+                        .when(
+                            a.directory.is_some() && (!a.items.is_empty() || a.overview.is_some()),
+                            |el| {
+                                el.child(
+                                    glyph(
+                                        "update-context",
+                                        "refresh-cw",
+                                        "更新为当前选区或列表",
+                                        p,
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| {
+                                            this.refresh_attachment(w, cx)
+                                        }),
+                                    )
                                     .test_support(),
-                            )
-                        })
+                                )
+                            },
+                        )
                         .child(
                             glyph("remove-context", "x", "移除附件", p)
                                 .on_click(cx.listener(|this, _, w, cx| {
@@ -567,7 +602,10 @@ impl Files {
     pub(in crate::ui) fn chat_panel(&self, width: f32, floating: bool, cx: &Context<Self>) -> Div {
         let p = colors(cx);
         let chat = &self.chat;
-        let local = chat.local_task(&chat.input.read(cx).value()).is_some();
+        let question = chat.input.read(cx).value();
+        let local = chat.local_task(&question).is_some();
+        let prior = self.prior_turns(false);
+        let suggested = self.suggest_overview(&question, &prior);
         let action = if chat.busy() {
             button("stop-chat", "square", "停止", p)
                 .text_color(p.danger)
@@ -588,7 +626,8 @@ impl Files {
                 .test_support()
         } else if let Some(a) = chat.attachment.as_ref().filter(|a| a.stale(&self.browser)) {
             let selected = a.selected;
-            let update = !a.items.is_empty()
+            let overview = a.overview.is_some();
+            let update = (overview || !a.items.is_empty())
                 && !self.detached()
                 && (!selected
                     || !self
@@ -610,7 +649,7 @@ impl Files {
             .text_color(p.accent)
             .on_click(cx.listener(move |this, _, w, cx| {
                 if update {
-                    this.attach_chat(selected, w, cx)
+                    this.refresh_attachment(w, cx)
                 } else {
                     this.chat.attachment = None;
                     this.chat.notice = None;
@@ -629,8 +668,9 @@ impl Files {
                 .attachment
                 .as_ref()
                 .is_some_and(Attachment::needs_review)
-                || self.review_history()
-                || chat.suggest_space(&chat.input.read(cx).value());
+                || prior.iter().any(Prior::elsewhere)
+                || suggested.is_some()
+                || chat.suggest_space(&question);
             button(
                 "send-chat",
                 if review { "eye" } else { "arrow-up" },
@@ -678,8 +718,12 @@ impl Files {
                                     "eye",
                                     &if local {
                                         "改用助手…".into()
+                                    } else if let Some(scope) =
+                                        suggested.filter(|_| !prior.iter().any(Prior::elsewhere))
+                                    {
+                                        format!("建议附上{}", scope.label())
                                     } else {
-                                        self.disclosure()
+                                        self.disclosure(&prior)
                                     },
                                     p,
                                 )
@@ -692,9 +736,7 @@ impl Files {
                                     )
                                     .build(w, cx)
                                 })
-                                .on_click(
-                                    cx.listener(|this, _, w, cx| this.show_scope(false, w, cx)),
-                                )
+                                .on_click(cx.listener(|this, _, w, cx| this.preview_context(w, cx)))
                                 .test_support(),
                             )
                             .when(external && !local, |el| {

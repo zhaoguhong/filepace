@@ -797,7 +797,7 @@ mod tests {
             answer: "private".into(),
             ..Default::default()
         };
-        assert!(history(&[local], true).is_empty());
+        assert!(Prior::collect(&[local], HistoryScope::Recent, Path::new(""), 0).is_empty());
         let turn = Turn {
             directory: "/private".into(),
             context: Some(Attachment::capacity((500, 100))),

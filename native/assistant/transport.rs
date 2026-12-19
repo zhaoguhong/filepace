@@ -360,6 +360,7 @@ esac
         let tmp = tempfile::tempdir().unwrap();
         let executable = tmp.path().join("fixture");
         std::fs::write(&executable,r#"#!/bin/sh
+pwd -P >> "$(dirname "$0")/working-directories"
 read -r first
 printf '%s\n' '{"id":1,"result":{}}'
 read -r ack
@@ -398,6 +399,19 @@ printf '%s\n' '{"method":"turn/completed","params":{"threadId":"local","turn":{"
             })
             .is_err()
         );
+        let log = std::fs::read_to_string(tmp.path().join("working-directories")).unwrap();
+        let dirs = log.lines().map(Path::new).collect::<Vec<_>>();
+        assert_eq!(dirs.len(), 2);
+        assert_ne!(dirs[0], dirs[1]);
+        for dir in dirs {
+            assert!(
+                dir.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("filepace-chat-")
+            );
+            assert!(!dir.exists(), "temporary directory remained after the turn");
+        }
     }
     #[cfg(unix)]
     #[test]

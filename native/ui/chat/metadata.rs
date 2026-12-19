@@ -216,10 +216,9 @@ pub(super) fn asks_about_space(question: &str) -> bool {
 impl Chat {
     pub(super) fn suggest_space(&self, question: &str) -> bool {
         // Reports and individual references may belong to another volume.
-        self.attachment
-            .as_ref()
-            .is_none_or(|a| a.directory.is_some() && !a.included(Extra::Disk))
-            && asks_about_space(question)
+        self.attachment.as_ref().is_none_or(|a| {
+            a.directory.is_some() && a.overview.is_none() && !a.included(Extra::Disk)
+        }) && asks_about_space(question)
     }
 }
 
@@ -242,6 +241,10 @@ impl Attachment {
         let tab = b.tab(b.active_pane);
         if self.side != b.active_pane || *dir != tab.path || tab.unavailable {
             return true;
+        }
+        if let Some(overview) = &self.overview {
+            // Keep rendering bounded even if Select All covered 100,000 rows.
+            return overview.stale(b, self.selected, 64);
         }
         if self.items.is_empty() {
             return false;
@@ -320,8 +323,10 @@ impl Attachment {
 
     pub(super) fn summary(&self) -> impl Iterator<Item = &String> {
         let d = &self.details;
-        d.disk
+        self.overview
             .iter()
+            .flat_map(|o| &o.lines)
+            .chain(&d.disk)
             .chain(&d.analysis)
             .chain(d.folders.iter().filter(|_| d.show_folders))
     }
@@ -719,7 +724,10 @@ mod tests {
         ] {
             assert!(!plain.contains(secret));
         }
-        assert_eq!(history(&[turn], true)[0]["user"], sent);
+        assert_eq!(
+            Prior::collect(&[turn], HistoryScope::Recent, Path::new(""), 0)[0].request()["user"],
+            sent
+        );
         context.toggle(Extra::Names, &cancel).unwrap();
         assert!(
             context

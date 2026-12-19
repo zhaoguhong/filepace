@@ -32,6 +32,9 @@ impl Attachment {
         if self.side != b.active_pane || dir != &b.tab(self.side).path {
             return false;
         }
+        if let Some(overview) = &self.overview {
+            return !overview.stale(b, self.selected, usize::MAX);
+        }
         // A folder summary doesn't depend on the visible sample or selection.
         if self.items.is_empty() {
             return !b.tab(self.side).unavailable;
@@ -299,10 +302,9 @@ impl Chat {
         w: &mut Window,
         cx: &mut Context<Files>,
     ) {
-        if self.attachment.is_some()
-            || !self.turns.is_empty()
-            || !self.input.read(cx).value().trim().is_empty()
-        {
+        // A follow-up from a report or an action belongs to this conversation.
+        // Only park it if preparing the draft would overwrite unsent work.
+        if self.attachment.is_some() || !self.input.read(cx).value().trim().is_empty() {
             self.conversation(None, w, cx);
         }
         self.attachment = context;

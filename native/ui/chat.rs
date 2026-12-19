@@ -1,9 +1,13 @@
 use super::*;
 mod disclosure;
+mod history;
+use history::{HistoryScope, Prior};
 mod local;
 mod manage;
 mod metadata;
 use metadata::{Details, Source};
+mod overview;
+use overview::Overview;
 mod plans;
 mod reports;
 mod sessions;
@@ -31,6 +35,7 @@ struct Attachment {
     total: usize,
     include_date: bool,
     items: Vec<Source>,
+    overview: Option<Overview>,
     details: Details,
     label: String,
     lines: Vec<String>,
@@ -60,11 +65,6 @@ impl Attachment {
             .take(20)
             .map(|e| Source::entry(e))
             .collect::<Vec<_>>();
-        let source = if selected {
-            "已选项目"
-        } else {
-            "当前列表"
-        };
         let total = if selected {
             tab.selected.len()
         } else {
@@ -73,15 +73,6 @@ impl Attachment {
         let selection = (selected && (2..=10_000).contains(&total) && !tab.select_after_load)
             .then(|| browser.selected_items(side))
             .filter(|paths| paths.len() == total);
-        let pane = if browser.split {
-            if side == 0 {
-                "左栏 · "
-            } else {
-                "右栏 · "
-            }
-        } else {
-            ""
-        };
         let count = if total > items.len() {
             format!("{total} 项 · 发前 {} 项", items.len())
         } else {
@@ -91,7 +82,7 @@ impl Attachment {
             return None;
         }
         let mut data = Self {
-            label: format!("{pane}{source} · {count}"),
+            label: format!("{} · {count}", Self::list_label(browser, selected)),
             selection,
             total,
             items,
@@ -134,18 +125,6 @@ impl Turn {
     }
 }
 
-fn recent(turns: &[Turn], enabled: bool) -> impl Iterator<Item = &Turn> {
-    turns[turns.len().saturating_sub(3)..]
-        .iter()
-        .filter(move |t| enabled && t.local.is_none() && t.error.is_none() && !t.answer.is_empty())
-}
-
-fn history(turns: &[Turn], enabled: bool) -> Vec<Value> {
-    recent(turns, enabled)
-        .map(|turn| json!({"user":turn.request(),"answer":turn.history_excerpt()}))
-        .collect()
-}
-
 pub(super) struct Chat {
     pub(super) visible: bool,
     input: Entity<TextareaState>,
@@ -165,7 +144,7 @@ pub(super) struct Chat {
     respondent: Option<Provider>,
     active: usize,
     choosing: bool,
-    include_history: bool,
+    history: HistoryScope,
     turns: Vec<Turn>,
     running: Option<Running>,
     attachment: Option<Attachment>,
@@ -222,7 +201,7 @@ impl Chat {
             providers: Vec::new(),
             active: 0,
             choosing: false,
-            include_history: true,
+            history: HistoryScope::default(),
             turns: Vec::new(),
             running: None,
             attachment: None,
@@ -293,6 +272,7 @@ impl Chat {
     fn reset(&mut self, w: &mut Window, cx: &mut Context<Files>) {
         self.running = None;
         self.turns.clear();
+        self.history = HistoryScope::default();
         self.show_tools = false;
         self.pinned = None;
         self.attachment = None;
@@ -419,17 +399,28 @@ impl Files {
             self.review_space(retry, w, cx);
             return;
         }
+        let prior = self.prior_turns(retry);
         if !reviewed
-            && (chat
+            && !retry
+            && let Some(scope) = self.suggest_overview(&question, &prior)
+        {
+            self.attach_overview(scope);
+            self.show_scope(false, w, cx);
+            return;
+        }
+        if !reviewed
+            && (self
+                .chat
                 .attachment
                 .as_ref()
                 .is_some_and(Attachment::needs_review)
-                || self.review_history())
+                || prior.iter().any(Prior::elsewhere))
         {
             self.chat.notice = None;
             self.show_scope(retry, w, cx);
             return;
         }
+        let history = prior.iter().map(Prior::request).collect();
         let chat = &mut self.chat;
         chat.notice = None;
         chat.choosing = false;
@@ -455,7 +446,7 @@ impl Files {
         chat.running = Some(assistant::ask_with_instructions(
             provider,
             turn.request(),
-            history(&chat.turns, chat.include_history),
+            history,
             plans::INSTRUCTIONS,
         ));
         if chat.turns.len() >= 30 {
@@ -464,6 +455,22 @@ impl Files {
         chat.turns.push(turn);
         chat.draft("", w, cx);
         chat.scroll.scroll_to_bottom();
+    }
+
+    fn refresh_attachment(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = &self.chat.attachment else {
+            return;
+        };
+        if a.overview.is_some() {
+            self.attach_overview(if a.selected {
+                overview::Scope::Selection
+            } else {
+                overview::Scope::List
+            });
+            self.chat.focus(w, cx);
+        } else {
+            self.attach_chat(a.selected, w, cx);
+        }
     }
 
     fn attach_chat(&mut self, selected: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -510,7 +517,7 @@ impl Files {
                     .is_some_and(|s| s.contains("选区已变化"))
             );
         }
-        assert!(history(&self.chat.turns, true).is_empty());
+        assert!(self.prior_turns(false).is_empty());
         assert!(
             self.chat
                 .turns
@@ -534,7 +541,7 @@ impl Files {
             self.chat.turns[0].local,
             Some(local::ResultCard::Capacity(..))
         ));
-        assert!(history(&self.chat.turns[..1], true).is_empty());
+        assert!(self.prior_turns(true).is_empty());
         let request = self.chat.turns[1].request();
         assert_eq!(request["attachment"], json!([]));
         let summary = request["summary"].as_array().unwrap();
@@ -577,7 +584,7 @@ impl Files {
         assert!(!answer.is_empty());
         self.retry_chat(w, cx);
         assert!(matches!(self.panel, Panel::ChatScope { retry: true }));
-        assert!(self.outgoing_turns().is_empty());
+        assert!(self.prior_turns(true).is_empty());
         self.cancel_overlay(w, cx);
         assert_eq!(self.chat.turns[0].answer, answer);
         assert!(!self.chat.busy());
@@ -633,23 +640,5 @@ mod tests {
         let attachment = Attachment::report(&report);
         assert!(attachment.lines[1].contains("视频"));
         assert!(!attachment.lines.join("").contains("never-send"));
-    }
-
-    #[test]
-    fn prior_turns_are_bounded_and_failed_requests_do_not_leak() {
-        let turns = (0..5)
-            .map(|i| Turn {
-                question: i.to_string(),
-                context: None,
-                answer: "字".repeat(4000),
-                error: (i == 3).then(|| "已停止".into()),
-                ..Default::default()
-            })
-            .collect::<Vec<_>>();
-        assert!(history(&turns, false).is_empty());
-        let prior = history(&turns, true);
-        assert_eq!(prior.len(), 2);
-        assert_eq!(prior[0]["user"]["question"], "2");
-        assert_eq!(prior[1]["answer"].as_str().unwrap().chars().count(), 3000);
     }
 }
