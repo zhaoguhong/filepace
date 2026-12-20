@@ -103,16 +103,28 @@ fn capture(file: &str, window: &mut Window, cx: &mut App) {
     draw(window, cx);
     #[cfg(target_os = "macos")]
     {
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        use std::io::{BufWriter, Write};
+
         if std::env::var("FILEPACE_SMOKE_CAPTURE").is_ok_and(|filter| !file.contains(&filter)) {
             return;
         }
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/smoke");
+        let root = std::env::var_os("FILEPACE_SMOKE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/smoke"));
         std::fs::create_dir_all(&root).unwrap();
-        window
-            .render_to_image()
-            .expect("render Metal frame")
-            .save(root.join(file))
+        let frame = window.render_to_image().expect("render Metal frame");
+        let mut output = BufWriter::new(std::fs::File::create(root.join(file)).unwrap());
+        // A fixed lossless filter avoids testing alternatives per scanline
+        // on the UI thread in an unoptimized smoke build.
+        frame
+            .write_with_encoder(PngEncoder::new_with_quality(
+                &mut output,
+                CompressionType::Fast,
+                FilterType::Sub,
+            ))
             .unwrap();
+        output.flush().unwrap();
     }
     #[cfg(not(target_os = "macos"))]
     let _ = file;
@@ -123,13 +135,18 @@ mod comparison;
 mod explorer_pages;
 mod failures;
 mod file_ops;
+mod history;
 mod marquee;
 mod navigation;
 mod organize;
+mod panes;
 mod previews;
+mod recovery;
+mod retries;
 mod sidebar_menu;
 mod sidebar_tree;
 mod terminal;
+mod undo;
 mod visuals;
 mod windows;
 mod workspace;
@@ -141,6 +158,13 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         let root = view.read_with(cx, |v, _| v.shared.borrow().dir.clone());
         if let Ok(which) = std::env::var("FILEPACE_SMOKE_ONLY") {
             match which.as_str() {
+                "references" => workspace::references(handle, &view, cx),
+                "retries" => retries::check(&root, handle, &view, cx).await,
+                "undo" => undo::check(&root, handle, &view, cx).await,
+                "recovery" => recovery::check(&root, cx).await,
+                "history" => history::check(&root, handle, &view, cx).await,
+                "failures" => failures::check(&root, handle, &view, cx).await,
+                "panes" => panes::check(&root, handle, &view, cx).await,
                 "explorer" => explorer_pages::check(&root, handle, &view, cx).await,
                 "sidebar-tree" => sidebar_tree::check(&root, handle, &view, cx).await,
                 "pdf" => previews::pdf_pages(handle, &view, 0, cx).await,
@@ -151,17 +175,23 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         }
         terminal::check(handle, &view, cx).await;
         marquee::check(handle, &view, cx);
+        workspace::references(handle, &view, cx);
         workspace::check(handle, &view, cx).await;
         previews::check(handle, &view, cx).await;
         comparison::check(&root, handle, &view, cx).await;
         organize::check(&root, handle, &view, cx).await;
         navigation::check(&root, handle, &view, cx).await;
         failures::check(&root, handle, &view, cx).await;
+        retries::check(&root, handle, &view, cx).await;
+        undo::check(&root, handle, &view, cx).await;
+        recovery::check(&root, cx).await;
+        history::check(&root, handle, &view, cx).await;
         windows::check(&root, handle, &view, cx).await;
         visuals::check(&root, handle, &view, cx).await;
         file_ops::check(&root, handle, &view, cx).await;
         sidebar_tree::check(&root, handle, &view, cx).await;
         explorer_pages::check(&root, handle, &view, cx).await;
+        panes::check(&root, handle, &view, cx).await;
         eprintln!("Filepace UI smoke OK");
         finish(handle, view, cx).await;
     })

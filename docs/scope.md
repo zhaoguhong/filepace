@@ -1,5 +1,128 @@
 # Native desktop verification
 
+## Filepace 0.27.0 · Transfers, split panes and assistant review · 2026-12-20
+
+Tested on Apple Silicon with temporary directories and isolated profiles. The locked workspace passed 370 tests in each of the debug and release profiles with 18 ignored by default. All 14 benchmarks passed separately. The other four checks require assistant integrations, a CLI download or the system iCloud Drive location and stayed disabled. The 131 engine tests also passed five consecutive release runs with eight test threads (655 executions). Both standalone exporter tests passed. The locked release build, formatting, Clippy and the native graphical harness passed. The Windows GNU target passed a workspace check and Clippy including all targets and the graphical harness. No Windows runtime tests were performed for this change.
+
+- **Photo move.** Compared relative paths, SHA-256 hashes, directory entries and link targets. An empty file moved, a conflicting file stayed put, Keep Both added ` (2)`, and a nested directory merged without disturbing an existing file. Swapping the destination directory caused one regular file to fail. A symbolic link was refused. Only the failed regular file offered retry. A new occupant prompted another decision. Undo restored the retry first. An occupied source blocked the earlier undo before any file moved. Removing the obstruction allowed undo and preserved the new occupant in the destination.
+- **Recovery.** Used the staged move path directly, without a second physical volume. Interrupted a write after 1 MiB, truncated a temporary payload, changed an earlier staged child and replaced a staging directory. The source survived each failure. Changing a child after destination commit left both versions and counted no source removals. With a temporary trash substitute, a same-size replacement with the same modification time invalidated the pending decision. Undo of a confirmed replacement moved the incoming file back and left the old target in the substitute. Cancelling at a conflict kept the first move without adding an error. A cancellation after the last commit preserved the completed status.
+- **Task cards.** In the macOS window, paged through six selected files, filtered to one skipped and one failed copy, cancelled retry confirmation with Escape, then verified a second click from a double-click could not submit it. Confirmed a single retry and located the numbered result. Merged a folder with one skipped and one moved photo and located the skipped source. A separate 780 × 500 window showed a simulated drag conflict between two same-named folders and the skipped item. Re-run the focused scenarios with `FILEPACE_SMOKE_ONLY=failures` or `FILEPACE_SMOKE_ONLY=panes` before `cargo run --locked --features ui-smoke`. Set `FILEPACE_SMOKE_DIR` to a fresh temporary directory to keep captures separate.
+- **Panes.** In a native window, searched a subfolder, previewed a result, switched tabs and refreshed the list. The other pane kept its filter, scroll offset and two selections. Copying the result into the other pane preserved the selection and focus. Profile tests reopened legacy single-pane tabs and split sessions.
+- **Window checks.** The final macOS run produced 229 captures, including 43 from 780 × 500 windows. A script checked every PNG chunk checksum, decompressed each frame and checked row sizes and filter codes. Visually reviewed samples of both panes, filtered results, continuation, undo, task cleanup, backup location, content comparison and assistant review. The fixed PNG filter preserved every pixel on seven sampled frames. The harness also checked drag paths against highlighted rows in list and grid views, including toggles and edge scrolling. Its temporary directory was empty after exit.
+- **Assistant.** An offline ACP process captured five requests. Checked the left overview, a right-pane follow-up with a relative origin label, current-location history, cancellation and resend, and a selection overview without history. The captured summaries matched the reviewed text. No sample name, directory path, file body or cancelled reply appeared. The temporary working directories were removed. Tests rejected an outdated overview after layout restoration and a selection with the same count but a different last item among 10,001. The native review dialog hid Send on a same-count swap and allowed refreshing the overview.
+
+### Continuing after cancellation
+
+A five-photo move in the macOS task panel stopped at the second conflict. Both the main window and a 780 × 500 window offered the same three files for continuation. Escape returned to the task list. Confirming in one window disabled confirmation in the other. The new task moved two files and rejected one. Checked paths and file contents after continuation and again after undoing just that task.
+
+| Source | At cancellation | After continuing | After undoing the continuation |
+| --- | --- | --- | --- |
+| 完成.jpg | Moved to the right | Already complete | Stayed on the right |
+| 跳过.jpg | Skipped | Original on the left, old target on the right | Both unchanged |
+| 重名.jpg | Cancelled at conflict | Keep Both added 重名 (2).jpg on the right | Original back on the left, old target intact |
+| 变更.jpg | Unstarted | Saved the original as 保存原件 and substituted a new source during review. Transfer refused | Both versions on the left |
+| 空.jpg | Unstarted | Moved to the right, zero bytes | Back on the left, zero bytes |
+
+- Two concurrent submissions of the same review produced one task. Substituting a directory while that job waited in the queue prevented all writes. In a copy test a new file with identical bytes failed the identity check. A folder, link and skipped item were excluded. In a separate move, two undo operations restored the later batch first and the original move second.
+- After cancelling the second group of a 32-file copy on macOS, the review contained exactly the last 16 files. A new task delivered those 16. Compared all 32 source and destination contents. Cancellation during the initial size calculation kept both checked files available. A cancellation after the last commit left no pending review.
+
+### Undo and follow-up results
+
+- The original task linked to the numbered file after a second move. The main window selected 重名 (2).jpg in a new tab. Two windows reviewed the two committed moves and one confirmed. The second window could no longer submit its review. Both files returned. The original task offered the source again. An interrupted retry followed by a third task still resolved the original row to its final numbered target.
+- In the native `FILEPACE_SMOKE_ONLY=undo` scenario a seven-file review showed five rows and then two in reverse order. Adding a new occupant after review stopped undo before the first file moved. 定位同名项目 selected the occupant in another tab. After renaming the occupant, a fresh review restored all seven source contents and retained the occupant.
+- Moving the original folder aside and creating another at its path prevented undo of both selected files. Restoring the original folder allowed both moves back. Undo of a later merge also recreated an album needed by an earlier move. Only the album with the matching pre-merge identity qualified.
+
+### Task history
+
+- On macOS, the `FILEPACE_SMOKE_ONLY=history` scenario kept an early cancelled two-photo copy visible among 99 later successful copies. Paged through the history and opened 待核对. Esc cancelled cleanup. Clearing the 99 successes kept both pending photos accessible. Clearing the last record left both originals and the 99 source and destination pairs intact. Engine tests filled all 100 slots, submitted a continuation, preserved linked results and excluded newly completed tasks from a previous cleanup review.
+- With `FILEPACE_SMOKE_BENCH_HISTORY=1` and the same fixture, opening the task panel through the first rendered frame took a median 30.32 ms across 11 opens before paging. Rendering eight finished tasks per page took 8.19 ms and 8.40 ms on repeat. Excludes fixture setup and image capture. The first open took 41.49 ms before paging and 23.13 ms after.
+- The release `benchmark_task_polling` compared 51 alternating reads of 100 tasks each reporting 100 errors, after five warmups. Median time including release of the returned data fell from 754 µs to 46 µs when progress updates requested just the first error per task. With 117 errors, the panel summary kept the total and the first message. The full API returned 100 and the next page returned the last 17.
+
+### After an interruption
+
+- During a staged move, edited the new destination file after publication and restored its size and modification time. Repeated with a file inside a transferred directory. The source survived, the edited destination stayed intact and the temporary trash substitute contained the old target. Swapping the private backup directory or substituting the backup prevented handoff. Cleanup removed only the original empty directory.
+- Loaded a separate temporary desktop in the native `FILEPACE_SMOKE_ONLY=recovery` scenario. A five-photo copy record, one interrupted replacement and an unreadable record opened File Tasks at startup. The 780 × 500 window showed three pairs on the first page and two on the second. Arrow keys and rapid End, Home, Right input returned the expected page. Arrow keys left removal confirmation in place. After a zero-byte file appeared, 重新检查 enabled 定位, which selected it in a new tab. Esc cancelled removal. Opening the hidden staging folder in a new tab preserved both the selection on return and the hidden-file preference. Confirming removal later removed only the five-photo record. Located the old target backup from the remaining move record and verified the original five photos, destination files, staged payload, new target, backup, move journal and unreadable record.
+- Engine tests checked a seven-photo journal, rename pairs, a symbolic link on macOS, an old target backup, cancelled inspection, and a journal replaced between checks. A truncated record, mismatched ID and path with a parent traversal could be hidden but never removed through acknowledgment. They reappeared after restart.
+- A 64-pair move journal showed 16 source-only, 16 target-only, 16 present at both paths and 16 absent at both. Adding an empty file moved one row between groups on rescan. A symbolic link appeared under 需核实. A changed journal and a cancelled scan returned no results. In the macOS window, refreshed a group from two rows to one. In 两处都有, the third row opened the fourth original pair, and removal was unavailable while filtered.
+- In the same window, compared one equal pair, one different pair of the same length, and a pair of different lengths. Escape cancelled a comparison. Substituting a file before comparison prompted a new check. Engine tests also covered two empty files, a difference in the last byte beyond two 64 KiB chunks, a same-size replacement with identical bytes and a request after the journal had been acknowledged. Only an explicit comparison read payload bytes.
+
+### Task filename filter
+
+On Apple Silicon, `benchmark_result_filter` scanned the same 100,000 synthetic photo records with 10,000 numbered destinations. The median total of eight queries over 15 release runs fell from 93.26 ms to 12.21 ms including the initial index build. The first query took 9.44 ms before and 9.03 ms after. The open field used 2,800,000 bytes of index capacity. Long names past the capacity still matched. Compared results with a full scan across Unicode names and chunk boundaries.
+
+With `FILEPACE_SMOKE_BENCH_FILTER=1 FILEPACE_SMOKE_ONLY=retries`, the nine-row native fixture measured from changing the field to drawing a frame with the matching count. The median of eleven edits fell from 87.41 ms to 10.78 ms after removing the 75 ms delay for short lists. Polling interval was 2 ms. These debug measurements include dispatch and drawing.
+
+### Reviewing and retrying a batch
+
+Run the two-window cases with `FILEPACE_SMOKE_ONLY=retries cargo run --locked --features ui-smoke` and a temporary `FILEPACE_SMOKE_DIR`. The engine suite also passed a set of 29 release tests for cancellation, pauses, queued jobs, retries and staging at each of 1, 2, 4, 8 and 16 test threads.
+
+- After cancelling a seven-photo copy, unchecked all rows, selected photos two and seven on separate pages, and confirmed. Only those two were copied. The original task retained five entries in order. All seven sources and the old destination stayed unchanged. Tested arrow keys and ⌘A with and without Shift in the 780 × 500 window.
+- In a move of eight photos, one completed, one was skipped, three failed before commit, one was cancelled at a conflict and two were unstarted. Filtering the seven unfinished rows by 蓝 matched five. The two failed matches and the two unstarted matches had separate reviews. Submitting the failed pair invalidated the other window’s old review while keeping the filter and the second pair available. Confirmed both groups and compared all contents. The skipped photo and two nonmatching unfinished photos stayed put.
+- Moved the recovery journal aside while a transfer was active. Replacing either the journal file or its containing directory prevented updates and cleanup of the new occupant. A separate initial write refused an occupied journal path. Both the original bytes and the new file survived.
+- In a nine-file move, source seven was missing. The engine left all nine unstarted. In the native task panel, 未完成 opened page two and identified the missing source. Filtering by filename found it again. Paging through nine matches, changing the query, clearing it with Escape and clearing history from the shared engine removed stale matches. In an open six-file list, ⌘F focused the filter and selected the old query. Replacing it with 海岛.JPG found just 海岛.jpg. The shortcut left batch confirmation alone. The report also matched numbered Keep Both names, including a failed attempt with no destination to locate. Grouping three files in a new folder identified a missing second file or a queued replacement and left the folder uncreated.
+- Two windows reviewed six failed moves. The 780 × 500 window showed five items on page one. Searching for one file in the other window and retrying it invalidated the six-file confirmation. The remaining five produced four moves and one changed source. In a separate copy and move test, the original job completed one, skipped one and failed four. Of the four reviewed retries, two used fresh Keep Both names and one transferred an empty file. A replaced source stayed untouched. Undo reversed only the three retried moves. Cancelling a queued retry kept all reviewed paths marked unstarted.
+- Merging an empty folder alongside a skipped photo recorded one move and one skip. Undo restored the empty source folder and left the existing target contents in place. A swapped destination prevented the empty source from being removed. A modified staged child blocked publication of a folder on copy and staged move. During a grouped copy, changing a staged file to different bytes of the same length before its group flushed blocked that file and allowed an unaffected file through.
+- Locating a copied result opened another tab in the destination pane. Returning restored both selected rows and the scroll offset. The recursive search in the source pane kept its original result. A generated set of 1,000 anchor, previous lead and new lead combinations checked range selection against full slices. Additional checks covered toggling, sorting, renaming, exchanging names and replacing an entry.
+
+### Same-volume photo batches
+
+On Apple Silicon in release mode, moved synthetic JPEG-named files between two temporary directories on the same volume. Each timing is the median of three submissions through the engine becoming idle, including the 1 ms polling interval. Setup, byte checks and undo were outside the timer. The timed inputs have short text payloads, so these results measure file operations and recovery records. They do not measure image throughput. Checked every path and payload after each run and again after undo.
+
+| Input | Earlier median | New median | Repeat |
+| --- | ---: | ---: | ---: |
+| Move 16 files | 387 ms | 30 ms | 26 ms |
+| Move 64 files | 1.55 s | 36 ms | 32 ms |
+| Move 260 files | 6.34 s | 143 ms | 142 ms |
+| Move 260 files, five conflicts | 6.55 s | 289 ms | 302 ms |
+| Copy 260 files, five conflicts | 12.40 s | 931 ms | 982 ms |
+
+- For the first three rows the earlier implementation persisted one intent per move. In the mixed rows, one collision formerly prevented grouping the whole block. Placed old targets at zero-based positions 8, 72, 136, 200 and 258. Chose Keep Both for all five on the first prompt. Verified every old target, the numbered files, all 260 originals after copy, and empty recovery directories after completion. Reproduce with `benchmark_photo_moves` and `benchmark_mixed_photo_copies` in the release operations tests, passing `--ignored --nocapture --test-threads=1`.
+- On macOS the engine now records runs of up to 64 eligible same-volume regular files from one folder before renaming anything. It still checks each source and uses exclusive rename. Stopped after two of five renames and reopened the journal. The review showed two targets and three originals. Replacing the journal after the first rename blocked subsequent moves and preserved the first undo step. A replacement copy journal blocked prepared data from being published.
+- Injected a new same-name target after two moves, kept both, then cancelled after four. Four moves had undo steps, including the numbered file. Eight files remained in place. Swapping the destination directory at the end of a 64-file run left 64 committed moves with undo steps and a recovery notice, two unstarted photos and an empty replacement directory. A swap while choosing a conflict reported exactly four failures for four rejected files.
+- With 100,000 synthetic entries and only three left for later, `benchmark_sparse_review` measured 32,000,000 bytes before and 960 after for the retained source and target array alone. This excludes path buffers, row indices, task reports and application memory. On a 260-file move, selected 256 remaining photos after cancellation, filtered to one of the last three and checked all original row links. Two unchecked photos remained at the source. A full queue rejecting a 4,095-file selection restored all 4,096 original entries.
+
+### Small-file copy measurements
+
+Apple Silicon release runs with temporary files, a recovery journal and a byte comparison at every source and destination. Only macOS small copies use grouped flushes. Every file is synced before publication. Cancelling while writing file 17 of 32 left 16 committed files, all 32 originals and no pending recovery record. Pausing during size calculation let a second task complete. After resuming, a replaced source failed the transfer check and the task cleared its total.
+
+| Copy input | 4 simultaneous flushes | 16 simultaneous flushes |
+| --- | ---: | ---: |
+| 60 selected files | 226 ms | 145 ms |
+| One folder with 60 files | 245 ms | 152 ms |
+| 500 selected files | 1.89 s | 1.22 s |
+| One folder with 500 files | 1.72 s | 0.97 s |
+| 1,000 selected files | 3.84 s | 2.50 s |
+| One folder with 1,000 files | 3.47 s | 1.94 s |
+
+Medians of nine copies for 60 files and three for each larger size. Run `cargo test --release --locked -p filepace-engine --test operations benchmark_small_copies -- --ignored --nocapture --test-threads=1` three times. In a separate seven-pass measurement, adding up 10,000 individual file sizes from the prepared selection took 0.38 ms at the median, down from 200.08 ms with fresh metadata reads. This excludes preparation and copying. Run the engine library test `benchmark_copy_totals` with the same release and test flags.
+
+### Directory measurements
+
+Three-pass medians in the release browser model on the same 100,000 empty files. Polling was at 5 ms intervals. Times exclude setup, drawing and physical input. The first nonempty batch is a data-readiness measurement. The search used Full Scan in one pane while the other held all 100,000 selected rows. Cancelling returned to the already shared directory. Reproduce with `cargo test -p filepace --locked --release benchmark_directory -- --ignored --nocapture --test-threads=1`.
+
+| Operation | Before | After | Separate rerun |
+| --- | ---: | ---: | ---: |
+| First nonempty batch | 7.56 ms | 7.56 ms | 5.30 ms |
+| Four rapid round trips to an empty directory | 3.79 ms | 3.38 ms | 3.60 ms |
+| Search to first result | 84.08 ms | 1.32 ms | 3.31 ms |
+| Cancel to shared list | 79.82 ms | 0.90 ms | 1.04 ms |
+
+With 100,000 files selected in the source pane and a single file in the destination, refreshing both panes took 365.72 ms at the median. Refreshing the destination alone took 7.54 ms. A separate rerun measured 311.47 ms and 5.47 ms respectively. Each run alternated both policies five times on the same directories. The timing ends when both listings are ready. It excludes the file transfer and drawing. Tests covered an alias to the destination, a recursive search above it and a previously visited, inactive directory.
+
+A separate run of all 14 benchmarks measured 7.56 ms to the first batch, 3.16 ms for four round trips, 1.03 ms to the first search result and 0.84 ms to cancel. The same run measured 259.56 ms for a full refresh and 7.53 ms for the destination only. Run `cargo test --workspace --release --locked benchmark_ -- --ignored --nocapture --test-threads=1` to repeat the suite.
+
+In the same scenario, applying a single file rename to the large selection took 1.15 ms at the median, down from 439.78 ms. The seven timings cover synchronous model updates before polling for new rows. Until the new name appeared, the incomplete selection could not be submitted. The final selection contained all 100,000 current paths. A two-pane test also verified that renaming a JPG to TXT removed it from the JPG filter while preserving the selection in the unfiltered pane.
+
+The release test `benchmark_selection_refresh` alternated a single insertion and removal at the midpoint of a sorted list with 100,000 selected entries. Median time across seven in-memory projections fell from 80.64 to 2.02 ms for insertion and from 79.18 to 1.98 ms for removal. Twenty alternating Shift+Arrow steps at the end of the selection fell from 649.80 ms to 4.46 µs for all twenty model changes. These timings exclude disk access, input events and drawing.
+
+The same test collected 100 paths for a drag in display order. With the last 100 entries selected, the median dropped from 8.34 ms to 13.50 µs. With five of every ten entries selected in the last 200, a reverse marquee fell from 7.90 ms to 23.50 µs and individual toggles from 7.68 ms to 23.67 µs. Each case ran seven times. Tests rejected a stale selection with an unchanged count and covered a three-column grid selection whose first and last hits excluded both outermost indices.
+
+In a 99-file selection, changing a middle item outside the displayed sample while keeping the same count and lead invalidated the assistant review. Restoring the original selection passed. With 10,000 files selected in `benchmark_attachment_review`, the median of seven sets of 100 unchanged review checks fell from 103.88 ms to 0.71 µs for a file list and from 506.42 µs to 0.75 µs for an overview. These are checks for the on-screen warning only. Submission still verifies the reviewed contents independently.
+
+In `benchmark_reference_candidates`, seven different `@` queries each matched one mixed-case filename near the end of a 100,000-file list. A new query took 6.21 ms at the median, down from 20.99 ms. Counting matches ten more times for an unchanged query took 0.21 µs in total, down from 213.15 ms. Timings exclude drawing. Tests covered filtering, sorting, changing panes, and rebuilding the suggestions before accepting a reference. In the macOS window, ↑ wrapped from the first match to the sixth, scrolled it into view and Enter added exactly that item to the draft. Esc dismissed a second list and kept the text and input focus. Neither interaction sent a message. The focused scenario uses `FILEPACE_SMOKE_ONLY=references`.
+
+Run each model benchmark with `cargo test --locked --release --bin filepace NAME -- --ignored --nocapture --test-threads=1`, replacing `NAME` with the test name. The destination refresh scenario uses `benchmark_copy_refresh`.
+
 ## Filepace 0.26.0 · Cross-folder follow-ups · 2026-12-19
 
 Used the local Codex CLI through Filepace’s native read-only adapter with two temporary folders that shared the same final name. Asked for the largest category by size, count, total and percentage, navigated in the same pane, then sent only “这边呢”. The answer changed from two images (6.0 MB, 85.7%) to three archives (12.0 MB, 80.0%). Inserting a request for four pipe-separated columns initially left the new request without statistics. After the fix, both sequences passed. The second kept all four columns. The requests contained synthetic summaries without sample names or paths.

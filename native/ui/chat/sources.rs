@@ -14,14 +14,95 @@ pub(super) fn mention_query(text: &str) -> Option<&str> {
     Some(query)
 }
 
-fn reference_candidates<'a>(browser: &'a Browser, query: &str) -> impl Iterator<Item = &'a Entry> {
-    let query = query.to_lowercase();
-    browser
-        .entries(browser.active_pane)
-        .iter()
-        .map(|e| e.as_ref())
-        .filter(move |e| query.is_empty() || e.name.to_lowercase().contains(&query))
-        .take(6)
+// Retain only row numbers with the current draft. A new query gets a fresh
+// list and a different pane, sort, filter or watcher snapshot changes its version.
+#[derive(Clone, Copy)]
+struct Candidates {
+    version: u64,
+    indices: [Option<usize>; 6],
+    cursor: usize,
+}
+
+pub(super) enum ReferenceAction {
+    Previous,
+    Next,
+    Close,
+}
+
+pub(super) struct Mention {
+    query: String,
+    shown: std::cell::Cell<Option<Candidates>>,
+    scroll: ScrollHandle,
+}
+
+impl From<&str> for Mention {
+    fn from(query: &str) -> Self {
+        Self {
+            query: query.to_owned(),
+            shown: Default::default(),
+            scroll: ScrollHandle::new(),
+        }
+    }
+}
+
+impl Mention {
+    pub(super) fn query(&self) -> &str {
+        &self.query
+    }
+
+    fn stale(&self, browser: &Browser) -> bool {
+        self.shown
+            .get()
+            .is_some_and(|c| c.version != browser.row_version(browser.active_pane))
+    }
+
+    pub(super) fn cursor(&self) -> usize {
+        self.shown.get().map_or(0, |c| c.cursor)
+    }
+
+    fn step(&self, down: bool) -> bool {
+        let Some(mut list) = self.shown.get() else {
+            return false;
+        };
+        let count = list.indices.iter().flatten().count();
+        if count == 0 {
+            return false;
+        }
+        list.cursor = (list.cursor + if down { 1 } else { count - 1 }) % count;
+        self.scroll.scroll_to_item(list.cursor);
+        self.shown.set(Some(list));
+        true
+    }
+
+    fn candidates<'a>(&self, browser: &'a Browser) -> impl Iterator<Item = &'a Entry> {
+        let side = browser.active_pane;
+        let version = browser.row_version(side);
+        let entries = browser.entries(side);
+        let shown = self
+            .shown
+            .get()
+            .filter(|c| c.version == version)
+            .unwrap_or_else(|| {
+                let needle = self.query.to_lowercase();
+                let mut matches = entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, row)| row.matches(&needle).then_some(i));
+                let list = Candidates {
+                    version,
+                    indices: std::array::from_fn(|_| matches.next()),
+                    cursor: 0,
+                };
+                self.scroll.scroll_to_item(0);
+                self.shown.set(Some(list));
+                list
+            });
+        shown
+            .indices
+            .into_iter()
+            .flatten()
+            .map(move |i| entries[i].as_ref())
+    }
 }
 
 impl Attachment {
@@ -32,19 +113,20 @@ impl Attachment {
         if self.side != b.active_pane || dir != &b.tab(self.side).path {
             return false;
         }
-        if let Some(overview) = &self.overview {
-            return !overview.stale(b, self.selected, usize::MAX);
+        if let Some(rows) = &self.rows {
+            return !rows.stale(b, self.selected);
         }
         // A folder summary doesn't depend on the visible sample or selection.
         if self.items.is_empty() {
             return !b.tab(self.side).unavailable;
         }
         // A single selection and the current list have no rename snapshot.
-        // Recheck the disclosed sample and count for them too. Only perform
-        // this check on submission, never while rendering the composer.
+        // Recheck the disclosed sample, order and count at submission, even
+        // if the composer previously checked the same view.
         let tab = b.tab(self.side);
         !tab.loading
             && !tab.unavailable
+            && (!self.selected || self.total == tab.selected.len())
             && Self::snapshot(b, self.selected, self.include_date).is_some_and(|now| {
                 now.items == self.items
                     && now.label == self.label
@@ -140,41 +222,75 @@ impl Files {
         self.chat.pinned = pins;
     }
 
-    pub(super) fn references(&self, query: &str, cx: &Context<Self>) -> Div {
+    pub(super) fn reference_action(
+        &mut self,
+        action: ReferenceAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mention) = &self.chat.mention else {
+            return;
+        };
+        if !matches!(self.panel, Panel::None) || !self.chat.has_focus(w, cx) || self.detached() {
+            return;
+        }
+        match action {
+            ReferenceAction::Close => self.chat.mention = None,
+            ReferenceAction::Next | ReferenceAction::Previous => {
+                if mention.stale(&self.browser)
+                    || !mention.step(matches!(action, ReferenceAction::Next))
+                {
+                    return;
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn references(&self, mention: &Mention, cx: &Context<Self>) -> Div {
         let p = colors(cx);
-        let mut list = col().gap_1().bg(p.sidebar).p_2().child(
-            row()
-                .text_xs()
-                .justify_between()
-                .child("引用当前列表 · 仅名称和属性")
-                .child(
-                    glyph("cancel-mention", "x", "关闭引用列表", p).on_click(cx.listener(
-                        |this, _, w, cx| {
-                            this.chat.mention = None;
-                            this.chat.focus(w, cx);
-                        },
-                    )),
-                ),
-        );
+        let header = row()
+            .text_xs()
+            .justify_between()
+            .child("仅引用名称和属性 · ↑↓ 选择")
+            .child(
+                glyph("cancel-mention", "x", "关闭引用列表", p).on_click(cx.listener(
+                    |this, _, w, cx| {
+                        this.chat.mention = None;
+                        this.chat.focus(w, cx);
+                    },
+                )),
+            );
+        let mut list = col()
+            .id("mentions")
+            .gap_1()
+            .max_h(px(124.))
+            .track_scroll(&mention.scroll)
+            .overflow_y_scroll();
         let mut empty = true;
-        for (index, e) in reference_candidates(&self.browser, query).enumerate() {
+        for (index, e) in mention.candidates(&self.browser).enumerate() {
             empty = false;
             let (kind, color) = file_icon(&e.path, e.is_dir, p);
             let path = e.path.clone();
             list = list.child(
                 button(("mention", index), "", "", p)
+                    .test_support()
+                    .aria_selected(index == mention.cursor())
+                    .flex_shrink_0()
                     .justify_start()
                     .child(icon(kind, 16., color))
                     .child(div().truncate().flex_1().child(e.name.clone()))
-                    .when(index == 0, |el| {
+                    .when(index == mention.cursor(), |el| {
                         el.bg(p.selected)
                             .child(icon("corner-down-left", 14., p.muted))
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         let Some(q) = &this.chat.mention else { return };
-                        if reference_candidates(&this.browser, q)
-                            .nth(index)
-                            .is_some_and(|e| e.path == path)
+                        if !q.stale(&this.browser)
+                            && q.candidates(&this.browser)
+                                .nth(index)
+                                .is_some_and(|e| e.path == path)
                         {
                             this.accept_reference(index, w, cx);
                         }
@@ -190,7 +306,7 @@ impl Files {
                     .child("未找到匹配项，可继续输入或关闭列表"),
             );
         }
-        col().child(list.id("mentions").max_h(px(154.)).overflow_y_scroll())
+        col().gap_1().bg(p.sidebar).p_2().child(header).child(list)
     }
 
     pub(super) fn accept_reference(
@@ -206,12 +322,19 @@ impl Files {
             return;
         }
         let Some(q) = &self.chat.mention else { return };
-        let Some(e) = reference_candidates(&self.browser, q).nth(index) else {
+        // Enter may arrive after a filesystem update but before the new
+        // candidates have been drawn. Never substitute an unseen match.
+        if q.stale(&self.browser) {
+            self.chat.notice = Some("列表已更新，请核对后重新选择引用。".into());
+            cx.notify();
+            return;
+        }
+        let Some(e) = q.candidates(&self.browser).nth(index) else {
             return;
         };
         let line = Source::entry(e);
         let text = self.chat.input.read(cx).value();
-        let prefix = if mention_query(&text) == Some(q) {
+        let prefix = if mention_query(&text) == Some(q.query()) {
             text.rsplit_once('@').unwrap().0
         } else {
             text.as_ref()
@@ -219,6 +342,19 @@ impl Files {
         if self.add_references(vec![line], 1, w, cx) {
             self.chat.draft(prefix, w, cx);
         }
+    }
+
+    #[cfg(feature = "ui-smoke")]
+    pub(in crate::ui) fn check_reference(&self, text: &str, row: Option<usize>, cx: &App) {
+        assert_eq!(self.chat.input.read(cx).value().trim(), text);
+        assert!(self.chat.turns.is_empty() && !self.chat.busy());
+        assert!(self.chat.mention.is_none());
+        let expected =
+            row.map(|i| Source::entry(&self.browser.entries(self.browser.active_pane)[i]));
+        assert!(
+            self.chat.attachment.as_ref().map(|a| a.items.as_slice())
+                == expected.as_ref().map(std::slice::from_ref)
+        );
     }
 
     fn add_references(
@@ -318,6 +454,99 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+
+    fn loaded(b: &mut Browser) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while b.tab(b.active_pane).loading {
+            b.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn reference_rows_follow_filters_order_and_the_current_pane() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 1..=8 {
+            fs::write(dir.path().join(format!("旅行-Photo-{i}.JPG")), []).unwrap();
+        }
+        fs::write(dir.path().join("笔记.txt"), []).unwrap();
+        let mut b = Browser::new(dir.path().into());
+        loaded(&mut b);
+        b.toggle_split();
+        let mention = Mention::from("旅行-pHoTO");
+        let names = |b: &Browser| {
+            mention
+                .candidates(b)
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let shown = names(&b);
+        assert_eq!(shown.len(), 6);
+        assert_eq!(shown[0], "旅行-Photo-1.JPG");
+        assert_eq!(shown[5], "旅行-Photo-6.JPG");
+        assert!(mention.step(false));
+        assert_eq!(mention.cursor(), 5);
+        assert!(mention.step(true));
+        assert_eq!(mention.cursor(), 0);
+        assert!(mention.step(true));
+        b.select(0, 3, false, false);
+        assert!(!mention.stale(&b));
+        assert_eq!(names(&b), shown);
+        assert_eq!(mention.cursor(), 1);
+        b.sort_by(0, crate::browser::Sort::Name);
+        assert!(mention.stale(&b));
+        assert_eq!(names(&b)[0], "旅行-Photo-8.JPG");
+        assert_eq!(mention.cursor(), 0);
+        b.set_filter(0, "笔记".into());
+        assert!(mention.stale(&b));
+        assert!(names(&b).is_empty());
+        assert!(!mention.step(false));
+        b.focus(1);
+        assert!(mention.stale(&b));
+        assert_eq!(names(&b), shown);
+        b.set_filter(1, "Photo-2".into());
+        assert_eq!(names(&b), ["旅行-Photo-2.JPG"]);
+        b.focus(0);
+        assert!(mention.stale(&b));
+        assert!(names(&b).is_empty());
+    }
+
+    #[test]
+    #[ignore = "times @ references near the end of a 100,000-file directory"]
+    fn benchmark_reference_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        for index in 0..100_000 {
+            fs::write(dir.path().join(format!("旅途-Photo-{index:05}.JPG")), b"").unwrap();
+        }
+        let mut b = Browser::new(dir.path().into());
+        loaded(&mut b);
+        assert_eq!(b.entries(0).len(), 100_000);
+        let mut first = Vec::new();
+        let mut repeated = Vec::new();
+        for n in 0..7 {
+            let query = format!("photo-{}.jpg", 99_999 - n);
+            let start = Instant::now();
+            let mention = Mention::from(query.as_str());
+            let result: Vec<_> = mention.candidates(&b).collect();
+            first.push(start.elapsed());
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0].name, format!("旅途-Photo-{}.JPG", 99_999 - n));
+            let start = Instant::now();
+            for _ in 0..10 {
+                assert_eq!(mention.candidates(&b).count(), 1);
+            }
+            repeated.push(start.elapsed());
+        }
+        first.sort();
+        repeated.sort();
+        eprintln!("@ reference, new query {first:?}, 10 repeats {repeated:?}");
+    }
+
     #[test]
     fn references_do_not_capture_emails_or_completed_words() {
         assert_eq!(mention_query("看看@资料"), Some("资料"));

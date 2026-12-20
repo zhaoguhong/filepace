@@ -131,6 +131,7 @@ impl Engine {
                     state,
                     "撤销批量改名",
                     vec![Change::BatchRename(changes.into())],
+                    None,
                 );
                 Ok(())
             }),

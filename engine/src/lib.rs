@@ -10,11 +10,23 @@ pub use duplicates::DuplicateGroups;
 #[cfg(windows)]
 pub mod directory_watches;
 mod fs_safety;
+mod history;
 pub use fs_safety::{is_internal_name, is_placeholder};
+pub use history::{HistoryReview, HistoryScope};
 mod recovery;
+pub use recovery::{
+    RecoveryGroup, RecoveryItem, RecoveryLocation, RecoveryOverview, RecoveryPage, RecoveryState,
+};
+mod retry;
 pub mod system_process;
 mod task_control;
 mod transfer;
+mod transfer_results;
+use retry::Retry;
+pub use retry::RetryBatch;
+pub use transfer_results::{
+    LaterTransfer, TransferFilter, TransferItem, TransferMatches, TransferOutcome, TransferSearch,
+};
 /// The system location used for deletions and recovery.
 pub const TRASH_NAME: &str = if cfg!(target_os = "macos") {
     "废纸篓"
@@ -29,6 +41,7 @@ mod trash_metadata;
 pub use trash_browser::write_trash_listing;
 pub use trash_browser::{TrashItem, TrashReport};
 mod undo;
+pub use undo::{MoveUndo, UndoMovePreview, UndoMoveStep};
 #[cfg(windows)]
 mod windows_sparse;
 
@@ -130,11 +143,35 @@ pub struct Task {
     pub current: String,
     /// First committed top-level result, never a staging path.
     pub output: Option<PathBuf>,
+    /// Canonical destination shared by this copy, including nested merges.
+    /// None when there is no single known scope (e.g. duplicates across folders).
+    pub copy_destination: Option<PathBuf>,
     pub phase: String,
     pub completed: u64,
     pub skipped: u64,
     pub replaced: u64,
     pub error_count: usize,
+    /// Entries in a valid interrupted operation. No outcomes are inferred.
+    pub recovery_count: usize,
+    /// Original top-level selections, independent of recursive progress.
+    pub transfer_count: usize,
+    pub unfinished_count: usize,
+    /// Untouched suffix of the selection, including a preflight failure.
+    pub unstarted_count: usize,
+    /// The one in-flight top-level item stopped before committing anything.
+    pub cancelled_item: bool,
+    /// Zero-based row responsible for a failed check, if it is item-specific.
+    pub failed_check: Option<usize>,
+    /// Ordinary files that failed before commit, excluding submitted retries.
+    pub retry_count: usize,
+    /// Validated ordinary files left by a cancellation, pending a new review.
+    pub remaining_count: usize,
+    /// Undo status of this move. The original item outcomes remain immutable.
+    pub move_undo: MoveUndo,
+    /// Existing item that prevented this undo. Never a write destination.
+    pub undo_conflict: Option<PathBuf>,
+    pub merge_count: usize,
+    pub has_partial: bool,
     pub bytes: u64,
     pub total_bytes: Option<u64>,
     pub current_bytes: u64,
@@ -172,6 +209,7 @@ struct TaskState {
     current: String,
     output: Option<PathBuf>,
     phase: String,
+    recovery_count: usize,
     completed: u64,
     skipped: u64,
     replaced: u64,
@@ -184,11 +222,18 @@ struct TaskState {
     transfer_clock: Option<Instant>,
     transfer_base_millis: u64,
     errors: Vec<String>,
-    retries: HashMap<usize, Retry>,
+    retries: std::collections::BTreeMap<usize, Arc<Retry>>,
+    remaining: Option<Arc<retry::Remaining>>,
+    follow_ups: Vec<transfer_results::FollowUp>,
+    move_undo: MoveUndo,
+    undo_conflict: Option<PathBuf>,
+    results: Arc<transfer_results::TransferResults>,
     conflict: Option<Conflict>,
     decision: Option<Decision>,
     policy: Option<Decision>,
     cancelled: bool,
+    // The final item was processed before the worker published its status.
+    transfer_finished: bool,
     can_pause: bool,
     pause_requested: bool,
     queue_position: Option<usize>,
@@ -196,23 +241,44 @@ struct TaskState {
 
 impl TaskState {
     fn snapshot(&self) -> Task {
+        self.snapshot_with_errors(100)
+    }
+
+    fn snapshot_with_errors(&self, limit: usize) -> Task {
         Task {
             id: self.id.clone(),
             kind: self.kind.clone(),
             status: self.status.clone(),
             current: self.current.clone(),
             output: self.output.clone(),
+            copy_destination: self.results.copy_destination.clone(),
             phase: self.phase.clone(),
             completed: self.completed,
             skipped: self.skipped,
             replaced: self.replaced,
             error_count: self.errors.len(),
+            recovery_count: self.recovery_count,
+            transfer_count: self.results.len(),
+            unfinished_count: self.results.unfinished(),
+            unstarted_count: self.results.unstarted(),
+            cancelled_item: self.results.cancelled_item(),
+            failed_check: self.results.failed_check.filter(|_| self.status == "error"),
+            retry_count: if self.can_retry() {
+                self.retries.len()
+            } else {
+                0
+            },
+            remaining_count: self.remaining_files().map_or(0, |files| files.len()),
+            move_undo: self.move_undo,
+            undo_conflict: self.undo_conflict.clone(),
+            merge_count: self.results.merged.len(),
+            has_partial: self.results.has_partial,
             bytes: self.bytes,
             total_bytes: self.total_bytes,
             current_bytes: self.current_bytes,
             current_total_bytes: self.current_total_bytes,
             transfer_millis: self.transfer_millis,
-            errors: self.errors.iter().take(100).cloned().collect(),
+            errors: self.errors.iter().take(limit).cloned().collect(),
             conflict: self.conflict.clone(),
             can_pause: self.can_pause
                 && matches!(self.status.as_str(), "preparing" | "queued" | "running"),
@@ -338,7 +404,15 @@ fn canonical(path: &Path) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err("请选择绝对文件路径".into());
     }
-    dunce::canonicalize(path).map_err(|e| format!("无法访问 {}: {e}", path.display()))
+    dunce::canonicalize(path).map_err(|error| {
+        let message = match error.kind() {
+            ErrorKind::NotFound => "找不到项目或链接目标，请核对位置。",
+            ErrorKind::PermissionDenied => "无法访问此位置，请检查读取权限。",
+            ErrorKind::NotADirectory => "路径中的某一级已不是文件夹，请重新选择位置。",
+            _ => return format!("无法访问 {}: {error}", path.display()),
+        };
+        format!("{}: {message}", path.display())
+    })
 }
 
 use trash_browser::trash_item;
@@ -395,9 +469,11 @@ fn cancelled(shared: &Shared, id: &str) -> bool {
         .map(|t| t.cancelled)
         .unwrap_or(true)
 }
+const TASK_CANCELLED: &str = "任务已取消";
+
 fn check_cancelled(state: &Shared, id: &str) -> Result<(), String> {
     if cancelled(state, id) {
-        Err("任务已取消".into())
+        Err(TASK_CANCELLED.into())
     } else {
         Ok(())
     }
@@ -443,6 +519,9 @@ fn choose(
     let mut tasks = shared.tasks.lock().unwrap();
     let task = tasks.get_mut(id).ok_or("文件任务已结束")?;
     let transfer = matches!(task.kind.as_str(), "copy" | "move");
+    if task.cancelled {
+        return Err(TASK_CANCELLED.into());
+    }
     if let Some(policy) = task.policy.filter(|_| !transfer || regular_files) {
         return Ok(policy);
     }
@@ -469,7 +548,7 @@ fn choose(
     let task = tasks.get_mut(id).ok_or("文件任务已结束")?;
     task.conflict = None;
     if task.cancelled {
-        return Err("任务已取消".into());
+        return Err(TASK_CANCELLED.into());
     }
     task.status = "running".into();
     shared.touch();
@@ -539,18 +618,16 @@ fn copy_entry(
     result
 }
 
-// Only retain regular files that failed before commit. The original file
-// and both parent identities remain bound to this one error in this process.
-#[derive(Clone)]
-struct Retry {
-    source: Source,
-    destination: Directory,
-}
+type TransferItems = Arc<Vec<(Source, Option<PathBuf>)>>;
 
 struct TransferPlan {
-    new_folder: Option<Change>,
+    // Only a group move creates its destination. The directory already
+    // carries its identity, so ordinary plans need no embedded undo step.
+    created_folder: bool,
     folder: Option<Directory>,
-    items: Vec<(Source, Option<PathBuf>)>,
+    items: TransferItems,
+    // A retry can reject a changed source while keeping its original position.
+    blocked: HashMap<usize, String>,
     reviewed: Option<HashMap<PathBuf, Option<Snapshot>>>,
 }
 
@@ -572,7 +649,10 @@ impl CutSelection {
             }
             Ok(())
         })?;
-        let originals = plan.items.into_iter().map(|(source, _)| source).collect();
+        let originals = Arc::unwrap_or_clone(plan.items)
+            .into_iter()
+            .map(|(source, _)| source)
+            .collect();
         Ok(Self { paths, originals })
     }
 
@@ -610,6 +690,16 @@ fn plan_transfer(
     copy: bool,
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<TransferPlan, String> {
+    check_plan(sources, destination, copy, check, &mut None)
+}
+
+fn check_plan(
+    sources: &[PathBuf],
+    destination: Option<&Path>,
+    copy: bool,
+    check: &dyn Fn() -> Result<(), String>,
+    inspecting: &mut Option<usize>,
+) -> Result<TransferPlan, String> {
     check()?;
     let folder = destination
         .map(|path| Directory::at(&canonical(path)?).map_err(|e| e.to_string()))
@@ -617,8 +707,9 @@ fn plan_transfer(
     let mut items = Vec::with_capacity(sources.len());
     let mut seen = HashSet::new();
     let mut targets = HashSet::new();
-    for source in sources {
+    for (index, source) in sources.iter().enumerate() {
         check()?;
+        *inspecting = Some(index);
         let path = entry_path(source)?;
         fs_safety::ensure_mutation_path(&path)?;
         if !seen.insert(path.clone()) {
@@ -646,6 +737,8 @@ fn plan_transfer(
         };
         items.push((Source::at(path)?, target));
     }
+    // Overlapping paths concern the whole selection, not the last source.
+    *inspecting = None;
     for path in &seen {
         check()?;
         if path.ancestors().any(|ancestor| targets.contains(ancestor)) {
@@ -656,9 +749,10 @@ fn plan_transfer(
         }
     }
     Ok(TransferPlan {
-        new_folder: None,
+        created_folder: false,
         folder,
-        items,
+        items: Arc::new(items),
+        blocked: HashMap::new(),
         reviewed: None,
     })
 }
@@ -671,16 +765,20 @@ fn execute_transfer_plan(
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
     let TransferPlan {
-        new_folder,
+        created_folder,
         items,
         folder,
+        mut blocked,
         reviewed,
     } = plan;
     if kind == "copy" {
         update(state, id, |task| task.phase = "正在统计总量".into());
         let total = transfer::total_copy_bytes(
-            items.iter().map(|(source, _)| source.path.as_path()),
-            || cancelled(state, id),
+            items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (source, _))| (!blocked.contains_key(&i)).then_some(source)),
+            || checkpoint().is_err(),
         );
         update(state, id, |task| {
             task.total_bytes = total;
@@ -688,26 +786,69 @@ fn execute_transfer_plan(
         });
     }
     let mut operation = Transfer::new(state, id, kind == "move");
-    operation.journal.extend(new_folder);
+    if let Some(created) = folder.as_ref().filter(|_| created_folder) {
+        operation.journal.push(Change::MadeDirectory {
+            path: created.path.clone(),
+            identity: created.identity().clone(),
+        });
+    }
     operation.set_checkpoint(checkpoint);
+    let mut interrupted = false;
+    let mut batch_result = Ok(());
+    let mut batch = 0..0;
+    let grouped =
+        reviewed.is_none() && (kind == "copy" || (kind == "move" && cfg!(target_os = "macos")));
     const BATCH_SIZE: usize = 64;
     for (index, (source, target)) in items.iter().enumerate() {
         if operation.checkpoint().is_err() {
+            interrupted = true;
             break;
         }
-        if index % BATCH_SIZE == 0 && kind == "copy" && reviewed.is_none() {
+        if grouped && index == batch.end {
             if let Some(parent) = &folder {
-                operation.finish_batch()?;
-                operation
-                    .begin_batch(&items[index..items.len().min(index + BATCH_SIZE)], parent)?;
+                batch_result = operation.finish_batch();
+                if batch_result.is_err() {
+                    break;
+                }
+                let end = items.len().min(index + BATCH_SIZE);
+                let end = (index..end)
+                    .find(|i| blocked.contains_key(i))
+                    .unwrap_or(end);
+                // If a group cannot be staged or journaled, process one file
+                // through its normal checks and mandatory individual intent.
+                let count = if index == end {
+                    1
+                } else {
+                    operation
+                        .begin_batch(&items[index..end], parent)
+                        .unwrap_or(1)
+                };
+                batch = index..index + count;
             }
         }
+        if let Some(error) = blocked.remove(&index) {
+            update(state, id, |task| {
+                let before = task.progress();
+                task.current = strpath(&source.path);
+                task.errors
+                    .push(transfer_results::item_error(&task.current, &error));
+                task.finish_item(index, before, None, false, false);
+            });
+            continue;
+        }
         #[cfg(target_os = "macos")]
-        if index % transfer::FLUSH_GROUP == 0 {
-            operation.prepare_copies(&items[index..]);
+        if kind == "copy" && (index - batch.start) % transfer::FLUSH_GROUP == 0 && index < batch.end
+        {
+            operation.prepare_copies(&items[index..batch.end]);
         }
         let path = strpath(&source.path);
-        update(state, id, |task| task.current = path.clone());
+        operation.resolved_target = None;
+        operation.target_committed = false;
+        let mut before = transfer_results::Progress::default();
+        update(state, id, |task| {
+            task.current = path.clone();
+            before = task.progress();
+        });
         let regular_transfer =
             reviewed.is_none() && target.as_ref().is_some_and(|to| to != &source.path);
         let result = match (target, folder.as_ref()) {
@@ -740,28 +881,54 @@ fn execute_transfer_plan(
                 }),
             _ => Err("目标路径无效".to_owned()),
         };
-        if let Err(error) = result {
+        interrupted = result.as_ref().err().map(String::as_str) == Some(TASK_CANCELLED)
+            && cancelled(state, id);
+        if let Some(error) = result.err().filter(|_| !interrupted) {
             let retry = folder
                 .as_ref()
                 .filter(|_| {
                     regular_transfer && !cancelled(state, id) && operation.retryable_file(source)
                 })
                 .map(|destination| Retry {
+                    row: index,
                     source: source.clone(),
                     destination: destination.clone(),
                 });
             update(state, id, |task| {
                 if let Some(retry) = retry {
-                    task.retries.insert(task.errors.len(), retry);
+                    task.retries.insert(task.errors.len(), Arc::new(retry));
                 }
-                task.errors.push(format!("{path}: {error}"))
+                task.errors
+                    .push(transfer_results::item_error(&path, &error))
             });
         }
+        if kind != "trash" {
+            update(state, id, |task| {
+                if interrupted && !operation.before_commit() {
+                    task.results_mut().cancelled_during_commit = true;
+                }
+                task.finish_item(
+                    index,
+                    before,
+                    operation.resolved_target.take(),
+                    operation.target_committed,
+                    interrupted,
+                )
+            });
+        }
+        if interrupted {
+            break;
+        }
     }
-    operation.finish_batch()?;
+    // A failed flush cannot undo a committed rename. Always publish those
+    // changes and make the actual committed subset available for undo.
+    let finished = batch_result.and_then(|()| operation.finish_batch());
     operation.flush_changes();
-    undo::record(state, "撤销移动", operation.journal);
-    Ok(())
+    undo::record(state, "撤销移动", operation.journal, Some(id));
+    if !interrupted && finished.is_ok() {
+        update(state, id, |task| task.transfer_finished = true);
+    }
+    finished
 }
 
 enum Action<'a> {
@@ -859,10 +1026,20 @@ impl Engine {
     }
 
     pub fn tasks(&self) -> Vec<Task> {
+        self.collect_tasks(TaskState::snapshot)
+    }
+
+    /// The task panel only needs the first diagnostic until a user expands
+    /// a card. Keep the full counts and page older messages via task_errors.
+    pub fn task_summaries(&self) -> Vec<Task> {
+        self.collect_tasks(|task| task.snapshot_with_errors(1))
+    }
+
+    fn collect_tasks(&self, snapshot: fn(&TaskState) -> Task) -> Vec<Task> {
         let tasks = self.0.tasks.lock().unwrap();
         let mut sorted: Vec<_> = tasks.values().collect();
         sorted.sort_unstable_by_key(|task| std::cmp::Reverse(task.sequence));
-        sorted.into_iter().map(TaskState::snapshot).collect()
+        sorted.into_iter().map(snapshot).collect()
     }
 
     /// Read older errors only on demand, so a large failure doesn't make
@@ -882,75 +1059,6 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    pub fn retry_destination(&self, id: &str, index: usize) -> Option<PathBuf> {
-        let tasks = self.0.tasks.lock().unwrap();
-        let task = tasks.get(id)?;
-        if task.status != "error" {
-            return None;
-        }
-        let retry = task.retries.get(&index)?;
-        Some(retry.destination.path.join(retry.source.path.file_name()?))
-    }
-
-    /// Submit one explicitly selected failed file as a new task. Do not replay
-    /// a cut, other items, a prior conflict decision or a reviewed comparison.
-    pub fn retry_transfer(&self, previous: &str, index: usize) -> Result<String, String> {
-        let (kind, retry) = {
-            let mut tasks = self.0.tasks.lock().unwrap();
-            let task = tasks
-                .get_mut(previous)
-                .filter(|task| task.status == "error")
-                .ok_or("找不到可重试的任务")?;
-            let kind = match task.kind.as_str() {
-                "copy" => "copy",
-                "move" => "move",
-                _ => return Err("此类任务请重新选择项目".into()),
-            };
-            (
-                kind,
-                task.retries
-                    .remove(&index)
-                    .ok_or("此项已提交重试或需要重新选择")?,
-            )
-        };
-        let Retry {
-            source,
-            destination,
-        } = retry.clone();
-        let result = self.submit(
-            kind,
-            strpath(&source.path),
-            Box::new(move |state, id, execution| {
-                execution.checkpoint(id)?;
-                source.check_transferable()?;
-                destination.check()?;
-                let mut plan = plan_transfer(
-                    std::slice::from_ref(&source.path),
-                    Some(&destination.path),
-                    kind == "copy",
-                    &|| check_cancelled(state, id),
-                )?;
-                if !source.matches_selection(&plan.items[0].0)
-                    || plan
-                        .folder
-                        .as_ref()
-                        .is_none_or(|folder| folder.path != destination.path)
-                {
-                    return Err("原项目或目标位置已变更，请重新选择".into());
-                }
-                plan.folder = Some(destination);
-                plan.items[0].0 = source;
-                execute_transfer_plan(state, id, kind, plan, &mut || execution.checkpoint(id))
-            }),
-        );
-        if result.is_err() {
-            update(&self.0, previous, |task| {
-                task.retries.insert(index, retry);
-            });
-        }
-        result
     }
 
     /// A single UI coordinator can drain recent mutation notifications to
@@ -1001,8 +1109,16 @@ impl Engine {
         result
     }
 
-    fn register(&self, kind: &str, current: String) -> Result<String, String> {
+    fn register(
+        &self,
+        kind: &str,
+        current: String,
+        parent: Option<&str>,
+    ) -> Result<String, String> {
         let mut tasks = self.0.tasks.lock().unwrap();
+        if parent.is_some_and(|id| !tasks.contains_key(id)) {
+            return Err("原任务已清除，请重新选择项目".into());
+        }
         if self.0.closing.load(Ordering::Relaxed) {
             return Err("窗口正在关闭，无法开始文件操作".into());
         }
@@ -1021,21 +1137,38 @@ impl Engine {
             }
         }
         // Recovery notices are retained until the user explicitly acknowledges them.
-        if tasks
+        let evicted = if tasks
             .values()
             .filter(|task| !task.id.starts_with("recovery-"))
             .count()
             >= 100
         {
+            // Do not let a new retry evict its own parent. Prefer ordinary
+            // successes over interrupted work, unsubmitted files and the
+            // linked jobs which explain where those files ended up.
+            let linked = history::linked(&tasks);
             let oldest = tasks
                 .values()
-                .filter(|task| !is_active(&task.status) && !task.id.starts_with("recovery-"))
-                .min_by_key(|task| task.sequence)
+                .filter(|task| {
+                    !is_active(&task.status)
+                        && !task.id.starts_with("recovery-")
+                        && Some(task.id.as_str()) != parent
+                })
+                .min_by_key(|task| {
+                    (
+                        task.can_retry() || task.remaining_files().is_some(),
+                        linked.contains(task.id.as_str()),
+                        task.status != "done" || task.skipped > 0 || task.replaced > 0,
+                        task.sequence,
+                    )
+                })
                 .ok_or("文件任务队列已满，请等待任务完成")?
                 .id
                 .clone();
-            tasks.remove(&oldest);
-        }
+            tasks.remove(&oldest)
+        } else {
+            None
+        };
         let id = uuid::Uuid::new_v4().to_string();
         tasks.insert(
             id.clone(),
@@ -1050,6 +1183,8 @@ impl Engine {
             },
         );
         self.0.touch();
+        drop(tasks);
+        drop(evicted);
         Ok(id)
     }
 
@@ -1075,7 +1210,7 @@ impl Engine {
     }
 
     fn submit(&self, kind: &str, current: String, work: TaskWork) -> Result<String, String> {
-        let id = self.register(kind, current)?;
+        let id = self.register(kind, current, None)?;
         self.enqueue(&id, work);
         Ok(id)
     }
@@ -1086,7 +1221,17 @@ impl Engine {
         current: String,
         prepare: impl FnOnce(&Shared, &str) -> Result<TaskWork, String> + Send + 'static,
     ) -> Result<String, String> {
-        let id = self.register(kind, current)?;
+        self.prepare_for(kind, current, None, prepare)
+    }
+
+    fn prepare_for(
+        &self,
+        kind: &'static str,
+        current: String,
+        parent: Option<&str>,
+        prepare: impl FnOnce(&Shared, &str) -> Result<TaskWork, String> + Send + 'static,
+    ) -> Result<String, String> {
+        let id = self.register(kind, current, parent)?;
         let engine = self.clone();
         let task_id = id.clone();
         // Snapshot source identities before entering the write queue. A
@@ -1133,26 +1278,31 @@ impl Engine {
     ) -> Result<String, String> {
         let first = sources.first().ok_or("请选择文件或文件夹")?;
         self.prepare(kind, strpath(first), move |state, id| {
-            let plan = plan_transfer(&sources, Some(&destination), kind == "copy", &|| {
-                check_cancelled(state, id)
-            })?;
+            let plan =
+                TransferPlan::prepare(state, id, &sources, Some(&destination), kind == "copy")?;
             let checked_cut = cut.is_some();
             if let Some(originals) = cut {
-                if originals.len() != plan.items.len()
-                    || originals
-                        .iter()
-                        .zip(&plan.items)
-                        .any(|(original, (current, _))| !original.matches_selection(current))
-                {
+                let mismatch = originals
+                    .iter()
+                    .zip(plan.items.iter())
+                    .position(|(original, (current, _))| !original.matches_selection(current));
+                if originals.len() != plan.items.len() || mismatch.is_some() {
+                    if let Some(index) = mismatch {
+                        update(state, id, |task| task.failed_check(index));
+                    }
                     return Err("剪切的项目已变更，未移动文件。请重新选择并剪切。".into());
                 }
+            } else {
+                plan.remember_files(state, id);
             }
             Ok(Box::new(move |state, id, execution| {
                 execution.checkpoint(id)?;
                 if checked_cut {
-                    for (source, _) in &plan.items {
+                    for (index, (source, _)) in plan.items.iter().enumerate() {
                         execution.checkpoint(id)?;
-                        source.check_transferable()?;
+                        source.check_transferable().inspect_err(|_| {
+                            update(state, id, |task| task.failed_check(index));
+                        })?;
                     }
                 }
                 execute_transfer_plan(state, id, kind, plan, &mut || execution.checkpoint(id))
@@ -1244,7 +1394,7 @@ impl Engine {
     pub fn duplicate(&self, sources: Vec<PathBuf>) -> Result<String, String> {
         let first = sources.first().ok_or("请选择文件或文件夹")?;
         self.prepare("copy", strpath(first), move |state, id| {
-            let plan = plan_transfer(&sources, None, true, &|| check_cancelled(state, id))?;
+            let plan = TransferPlan::prepare(state, id, &sources, None, true)?;
             Ok(Box::new(move |state, id, execution| {
                 execute_transfer_plan(state, id, "copy", plan, &mut || execution.checkpoint(id))
             }))
@@ -1289,7 +1439,7 @@ impl Engine {
             Box::new(move |state, id, execution| {
                 // Check the entire selection before any mutation, then recheck
                 // each entry immediately before calling the system trash API.
-                for (source, _) in &plan.items {
+                for (source, _) in plan.items.iter() {
                     execution.checkpoint(id)?;
                     fs_safety::ensure_mutation_path(&source.path)?;
                     source.check()?;
@@ -1333,7 +1483,13 @@ impl Engine {
                 undo::record(
                     state,
                     "撤销改名",
-                    vec![Change::Moved { from, to, identity }],
+                    vec![Change::Moved {
+                        from,
+                        to,
+                        identity,
+                        original_parent: source.parent_identity(),
+                    }],
+                    None,
                 );
                 Ok(())
             }))
@@ -1382,25 +1538,43 @@ impl Engine {
             return Err("请至少选择两项".into());
         }
         self.prepare("move", strpath(&parent.join(&name)), move |state, id| {
-            let base = Directory::at(&canonical(&parent)?).map_err(|e| e.to_string())?;
-            let folder = base.path.join(name);
-            fs_safety::ensure_mutation_path(&folder)?;
-            let mut plan = plan_transfer(&sources, None, false, &|| check_cancelled(state, id))?;
-            if plan.items.len() < 2 {
-                return Err("请至少选择两项".into());
-            }
-            for (src, to) in &mut plan.items {
-                if src.path.parent() != Some(base.path.as_path()) {
-                    return Err("请在同一目录内选择项目".into());
-                }
-                let target = folder.join(src.path.file_name().ok_or("无效文件名")?);
-                fs_safety::ensure_mutation_path(&target)?;
-                *to = Some(target);
-            }
+            let (base, folder, mut plan) = transfer_results::check_with_report(
+                state,
+                id,
+                &sources,
+                Some(&parent.join(&name)),
+                |inspecting| {
+                    let base = Directory::at(&canonical(&parent)?).map_err(|e| e.to_string())?;
+                    let folder = base.path.join(name);
+                    fs_safety::ensure_mutation_path(&folder)?;
+                    let mut plan = check_plan(
+                        &sources,
+                        None,
+                        false,
+                        &|| check_cancelled(state, id),
+                        inspecting,
+                    )?;
+                    if plan.items.len() < 2 {
+                        return Err("请至少选择两项".into());
+                    }
+                    for (src, to) in Arc::make_mut(&mut plan.items) {
+                        if src.path.parent() != Some(base.path.as_path()) {
+                            return Err("请在同一目录内选择项目".into());
+                        }
+                        let target = folder.join(src.path.file_name().ok_or("无效文件名")?);
+                        fs_safety::ensure_mutation_path(&target)?;
+                        *to = Some(target);
+                    }
+                    Ok((base, folder, plan))
+                },
+            )?;
+            plan.prepare_results(state, id);
             Ok(Box::new(move |state, id, execution| {
-                for (source, _) in &plan.items {
+                for (index, (source, _)) in plan.items.iter().enumerate() {
                     execution.checkpoint(id)?;
-                    source.check_transferable()?;
+                    source.check_transferable().inspect_err(|_| {
+                        update(state, id, |task| task.failed_check(index));
+                    })?;
                 }
                 base.check()?;
                 fs_safety::check_ancestors(&folder).map_err(|e| e.to_string())?;
@@ -1408,12 +1582,8 @@ impl Engine {
                 execution.checkpoint(id)?;
                 fs::create_dir(&folder).map_err(name_error)?;
                 let dest = Directory::at(&folder).map_err(|e| e.to_string())?;
-                let identity = fs_safety::Identity::at(&folder).map_err(|e| e.to_string())?;
                 dest.check()?;
-                plan.new_folder = Some(Change::MadeDirectory {
-                    path: folder.clone(),
-                    identity,
-                });
+                plan.created_folder = true;
                 plan.folder = Some(dest);
                 update(state, id, |t| t.output = Some(folder));
                 execute_transfer_plan(state, id, "move", plan, &mut || execution.checkpoint(id))
@@ -1458,29 +1628,42 @@ impl Engine {
     }
 
     pub fn undo_rename(&self, preview: UndoRenamePreview) -> Result<String, String> {
-        self.submit_undo(Some(preview))
+        self.submit_undo(Some(undo::ExpectedUndo::Rename(preview)))
     }
 
-    fn submit_undo(&self, preview: Option<UndoRenamePreview>) -> Result<String, String> {
+    fn submit_undo(&self, preview: Option<undo::ExpectedUndo>) -> Result<String, String> {
         self.submit(
             "undo",
             String::new(),
             Box::new(move |state, id, _| {
                 let mut record = {
                     let mut history = state.undo.lock().unwrap();
-                    if preview
-                        .is_some_and(|p| !history.last().is_some_and(|top| p.matches(&top.changes)))
-                    {
+                    if preview.is_some_and(|p| !history.last().is_some_and(|top| p.matches(top))) {
                         return Err("撤销记录已变化，请重新核对".into());
                     }
                     history.pop().ok_or("没有可撤销的操作")?
                 };
                 update(state, id, |task| task.phase = record.label.into());
+                let before = record.changes.len();
                 let result = undo::reverse(&mut record, state, id);
+                if let Some(origin) = record.origin.as_mut() {
+                    origin.attempt += 1;
+                    if result.is_ok() || record.changes.len() < before {
+                        update(state, &origin.task, |task| {
+                            task.move_undo = if result.is_ok() {
+                                MoveUndo::Undone
+                            } else {
+                                MoveUndo::Incomplete
+                            };
+                        });
+                    }
+                }
                 if result.is_err() {
                     // A retry also owns any directory modes yet to be restored.
                     state.undo.lock().unwrap().push(record);
                     state.touch();
+                } else {
+                    update(state, id, |task| task.transfer_finished = true);
                 }
                 result
             }),

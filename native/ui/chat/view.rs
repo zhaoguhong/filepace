@@ -591,7 +591,7 @@ impl Files {
                         this.chat.mention = if this.chat.mention.is_some() {
                             None
                         } else {
-                            Some(String::new())
+                            Some(Mention::from(""))
                         };
                         this.chat.focus(w, cx);
                     }))
@@ -625,16 +625,7 @@ impl Files {
                 .on_click(cx.listener(|this, _, w, cx| this.send_chat(w, cx)))
                 .test_support()
         } else if let Some(a) = chat.attachment.as_ref().filter(|a| a.stale(&self.browser)) {
-            let selected = a.selected;
-            let overview = a.overview.is_some();
-            let update = (overview || !a.items.is_empty())
-                && !self.detached()
-                && (!selected
-                    || !self
-                        .browser
-                        .tab(self.browser.active_pane)
-                        .selected
-                        .is_empty());
+            let update = self.can_refresh_attachment(a);
             button(
                 "refresh-stale",
                 if update { "refresh-cw" } else { "x" },
@@ -694,8 +685,23 @@ impl Files {
             .border_t_1()
             .border_color(p.line)
             .when_some(
-                chat.mention.as_deref().filter(|_| !self.detached()),
-                |el, q| el.child(self.references(q, cx)),
+                chat.mention.as_ref().filter(|_| !self.detached()),
+                |el, q| {
+                    use gpui::component::input::{Escape, MoveDown, MoveUp};
+                    use sources::ReferenceAction::*;
+                    el.capture_action(
+                        cx.listener(|this, _: &MoveUp, w, cx| {
+                            this.reference_action(Previous, w, cx)
+                        }),
+                    )
+                    .capture_action(
+                        cx.listener(|this, _: &MoveDown, w, cx| this.reference_action(Next, w, cx)),
+                    )
+                    .capture_action(
+                        cx.listener(|this, _: &Escape, w, cx| this.reference_action(Close, w, cx)),
+                    )
+                    .child(self.references(q, cx))
+                },
             )
             .when(chat.mention.is_none() || self.detached(), |el| {
                 el.child(self.attachment_bar(cx))

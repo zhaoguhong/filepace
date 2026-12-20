@@ -83,11 +83,7 @@ impl<'a> TaskExecution<'a> {
                 }
             });
         }
-        if cancelled(self.shared, id) {
-            Err("任务已取消".into())
-        } else {
-            Ok(())
-        }
+        crate::check_cancelled(self.shared, id)
     }
 }
 
@@ -147,6 +143,7 @@ pub(crate) fn reorder(shared: &Shared, id: &str, direction: &str) -> Result<(), 
 
 pub(crate) fn execute(shared: &Arc<Shared>, (id, work): (String, TaskWork)) {
     let mut execution = TaskExecution::new(shared);
+    let mut clean = true;
     if !cancelled(shared, &id) {
         update(shared, &id, |task| {
             task.status = if task.pause_requested {
@@ -162,15 +159,22 @@ pub(crate) fn execute(shared: &Arc<Shared>, (id, work): (String, TaskWork)) {
         }))
         .unwrap_or_else(|_| Err("文件任务意外停止，请检查源和目标位置".into()));
         if let Err(error) = result {
-            update(shared, &id, |task| task.errors.push(error));
+            clean = error == crate::TASK_CANCELLED;
+            update(shared, &id, |task| {
+                if !task.cancelled || error != crate::TASK_CANCELLED {
+                    task.errors.push(error);
+                }
+            });
         }
     }
     execution.publish(&id);
+    let remaining = crate::retry::finish_selection(shared, &id, clean);
     update(shared, &id, |task| {
+        task.remaining = remaining;
         task.conflict = None;
         task.pause_requested = false;
         task.can_pause = false;
-        task.status = if task.cancelled {
+        task.status = if task.cancelled && !task.transfer_finished {
             "cancelled"
         } else if !task.errors.is_empty() {
             "error"
@@ -226,7 +230,7 @@ mod tests {
     fn wait(shared: &Shared, id: &str, expected: &str) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let task = shared.tasks.lock().unwrap()[id].clone();
+            let task = shared.tasks.lock().unwrap()[id].snapshot();
             if task.status == expected {
                 return;
             }
@@ -416,6 +420,219 @@ mod tests {
         assert_eq!(fs::read(&source).unwrap(), b"changed outside Filepace");
         assert!(!target.exists());
     }
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn cancelling_prepared_copies_counts_only_the_published_group() {
+        use crate::{transfer::FLUSH_GROUP, TransferFilter, TransferOutcome};
+        let fixture = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(fixture.path()).unwrap();
+        let engine = crate::Engine::new(root.join("profile")).unwrap();
+        let dest = root.join("output");
+        fs::create_dir(&dest).unwrap();
+        let sources = (0..FLUSH_GROUP * 2)
+            .map(|i| {
+                let path = root.join(format!("{i}.jpg"));
+                fs::write(&path, [i as u8]).unwrap();
+                path
+            })
+            .collect::<Vec<_>>();
+        let target = dest.clone();
+        let files = sources.clone();
+        let id = engine
+            .prepare("copy", String::new(), move |state, id| {
+                let plan = crate::TransferPlan::prepare(state, id, &files, Some(&target), true)?;
+                plan.remember_files(state, id);
+                Ok(Box::new(move |state, id, execution| {
+                    let mut cancelled = false;
+                    crate::execute_transfer_plan(state, id, "copy", plan, &mut || {
+                        if !cancelled && state.tasks.lock().unwrap()[id].bytes > FLUSH_GROUP as u64
+                        {
+                            cancelled = true;
+                            act_on_task(state, id, Action::Cancel)?;
+                        }
+                        execution.checkpoint(id)
+                    })
+                }))
+            })
+            .unwrap();
+        wait(&engine.0, &id, "cancelled");
+        let t = engine.tasks().pop().unwrap();
+        assert_eq!(t.completed, FLUSH_GROUP as u64);
+        assert!(t.bytes > t.completed);
+        assert_eq!((t.unfinished_count, t.error_count), (FLUSH_GROUP, 0));
+        assert_eq!(t.remaining_count, FLUSH_GROUP);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), FLUSH_GROUP);
+        let items = engine.transfer_items(&id, TransferFilter::All, 0, 100);
+        assert_eq!(items.len(), sources.len());
+        for (i, (file, item)) in sources.iter().zip(items).enumerate() {
+            assert_eq!(fs::read(file).unwrap(), [i as u8]);
+            let path = dest.join(file.file_name().unwrap());
+            if i < FLUSH_GROUP {
+                assert_eq!(fs::read(path).unwrap(), [i as u8]);
+                assert_eq!(item.outcome, TransferOutcome::Completed);
+            } else {
+                assert!(!path.exists());
+                assert_ne!(item.outcome, TransferOutcome::Completed);
+            }
+        }
+        assert_eq!(
+            fs::read_dir(root.join("profile/transfer-recovery"))
+                .unwrap()
+                .count(),
+            0
+        );
+        let review = engine.preview_remaining(&id).unwrap();
+        assert_eq!(
+            review.sources().collect::<Vec<_>>(),
+            &sources[FLUSH_GROUP..]
+        );
+        let next = engine.retry_batch(review).unwrap();
+        wait(&engine.0, &next, "done");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), sources.len());
+        for (i, source) in sources.iter().enumerate() {
+            assert_eq!(fs::read(source).unwrap(), [i as u8]);
+            assert_eq!(
+                fs::read(dest.join(source.file_name().unwrap())).unwrap(),
+                [i as u8]
+            );
+        }
+    }
+
+    #[test]
+    fn paused_copy_totals_yield_the_queue_and_never_authorize_a_new_source() {
+        for cancel in [false, true] {
+            let fixture = tempfile::tempdir().unwrap();
+            let root = dunce::canonicalize(fixture.path()).unwrap();
+            let engine = crate::Engine::new(root.join("profile")).unwrap();
+            let dest = root.join("output");
+            fs::create_dir(&dest).unwrap();
+            let first = root.join("one");
+            let second = root.join("two");
+            fs::write(&first, b"one").unwrap();
+            fs::write(&second, b"original").unwrap();
+            let sources = [first.clone(), second.clone()];
+            let target = dest.clone();
+            let id = engine
+                .prepare("copy", String::new(), move |state, id| {
+                    let plan =
+                        crate::TransferPlan::prepare(state, id, &sources, Some(&target), true)?;
+                    plan.remember_files(state, id);
+                    Ok(Box::new(move |state, id, execution| {
+                        let mut calls = 0;
+                        crate::execute_transfer_plan(state, id, "copy", plan, &mut || {
+                            calls += 1;
+                            if calls == 2 {
+                                act_on_task(state, id, Action::Pause)?;
+                            }
+                            execution.checkpoint(id)
+                        })
+                    }))
+                })
+                .unwrap();
+            wait(&engine.0, &id, "paused");
+            assert_eq!(engine.0.tasks.lock().unwrap()[&id].phase, "正在统计总量");
+            assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+
+            let small = root.join("small");
+            fs::write(&small, b"small").unwrap();
+            let job = engine.copy(vec![small.clone()], dest.clone()).unwrap();
+            wait(&engine.0, &job, "done");
+            assert_eq!(fs::read(dest.join("small")).unwrap(), b"small");
+            assert_eq!(fs::read(&small).unwrap(), b"small");
+            if cancel {
+                engine.cancel(&id).unwrap();
+                wait(&engine.0, &id, "cancelled");
+                let t = engine.tasks().into_iter().find(|t| t.id == id).unwrap();
+                assert_eq!((t.completed, t.unstarted_count, t.error_count), (0, 2, 0));
+                assert_eq!(t.remaining_count, 2);
+                assert!(!t.cancelled_item);
+                assert!(!dest.join("one").exists());
+                assert_eq!(fs::read(&second).unwrap(), b"original");
+            } else {
+                fs::rename(&second, root.join("backup")).unwrap();
+                fs::write(&second, b"new").unwrap();
+                engine.resume(&id).unwrap();
+                wait(&engine.0, &id, "error");
+                let t = engine.tasks().into_iter().find(|t| t.id == id).unwrap();
+                assert_eq!((t.completed, t.error_count, t.total_bytes), (1, 1, None));
+                assert_eq!(fs::read(dest.join("one")).unwrap(), b"one");
+                assert_eq!(fs::read(root.join("backup")).unwrap(), b"original");
+                assert_eq!(fs::read(&second).unwrap(), b"new");
+            }
+            assert_eq!(fs::read(first).unwrap(), b"one");
+            assert!(!dest.join("two").exists());
+        }
+    }
+
+    #[test]
+    fn late_cancel_cannot_hide_a_fully_committed_transfer() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(fixture.path()).unwrap();
+        let source = root.join("photo.jpg");
+        let destination = root.join("archive");
+        fs::write(&source, b"photo").unwrap();
+        fs::create_dir(&destination).unwrap();
+        let plan = crate::plan_transfer(
+            std::slice::from_ref(&source),
+            Some(&destination),
+            false,
+            &|| Ok(()),
+        )
+        .unwrap();
+        let shared = Arc::new(Shared::default());
+        shared.tasks.lock().unwrap().insert(
+            "move".into(),
+            TaskState {
+                kind: "move".into(),
+                status: "queued".into(),
+                ..Default::default()
+            },
+        );
+        plan.remember_files(&shared, "move");
+        let job: TaskWork = Box::new(move |state, id, execution| {
+            crate::execute_transfer_plan(state, id, "move", plan, &mut || {
+                execution.checkpoint(id)
+            })?;
+            // Cancel arrives after commit but before the worker publishes status.
+            act_on_task(state, id, Action::Cancel)
+        });
+        execute(&shared, ("move".into(), job));
+        assert!(!source.exists());
+        assert_eq!(fs::read(destination.join("photo.jpg")).unwrap(), b"photo");
+        let tasks = shared.tasks.lock().unwrap();
+        assert_eq!(tasks["move"].completed, 1);
+        assert_eq!(tasks["move"].status, "done");
+        assert!(tasks["move"].remaining.is_none());
+        assert!(tasks["move"].errors.is_empty());
+    }
+
+    #[test]
+    fn cancelling_a_conflict_keeps_the_first_move_without_a_spurious_error() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(fixture.path()).unwrap();
+        let source = root.join("photo.jpg");
+        let next = root.join("next.jpg");
+        let destination = root.join("archive");
+        fs::write(&source, b"photo").unwrap();
+        fs::write(&next, b"next").unwrap();
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("next.jpg"), b"archive").unwrap();
+        let engine = crate::Engine::new(root.join("profile")).unwrap();
+        let id = engine
+            .move_items(vec![source.clone(), next.clone()], destination.clone())
+            .unwrap();
+        wait(&engine.0, &id, "conflict");
+        engine.cancel(&id).unwrap();
+        wait(&engine.0, &id, "cancelled");
+        assert!(!source.exists());
+        assert_eq!(fs::read(destination.join("photo.jpg")).unwrap(), b"photo");
+        assert_eq!(fs::read(next).unwrap(), b"next");
+        assert_eq!(fs::read(destination.join("next.jpg")).unwrap(), b"archive");
+        let task = engine.tasks().pop().unwrap();
+        assert_eq!((task.completed, task.skipped, task.error_count), (1, 0, 0));
+        assert!(engine.can_undo());
+    }
+
     #[test]
     fn cancelled_paused_batch_retains_undo_for_committed_move() {
         let fixture = tempfile::tempdir().unwrap();

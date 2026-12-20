@@ -231,7 +231,43 @@ pub(crate) struct Identity {
     created: Option<SystemTime>,
 }
 
+#[cfg(windows)]
+fn metadata_handle(path: &Path, access: u32) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(access)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+#[cfg(windows)]
+fn change_time(file: &File) -> Option<i64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
+    };
+    let mut info = FILE_BASIC_INFO::default();
+    // The handle is borrowed for this synchronous call. The buffer is a
+    // writable FILE_BASIC_INFO of exactly the size required by FileBasicInfo.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&mut info as *mut FILE_BASIC_INFO).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    (ok != 0 && info.ChangeTime != 0).then_some(info.ChangeTime)
+}
+
 impl Identity {
+    pub(crate) fn same_volume(&self, other: &Self) -> bool {
+        self.volume == other.volume
+    }
+
     pub(crate) fn same_file_after_rename(&self, current: &Self) -> bool {
         self.volume == current.volume
             && self.file == current.file
@@ -251,17 +287,7 @@ impl Identity {
         #[cfg(unix)]
         return Ok(Self::from_metadata(metadata));
         #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            };
-            let file = std::fs::OpenOptions::new()
-                .access_mode(0)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(_path)?;
-            Self::from_file(&file)
-        }
+        Self::from_file(&metadata_handle(_path, 0)?)
     }
 
     #[cfg(unix)]
@@ -304,25 +330,44 @@ pub(crate) struct Snapshot {
     modified: Option<SystemTime>,
     #[cfg(unix)]
     changed: (i64, i64),
+    #[cfg(windows)]
+    changed: Option<i64>,
 }
 
 impl Snapshot {
     pub(crate) fn at(path: &Path, metadata: &Metadata) -> io::Result<Self> {
-        Ok(Self::new(Identity::from_path(path, metadata)?, metadata))
+        #[cfg(unix)]
+        return Ok(Self::new(Identity::from_path(path, metadata)?, metadata));
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+            let file = metadata_handle(path, FILE_READ_ATTRIBUTES)
+                .or_else(|_| metadata_handle(path, 0))?;
+            Self::from_file(&file, metadata)
+        }
     }
 
     pub(crate) fn from_file(file: &File, metadata: &Metadata) -> io::Result<Self> {
-        Ok(Self::new(Identity::from_file(file)?, metadata))
+        #[cfg(unix)]
+        return Ok(Self::new(Identity::from_file(file)?, metadata));
+        #[cfg(windows)]
+        {
+            Ok(Self {
+                identity: Identity::from_file(file)?,
+                size: metadata.len(),
+                modified: metadata.modified().ok(),
+                changed: change_time(file),
+            })
+        }
     }
 
+    #[cfg(unix)]
     fn new(identity: Identity, metadata: &Metadata) -> Self {
-        #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         Self {
             identity,
             size: metadata.len(),
             modified: metadata.modified().ok(),
-            #[cfg(unix)]
             changed: (metadata.ctime(), metadata.ctime_nsec()),
         }
     }
@@ -335,10 +380,13 @@ impl Snapshot {
             == Some(self)
     }
 
-    pub(crate) fn matches_after_rename(&self, path: &Path) -> bool {
+    // Capture the actual post-rename identity and change time once. Only
+    // this transition may ignore changes made by the rename itself.
+    pub(crate) fn after_rename(&self, path: &Path) -> Option<Self> {
         path.symlink_metadata()
             .and_then(|metadata| Self::at(path, &metadata))
-            .is_ok_and(|current| {
+            .ok()
+            .filter(|current| {
                 self.identity.same_file_after_rename(&current.identity)
                     && current.size == self.size
                     && current.modified == self.modified
@@ -353,6 +401,10 @@ pub(crate) struct Directory {
 }
 
 impl Directory {
+    pub(crate) fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
     pub(crate) fn at(path: &Path) -> io::Result<Self> {
         let metadata = path.symlink_metadata()?;
         if !metadata.is_dir() || is_link(&metadata) {

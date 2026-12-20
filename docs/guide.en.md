@@ -62,11 +62,46 @@ A cut made in Filepace authorizes a single move submission. A different file at 
 
 ### File tasks and recovery
 
-Open File Tasks (文件任务) to follow progress, pause, resume or cancel supported tasks. A cross-volume move commits the destination before removing the source. Task cards show completed, skipped and replaced items, plus errors. Expand the errors to retry eligible individual files.
+Open File Tasks (文件任务) to follow progress, pause, resume or cancel supported tasks. A cross-volume move commits the destination before removing the source. Task cards show completed, skipped and replaced items, plus errors. Cancelling leaves files already moved at their destinations.
+
+#### Find a file after a transfer
+
+- Choose 未完成 to find skipped, failed, partially completed, cancelled and unstarted items. Choose 全部 to review the original selection. The destination path includes the numbered name assigned by Keep Both.
+- For lists with more than five items, press **⌘F / Ctrl+F** to focus 文件名. Enter part of a source or destination name to search all pages of the current list. The review and Select All include only eligible matches. Press Esc to return to the filtered results and again to clear the filter and restore the previous page.
+- If an item fails the initial checks, the whole batch stays in place. Choose 未完成 to open the page containing that item, check the location and select the files again. For an unavailable destination or overlapping selections, the task card explains why the entire batch stopped.
+- If a folder merged only partly, open 合并明细 to check the children processed so far. A completion count marked 含子项 includes individual children. Use 定位来源 or 定位目标 to locate an item in Filepace. After cancellation, check the source folder for any children the task had yet to visit.
+- If the active tab has multiple selections, a filter or a search, locating a file opens a new tab in the same pane. Switch back to continue with the original selection. The recorded paths reflect the time of the operation. Files may have moved or changed names since then.
+- The original list shows later outcomes marked 后续. Choose 定位后续目标 to locate the actual destination of a retried or continued transfer. After undo, choose 定位来源 to find the file at its original location.
+
+#### Continue a cancelled task or retry a failed file
+
+- After cancelling a copy or move, choose 核对剩余 to review the sources and destination folder. Confirm to start a new task with the interrupted regular file and any unstarted regular files, including files from a cancelled queue entry. Completed, skipped, failed and partially committed items stay out of this list. Filepace asks about conflicts again. Undo a later move separately from the original move.
+- If you cancelled during the initial checks, check both locations and select the files again. Do the same for folders, links, cut and paste, or a folder comparison. Clearing task history removes pending reviews.
+- If a regular file failed before commit and offers 仅重试此项…, check the destination and confirm. The new task checks both ends and asks again on a name conflict. Retries and undo appear as separate tasks. The original card keeps its earlier results.
+- When several files qualify, choose 核对重试 to check the destination folder and each source. Files that failed before a later cancellation have a separate retry review. The list excludes completed, skipped and partially completed items. Changed sources stay in place.
+- In 核对重试 or 核对剩余, click rows to check or uncheck files. Use the left and right arrow keys to change pages. Press **⌘A / Ctrl+A** to select all or add Shift to clear all selections. Confirmation submits only the checked files across pages. The others stay available in the original task. If another window submits a listed file, return to File Tasks and review the remaining files.
+
+#### Name conflicts and undoing moves
 
 On a name conflict, compare both locations, sizes and modification times before choosing Skip, Keep Both or Replace. The optional rule applies only to later regular-file conflicts in this task. **Replace requires a second confirmation. The old target goes to the system Trash or Recycle Bin. Undoing a move only moves the incoming item back.** To recover the old target, open Trash (废纸篓) or Recycle Bin (回收站), search by filename or original path and select the items to restore. Choose the original location or the current folder.
 
+- For a preview, choose 核对撤销 on the most recent move eligible for undo. Review return paths and folders to recreate or remove if empty. Confirming applies to all pages. Esc takes you back. **⌘Z / Ctrl+Z** still undoes the latest move directly.
+- If another item occupies the original path, choose 定位同名项目 on the latest undo task. Resolve the collision and review the move again. If a different folder has taken the place of the original parent, restore the original folder first.
+
 If access to the Trash is restricted on macOS, click Open System Settings (打开系统设置) to review Full Disk Access for Filepace. If you grant access, click Reload (重新读取) or restart Filepace when prompted by macOS.
+
+#### Check files after an interruption
+
+- After an unexpected interruption, reopen Filepace. Choose 核对 on a card marked 中断后待核对. Use the left and right arrow keys to change pages. Check the current file types and sizes for the listed sources and destinations. Choose 定位 to locate a present item or 重新检查 after reconnecting a drive. Matching names and sizes do not establish identical contents.
+- For a record covering several pages, choose 检查全部位置. Filter to items found only at the source (只在来源), only at the target (只在目标), at both locations (两处都有), at neither (两处都找不到), or requiring inspection (需核实). The last group includes links, cloud placeholders and inaccessible paths. Choose 重新检查全部 after a change. Esc stops a scan or clears the current group.
+- Different sizes are marked immediately. For a verified pair of same-size local regular files, choose 对比内容 to compare their bytes. Esc stops the comparison. Check the locations again if a file has changed. A match describes the contents at comparison time and cannot establish that a move completed.
+- For a staging location or old target backup, choose 定位 to locate a file or 新标签页查看 to open a folder in a new tab. After checking the paths, return to the unfiltered record and choose 已核对，移除记录. Confirmation removes this record across all its pages. Filepace never automatically resumes the transfer, restores or deletes the listed files. You can temporarily hide an unverified record. Filepace checks it again on the next launch.
+
+#### Clear task history
+
+- Active tasks stay at the top. Each page shows up to eight finished tasks. Choose 待核对 to find interruptions, cancellations, errors, skipped items and replacements. Choose 已结束 to see the full list again.
+- Choose 清理记录… in the full list. When both kinds of records are present, you can clear just the successful tasks. This keeps flagged tasks and their linked follow-ups. Clearing all reviewed records covers every page and removes the pending retry and continuation options for those tasks. Files, undo actions and startup recovery records stay intact.
+- The current session holds up to 100 ordinary tasks. When full, Filepace discards independent successful tasks first. Review outstanding files before they drop out of history.
 
 ## Customize the sidebar and tags
 
@@ -206,7 +241,8 @@ Right-click the drive and choose 智能诊断. For the current folder, use 目�
 Click the eye icon below the input to review 发送范围. Selecting files alone keeps their names local.
 
 - **Counts, types and sizes.** Choose 列表概况 for the visible list or 选区概况 for the selection. For example, select files and ask “How much space do these files take up?” Press Enter to review the summary, then 确认发送 to send it. The overview includes all displayed or selected rows, even beyond the first 20. Search and filters limit the rows included. It omits names, paths, search terms and file contents and does not scan inside folders.
-- **Grouping and renaming.** Use 附上列表 or 附上所选 to replace the overview with names, types and sizes for up to the first 20 items. Use 附上所选 for a rename preview. Use `@` for individual references and × to remove one.
+- **Grouping and renaming.** Use 附上列表 or 附上所选 to replace the overview with names, types and sizes for up to the first 20 items. Use 附上所选 for a rename preview.
+- **Individual references.** Type `@` and part of a filename to search the active pane’s list. Use ↑ or ↓ to choose a match and Enter to add it to the draft. Esc closes the suggestions and keeps your text. Click × to remove a reference.
 - **No new attachment.** Choose 移除附件. Select 不附带 under 历史 to exclude earlier attachments and messages too. Refresh or remove an outdated attachment if the location, list or selection changes.
 
 For additional details under 发送范围, remove the overview or switch to an item list first.

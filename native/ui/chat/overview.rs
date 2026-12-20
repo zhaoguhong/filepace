@@ -4,10 +4,9 @@ use super::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, PartialEq)]
-pub(super) struct Overview {
+pub(super) struct Rows {
     version: u64,
     selected_rows: Vec<usize>,
-    pub(super) lines: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,20 +144,41 @@ impl Scope {
     }
 }
 
-impl Overview {
-    pub(super) fn stale(&self, b: &Browser, selected: bool, limit: usize) -> bool {
+impl Rows {
+    // Remember row indices instead of retaining every path for large selections.
+    // The version changes whenever a layout or projection replaces these rows.
+    pub(super) fn selection(b: &Browser) -> Option<Self> {
         let side = b.active_pane;
         let tab = b.tab(side);
-        tab.loading
-            || tab.unavailable
-            || self.version != b.row_version(side)
-            || (selected
-                && (tab.selected.len() != self.selected_rows.len()
-                    || self.selected_rows.iter().take(limit).any(|&i| {
-                        b.entries(side)
-                            .get(i)
-                            .is_none_or(|e| !tab.selected.contains(&e.path))
-                    })))
+        let selected_rows = b
+            .entries(side)
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| tab.selected.contains(&row.path).then_some(i))
+            .collect::<Vec<_>>();
+        (selected_rows.len() == tab.selected.len()).then_some(Self {
+            version: b.row_version(side),
+            selected_rows,
+        })
+    }
+
+    pub(super) fn stale(&self, b: &Browser, selected: bool) -> bool {
+        let side = b.active_pane;
+        let tab = b.tab(side);
+        if tab.loading || tab.unavailable || self.version != b.row_version(side) {
+            return true;
+        }
+        if !selected {
+            return false;
+        }
+        tab.select_after_load
+            || tab.restoring_selection()
+            || tab.selected.len() != self.selected_rows.len()
+            || self.selected_rows.iter().any(|&i| {
+                b.entries(side)
+                    .get(i)
+                    .is_none_or(|e| !tab.selected.contains(&e.path))
+            })
     }
 }
 
@@ -254,10 +274,11 @@ impl Attachment {
             selected,
             total,
             label: format!("{} · {total} 项概况", Self::list_label(b, selected)),
-            overview: Some(Overview {
+            overview: Some(lines),
+            review: Review::new(b, selected),
+            rows: Some(Rows {
                 version: b.row_version(side),
                 selected_rows,
-                lines,
             }),
             ..Default::default()
         })
@@ -485,10 +506,113 @@ mod tests {
         let large = Attachment::overview(&b, Scope::Selection).unwrap();
         b.select(1, 70, false, true);
         b.select(1, 71, false, true);
+        assert!(large.stale(&b));
         assert!(
             !large.matches(&b),
             "all rows must be rechecked before sending"
         );
+    }
+
+    #[test]
+    fn replacing_a_layout_invalidates_an_overview_at_the_same_location() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = |name: &str| {
+            fs::write(dir.path().join(name), b"sample").unwrap();
+            let mut b = Browser::new(dir.path().into());
+            loaded(&mut b);
+            b.select(0, 0, false, false);
+            b
+        };
+        let original = listed("first.png");
+        let list = Attachment::overview(&original, Scope::List).unwrap();
+        let selection = Attachment::overview(&original, Scope::Selection).unwrap();
+        drop(original);
+        fs::remove_file(dir.path().join("first.png")).unwrap();
+        let restored = listed("second.zip");
+        for old in [list, selection] {
+            assert!(!old.matches(&restored));
+            assert!(old.stale(&restored));
+        }
+    }
+
+    #[test]
+    fn selection_review_follows_changes_outside_the_sample_and_lead() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..100 {
+            fs::write(dir.path().join(format!("photo-{i:03}.jpg")), b"").unwrap();
+        }
+        let mut b = Browser::new(dir.path().into());
+        loaded(&mut b);
+        b.select_box(0, 0..99, false);
+        let original = Attachment::overview(&b, Scope::Selection).unwrap();
+        let names = Attachment::entries(&b, true).unwrap();
+        // A marquee swaps a middle row and lands back on the same last row.
+        b.select_box(0, (0..99).map(|i| if i == 83 { 99 } else { i }), false);
+        assert_eq!(b.lead(0), Some(98));
+        for a in [&original, &names] {
+            assert!(!a.matches(&b));
+            assert!(a.stale(&b));
+        }
+        b.select_box(0, 0..99, false);
+        for a in [&original, &names] {
+            assert!(a.matches(&b));
+            assert!(!a.stale(&b));
+        }
+        b.sort_by(0, crate::browser::Sort::Name);
+        assert!(!names.matches(&b));
+        assert!(names.stale(&b));
+    }
+
+    #[test]
+    #[ignore = "measures local attachment validation on 10,000 temporary files"]
+    fn benchmark_attachment_review() {
+        use std::hint::black_box;
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..10_000 {
+            fs::write(dir.path().join(format!("photo-{i:05}.jpg")), b"").unwrap();
+        }
+        let mut b = Browser::new(dir.path().into());
+        loaded(&mut b);
+        b.select_all(0);
+        assert_eq!(b.tab(0).selected.len(), 10_000);
+        let names = Attachment::entries(&b, true).unwrap();
+        let summary = Attachment::overview(&b, Scope::Selection).unwrap();
+        for (label, a) in [("sample", names), ("summary", summary)] {
+            let mut elapsed = Vec::new();
+            for _ in 0..7 {
+                let start = Instant::now();
+                for _ in 0..100 {
+                    assert!(!black_box(&a).stale(black_box(&b)));
+                }
+                elapsed.push(start.elapsed());
+            }
+            elapsed.sort();
+            eprintln!(
+                "{label}, 100 review checks, median {:?} ({elapsed:?})",
+                elapsed[3]
+            );
+            assert!(a.matches(&b));
+        }
+    }
+
+    #[test]
+    fn sampled_names_recheck_selection_beyond_the_rename_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..10_002 {
+            fs::write(dir.path().join(format!("photo-{i:05}.jpg")), b"").unwrap();
+        }
+        let mut b = Browser::new(dir.path().into());
+        loaded(&mut b);
+        b.select_box(0, 0..10_001, false);
+        let list = Attachment::entries(&b, true).unwrap();
+        assert!(list.matches(&b));
+        assert_eq!(list.lines.len(), 20);
+        assert!(list.selection.is_none(), "rename remains unavailable");
+        b.select(0, 10_000, false, true);
+        b.select(0, 10_001, false, true);
+        assert_eq!(b.tab(0).selected.len(), list.total);
+        assert!(!list.matches(&b));
+        assert!(list.stale(&b));
     }
 
     #[test]

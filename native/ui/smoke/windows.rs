@@ -331,7 +331,14 @@ pub(super) async fn check(
         .is_some_and(|task| !task.active() && task.skipped == 1));
     assert_eq!(fs::read(child.join(filename)).unwrap(), b"first");
     assert_eq!(fs::read(backup.join(filename)).unwrap(), b"backup");
-    second.update(cx, |_, w, cx| key("escape", w, cx)).unwrap();
+    second
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            w.click(("unfinished", 0usize), cx);
+            capture("task-skipped-small.png", w, cx);
+            key("escape", w, cx);
+        })
+        .unwrap();
     handle
         .update(cx, |_, w, cx| {
             view.update(cx, |v, cx| {

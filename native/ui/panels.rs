@@ -72,6 +72,35 @@ impl Files {
         cx: &mut Context<Self>,
     ) {
         let mods = event.keystroke.modifiers;
+        if matches!(self.panel, Panel::Tasks)
+            && !event.prefer_character_input
+            && (self.task_ui.review_key(&event.keystroke.key, mods)
+                || self.recovery_key(&event.keystroke.key, mods, cx))
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if event.keystroke.key == "f"
+            && !event.prefer_character_input
+            && !event.is_held
+            && !mods.alt
+            && !mods.shift
+            && !mods.function
+            && shortcuts::primary_modifier(mods)
+            && matches!(self.panel, Panel::Tasks)
+            && self.task_ui.filter_visible(&self.tasks)
+        {
+            self.input.update(cx, |field, cx| {
+                field.focus(w, cx);
+                field.select_all(w, cx);
+            });
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if event.keystroke.key != "tab"
             || self.explorer_visible()
             || event.prefer_character_input
@@ -120,7 +149,9 @@ impl Files {
             self.terminals.focus(window, cx);
             return;
         }
-        if matches!(self.panel, Panel::Tasks) && self.task_ui.cancel_confirmation() {
+        if matches!(self.panel, Panel::Tasks)
+            && (self.task_ui.cancel_confirmation() || self.clear_result_search(window, cx))
+        {
             self.dialog_focus.focus(window, cx);
             cx.notify();
             return;
@@ -431,7 +462,11 @@ impl Files {
             }
             Panel::Tasks => {
                 body = self.task_list(cx);
-                ("文件任务", "panel-tasks")
+                if let Some(title) = self.task_ui.review_title() {
+                    (title, "panel-retry")
+                } else {
+                    ("文件任务", "panel-tasks")
+                }
             }
             Panel::ConfirmTrash(preview) => {
                 let paths = preview.paths();

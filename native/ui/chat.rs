@@ -5,13 +5,16 @@ use history::{HistoryScope, Prior};
 mod local;
 mod manage;
 mod metadata;
-use metadata::{Details, Source};
+use metadata::{Details, Review, Source};
+#[cfg(all(test, unix, not(feature = "ui-smoke")))]
+mod offline;
 mod overview;
-use overview::Overview;
+use overview::Rows;
 mod plans;
 mod reports;
 mod sessions;
 mod sources;
+use sources::Mention;
 mod suggestions;
 pub(super) use plans::GroupMove;
 pub(super) use sources::Idea;
@@ -35,7 +38,9 @@ struct Attachment {
     total: usize,
     include_date: bool,
     items: Vec<Source>,
-    overview: Option<Overview>,
+    overview: Option<Vec<String>>,
+    rows: Option<Rows>,
+    review: Review,
     details: Details,
     label: String,
     lines: Vec<String>,
@@ -55,6 +60,7 @@ impl Attachment {
             include_date,
             selected,
             side,
+            review: Review::new(browser, selected),
             directory: Some(tab.path.clone()),
             ..Default::default()
         };
@@ -70,9 +76,20 @@ impl Attachment {
         } else {
             browser.entries(side).len()
         };
-        let selection = (selected && (2..=10_000).contains(&total) && !tab.select_after_load)
-            .then(|| browser.selected_items(side))
-            .filter(|paths| paths.len() == total);
+        if selected && (tab.select_after_load || tab.restoring_selection()) {
+            return None;
+        }
+        let (selection, rows) = match (selected, total) {
+            (true, 2..=10_000) => {
+                let paths = browser.selected_items(side);
+                if paths.len() != total {
+                    return None;
+                }
+                (Some(paths), None)
+            }
+            (true, 10_001..) => (None, Some(Rows::selection(browser)?)),
+            _ => (None, None),
+        };
         let count = if total > items.len() {
             format!("{total} 项 · 发前 {} 项", items.len())
         } else {
@@ -84,6 +101,7 @@ impl Attachment {
         let mut data = Self {
             label: format!("{} · {count}", Self::list_label(browser, selected)),
             selection,
+            rows,
             total,
             items,
             ..snapshot
@@ -107,6 +125,10 @@ struct Turn {
 }
 
 impl Turn {
+    fn send(&self, provider: Provider, history: Vec<Value>) -> Running {
+        assistant::ask_with_instructions(provider, self.request(), history, plans::INSTRUCTIONS)
+    }
+
     fn history_excerpt(&self) -> String {
         self.answer.chars().take(3000).collect()
     }
@@ -139,7 +161,7 @@ pub(super) struct Chat {
     pinned: Option<PathBuf>,
     show_history: bool,
     show_tools: bool,
-    mention: Option<String>,
+    mention: Option<Mention>,
     report: Option<(Box<Panel>, String)>,
     respondent: Option<Provider>,
     active: usize,
@@ -168,11 +190,11 @@ impl Chat {
             if matches!(event, InputEvent::Change) {
                 this.chat.show_tools = false;
                 this.chat.mention =
-                    sources::mention_query(&input.read(cx).value()).map(str::to_owned);
+                    sources::mention_query(&input.read(cx).value()).map(Mention::from);
                 cx.notify();
             } else if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
-                if this.chat.mention.is_some() {
-                    this.accept_reference(0, w, cx);
+                if let Some(mention) = &this.chat.mention {
+                    this.accept_reference(mention.cursor(), w, cx);
                 } else {
                     this.send_chat(w, cx);
                 }
@@ -443,18 +465,20 @@ impl Files {
             chat.turns.pop();
         }
         chat.respondent = Some(provider.clone());
-        chat.running = Some(assistant::ask_with_instructions(
-            provider,
-            turn.request(),
-            history,
-            plans::INSTRUCTIONS,
-        ));
+        chat.running = Some(turn.send(provider, history));
         if chat.turns.len() >= 30 {
             chat.turns.remove(0);
         }
         chat.turns.push(turn);
         chat.draft("", w, cx);
         chat.scroll.scroll_to_bottom();
+    }
+
+    fn can_refresh_attachment(&self, a: &Attachment) -> bool {
+        let tab = self.browser.tab(self.browser.active_pane);
+        (a.overview.is_some() || !a.items.is_empty())
+            && !self.detached()
+            && (!a.selected || !tab.selected.is_empty())
     }
 
     fn refresh_attachment(&mut self, w: &mut Window, cx: &mut Context<Self>) {

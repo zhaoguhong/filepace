@@ -222,6 +222,44 @@ impl Chat {
     }
 }
 
+// Only the hint in the composer and review dialog can reuse a prior check.
+// The browser assigns a fresh row version even across restored layouts.
+type ViewVersion = (u64, u64);
+
+#[derive(Clone, Default)]
+pub(super) struct Review {
+    original: Option<ViewVersion>,
+    last: std::cell::Cell<Option<(ViewVersion, bool)>>,
+}
+
+impl PartialEq for Review {
+    fn eq(&self, other: &Self) -> bool {
+        // A repaint while gathering optional metadata doesn't edit the draft.
+        self.original == other.original
+    }
+}
+
+impl Review {
+    fn version(b: &Browser, selected: bool) -> ViewVersion {
+        let side = b.active_pane;
+        (
+            b.row_version(side),
+            if selected {
+                b.selection_version(side)
+            } else {
+                0
+            },
+        )
+    }
+
+    pub(super) fn new(b: &Browser, selected: bool) -> Self {
+        Self {
+            original: Some(Self::version(b, selected)),
+            last: Default::default(),
+        }
+    }
+}
+
 impl Attachment {
     fn folder(browser: &Browser) -> Self {
         let side = browser.active_pane;
@@ -233,7 +271,6 @@ impl Attachment {
         }
     }
 
-    // Cheap UI hint. Full snapshot/order validation still runs at send time.
     pub(super) fn stale(&self, b: &Browser) -> bool {
         let Some(dir) = &self.directory else {
             return false;
@@ -242,29 +279,24 @@ impl Attachment {
         if self.side != b.active_pane || *dir != tab.path || tab.unavailable {
             return true;
         }
-        if let Some(overview) = &self.overview {
-            // Keep rendering bounded even if Select All covered 100,000 rows.
-            return overview.stale(b, self.selected, 64);
-        }
-        if self.items.is_empty() {
+        if self.items.is_empty() && self.rows.is_none() {
             return false;
         }
-        if self.selected {
-            self.total != tab.selected.len()
-                || self.items.iter().any(|s| !tab.selected.contains(&s.path))
-                || self
-                    .selection
-                    .as_ref()
-                    .is_some_and(|all| all.iter().any(|(p, _)| !tab.selected.contains(p)))
-        } else {
-            let entries = b.entries(self.side);
-            self.total != entries.len()
-                || self
-                    .items
-                    .iter()
-                    .zip(entries)
-                    .any(|(s, e)| s.path != e.path || s.modified != e.modified)
+        if tab.loading || (self.selected && (tab.select_after_load || tab.restoring_selection())) {
+            return true;
         }
+        let view = Review::version(b, self.selected);
+        if self.review.original == Some(view) {
+            return false;
+        }
+        if let Some((checked, stale)) = self.review.last.get()
+            && checked == view
+        {
+            return stale;
+        }
+        let stale = !self.matches(b);
+        self.review.last.set(Some((view, stale)));
+        stale
     }
 
     pub(super) fn remove_reference(&mut self, index: usize) {
@@ -325,7 +357,7 @@ impl Attachment {
         let d = &self.details;
         self.overview
             .iter()
-            .flat_map(|o| &o.lines)
+            .flatten()
             .chain(&d.disk)
             .chain(&d.analysis)
             .chain(d.folders.iter().filter(|_| d.show_folders))

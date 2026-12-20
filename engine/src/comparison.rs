@@ -276,19 +276,21 @@ impl Engine {
                     return Err("请勿重复提交同一个差异项目".into());
                 }
             }
-            let mut plan = plan_transfer(&paths, Some(report.root(1 - from)), true, &check)?;
+            let mut plan =
+                TransferPlan::prepare(state, id, &paths, Some(report.root(1 - from)), true)?;
             report.roots[0].check()?;
             report.roots[1].check()?;
             if plan.items.len() != rows.len() {
                 return Err("选择范围已变化，请重新对比".into());
             }
-            for ((source, _), i) in plan.items.iter().zip(rows) {
+            for (index, ((source, _), i)) in plan.items.iter().zip(rows).enumerate() {
                 check()?;
                 if report.rows[i].sides[from]
                     .as_ref()
                     .and_then(|item| item.snapshot.as_ref())
                     != Some(&source.snapshot)
                 {
+                    update(state, id, |task| task.failed_check(index));
                     return Err(format!(
                         "对比后源项目已变更，请重新对比：{}",
                         source.path.display()
@@ -300,9 +302,11 @@ impl Engine {
                 if let Some(folder) = plan.folder.as_ref() {
                     folder.check()?;
                 }
-                for (source, target) in &plan.items {
+                for (index, (source, target)) in plan.items.iter().enumerate() {
                     execution.checkpoint(id)?;
-                    source.check_transferable()?;
+                    source.check_transferable().inspect_err(|_| {
+                        update(state, id, |task| task.failed_check(index));
+                    })?;
                     let target = target.as_ref().ok_or("复制目标无效")?;
                     let expected = plan
                         .reviewed
@@ -314,6 +318,7 @@ impl Engine {
                         Some(snapshot) => snapshot.matches(target),
                     };
                     if !same {
+                        update(state, id, |task| task.failed_check(index));
                         return Err(format!(
                             "对比后目标已变更，请重新对比：{}",
                             target.display()

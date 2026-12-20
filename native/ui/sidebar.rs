@@ -455,7 +455,7 @@ impl Files {
             self.message = "正在推出磁盘，请稍候".into();
             return;
         }
-        if desktop.engine.tasks().iter().any(|t| t.active()) {
+        if desktop.engine.has_active() {
             self.message = "请等待文件任务完成后再推出磁盘".into();
             return;
         }

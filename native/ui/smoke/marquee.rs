@@ -48,12 +48,21 @@ fn release(w: &mut Window, cx: &mut App, to: Position) {
 }
 
 fn selected(v: &Files, side: usize) -> Vec<usize> {
-    v.browser
-        .entries(side)
+    let rows = v.browser.entries(side);
+    let selected = rows
         .iter()
         .enumerate()
         .filter_map(|(i, e)| v.browser.tab(side).selected.contains(&e.path).then_some(i))
-        .collect()
+        .collect::<Vec<_>>();
+    if let Some(&first) = selected.first() {
+        let drag = v.browser.drag_items(side, &rows[first].path);
+        assert_eq!(drag.len(), selected.len());
+        for ((path, folder), &i) in drag.iter().zip(&selected) {
+            assert_eq!(path, &rows[i].path);
+            assert_eq!(*folder, rows[i].is_dir);
+        }
+    }
+    selected
 }
 
 pub(super) fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui::AsyncApp) {

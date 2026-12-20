@@ -15,7 +15,7 @@ impl From<&Provider> for Connection {
 struct Conversation {
     pinned: Option<PathBuf>,
     input: Entity<TextareaState>,
-    mention: Option<String>,
+    mention: Option<Mention>,
     turns: Vec<Turn>,
     attachment: Option<Attachment>,
     history: HistoryScope,
@@ -311,6 +311,15 @@ impl Files {
         assert_eq!(c.input.read(cx).value().trim(), "连接前的草稿");
         c.draft("待发送 @会议纪要", w, cx);
         c.mention = Some("会议纪要".into());
+        // Simulate Enter between a row reorder and the next candidate draw.
+        let _ = self.references(self.chat.mention.as_ref().unwrap(), cx);
+        let side = self.browser.active_pane;
+        self.browser.sort_by(side, crate::browser::Sort::Name);
+        self.accept_reference(0, w, cx);
+        assert!(self.chat.attachment.is_none());
+        assert_eq!(self.chat.input.read(cx).value().trim(), "待发送 @会议纪要");
+        self.browser.sort_by(side, crate::browser::Sort::Name);
+        let _ = self.references(self.chat.mention.as_ref().unwrap(), cx);
         self.accept_reference(0, w, cx);
         let c = &mut self.chat;
         assert!(c.attachment.as_ref().is_some_and(|a| a.lines.len() == 1
@@ -330,7 +339,7 @@ impl Files {
         assert!(c.disconnected);
         c.select_provider(0, w, cx);
         assert!(!c.disconnected);
-        assert_eq!(c.mention.as_deref(), Some("文件"));
+        assert_eq!(c.mention.as_ref().map(Mention::query), Some("文件"));
         c.finish_scan(vec![second, first]);
         assert_eq!(c.active, 0);
         c.select_provider(1, w, cx);

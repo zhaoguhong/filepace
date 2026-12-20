@@ -59,6 +59,53 @@ const fn platform_label(mac: &'static str, windows: &'static str) -> &'static st
 
 const MOVE_TO_TRASH: &str = platform_label("移到废纸篓", "移到回收站");
 
+// A single poll can observe both a path rewrite and a new copy. Applying the
+// rewrite alone would miss an output below a non-recursive directory watcher.
+fn completed_destinations<'a>(tasks: &[&'a FileTask], reconciled: bool) -> Option<Vec<&'a Path>> {
+    let mut folders = Vec::new();
+    for task in tasks {
+        let destination = match task.kind.as_str() {
+            "copy" => task.copy_destination.as_deref()?,
+            "create" | "mkdir" | "zip" | "unzip" => task.output.as_deref()?.parent()?,
+            "move" | "rename" | "trash" | "undo" if reconciled => continue,
+            _ => return None,
+        };
+        if !folders.contains(&destination) {
+            folders.push(destination);
+        }
+    }
+    Some(folders)
+}
+
+#[test]
+fn simultaneous_rewrite_and_copy_still_refresh_the_copy_destination() {
+    let moved = FileTask {
+        kind: "move".into(),
+        ..Default::default()
+    };
+    let copy = FileTask {
+        kind: "copy".into(),
+        copy_destination: Some("album".into()),
+        output: Some("album/trip/first.jpg".into()),
+        ..Default::default()
+    };
+    let create = FileTask {
+        kind: "mkdir".into(),
+        output: Some("album/trip".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        completed_destinations(&[&moved, &copy, &create], true),
+        Some(vec![Path::new("album")])
+    );
+    assert!(completed_destinations(&[&moved, &copy], false).is_none());
+    let unscoped_copy = FileTask {
+        kind: "copy".into(),
+        ..Default::default()
+    };
+    assert!(completed_destinations(&[&unscoped_copy], false).is_none());
+}
+
 fn create_window(
     app: Shared,
     id: usize,
@@ -281,6 +328,11 @@ impl Files {
                 }
                 if matches!(event, InputEvent::Change) {
                     match &mut this.panel {
+                        Panel::Tasks => {
+                            this.filter_task_results(value, cx);
+                            cx.notify();
+                            return;
+                        }
                         Panel::Trash(view) => view.filter(&value),
                         Panel::Compare(view) => view.filter(&value),
                         Panel::Duplicates(view) => view.filter(&value),
@@ -316,7 +368,7 @@ impl Files {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let engine = shared.borrow().engine.clone();
-        let tasks = engine.tasks();
+        let tasks = engine.task_summaries();
         let panel = if id == 0 && tasks.iter().any(|t| !t.errors.is_empty()) {
             Panel::Tasks
         } else {
@@ -499,7 +551,7 @@ impl Files {
                 self.tree.cache.invalidate(&changes);
                 self.save();
             }
-            let latest = self.engine.tasks();
+            let latest = self.engine.task_summaries();
             let completed: Vec<_> = latest
                 .iter()
                 .filter(|task| {
@@ -511,8 +563,13 @@ impl Files {
                 if completed.iter().any(|task| task.kind == "metadata") {
                     self.refresh_tags(cx);
                 }
-                if changes.is_empty() {
-                    self.browser.refresh();
+                match completed_destinations(&completed, !changes.is_empty()) {
+                    Some(folders) if !folders.is_empty() => {
+                        self.browser.refresh_destinations(&folders);
+                        self.tree.cache.refresh_destinations(&folders);
+                    }
+                    Some(_) => {}
+                    None => self.browser.refresh(),
                 }
                 if let Some(message) = panels::task_notice(&completed) {
                     self.message = message;
@@ -548,7 +605,9 @@ impl Files {
                     }
                 }
             }
+            self.task_ui.reconcile(&latest, &self.engine);
             self.tasks = latest;
+            self.refresh_filtered_reviews(cx);
             self.revision = revision;
             changed = true;
         }
@@ -849,7 +908,7 @@ impl Files {
 
     fn submitted_to(&mut self, side: usize, result: Result<String, String>) {
         if let Ok(id) = &result {
-            self.browser.tab_mut(side).output_task = Some(id.clone());
+            self.browser.expect_output(side, id);
         }
         self.submitted(result);
     }

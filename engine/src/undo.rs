@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -12,11 +12,15 @@ use crate::{
     transfer::{Source, Transfer},
     update, FileChange, Shared,
 };
+mod review;
+pub(crate) use review::{ExpectedUndo, MoveToken};
+pub use review::{MoveUndo, UndoMovePreview, UndoMoveStep};
 
 pub(crate) enum Change {
     BatchRename(std::sync::Arc<[crate::batch_rename::Renamed]>),
     Moved {
         from: PathBuf,
+        original_parent: Identity,
         to: PathBuf,
         identity: Identity,
     },
@@ -26,18 +30,35 @@ pub(crate) enum Change {
     },
     RemovedDirectory {
         from: PathBuf,
+        original_parent: Identity,
+        original: Identity,
         to: PathBuf,
         permissions: fs::Permissions,
+        // Mirror the forward count. A merge of a nonempty directory
+        // counts its children, while a staged tree counts every entry.
+        counted: bool,
     },
+}
+
+pub(crate) struct RestoredFolder {
+    directory: Directory,
+    original: Identity,
+    permissions: fs::Permissions,
 }
 
 pub(crate) struct UndoRecord {
     pub(crate) label: &'static str,
+    pub(crate) origin: Option<MoveToken>,
     pub(crate) changes: Vec<Change>,
-    pub(crate) pending_modes: Vec<(Directory, fs::Permissions)>,
+    pub(crate) pending_modes: Vec<RestoredFolder>,
 }
 
-pub(crate) fn record(shared: &Shared, label: &'static str, changes: Vec<Change>) {
+pub(crate) fn record(
+    shared: &Shared,
+    label: &'static str,
+    changes: Vec<Change>,
+    move_id: Option<&str>,
+) {
     if changes.is_empty() {
         return;
     }
@@ -47,6 +68,7 @@ pub(crate) fn record(shared: &Shared, label: &'static str, changes: Vec<Change>)
     }
     history.push(UndoRecord {
         label,
+        origin: move_id.map(MoveToken::new),
         changes,
         pending_modes: Vec::new(),
     });
@@ -62,15 +84,24 @@ fn verify_item(path: &Path, identity: &Identity) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_original(path: &Path) -> Result<(), String> {
+fn verify_original(path: &Path, shared: &Shared, id: &str) -> Result<(), String> {
     check_ancestors(path).map_err(|error| error.to_string())?;
     if !missing(path).map_err(|error| error.to_string())? {
+        update(shared, id, |task| {
+            task.undo_conflict = Some(path.to_owned())
+        });
         return Err(format!("原位置已有同名项目：{}", path.display()));
     }
     Ok(())
 }
 
-fn verify_move(from: &Path, to: &Path, identity: &Identity) -> Result<(), String> {
+fn verify_move(
+    from: &Path,
+    to: &Path,
+    identity: &Identity,
+    shared: &Shared,
+    id: &str,
+) -> Result<(), String> {
     verify_item(to, identity)?;
     // On case-insensitive volumes the old spelling may still resolve to
     // the item we just renamed. The commit still uses rename_exclusive.
@@ -84,12 +115,74 @@ fn verify_move(from: &Path, to: &Path, identity: &Identity) -> Result<(), String
     {
         return Ok(());
     }
-    verify_original(from)
+    verify_original(from, shared, id)
+}
+
+fn verify_parent(
+    from: &Path,
+    original: &Identity,
+    recreated: &HashMap<PathBuf, Identity>,
+) -> Result<(), String> {
+    let parent = from.parent().ok_or("原位置无效")?;
+    let expected = recreated.get(parent).unwrap_or(original);
+    match Identity::at(parent) {
+        Ok(found) if &found == expected => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            Err(format!("原文件夹已不存在：{}", parent.display()))
+        }
+        _ => Err(format!(
+            "原文件夹已变更，请核对后再撤销：{}",
+            parent.display()
+        )),
+    }
+}
+
+/// An earlier move out of an album can precede a later merge that removed
+/// the album itself. Reconnect those earlier records only for the exact
+/// folder identity restored by this undo, never by pathname alone.
+fn reconnect_parents(shared: &Shared, restored: &[RestoredFolder]) {
+    if restored.is_empty() {
+        return;
+    }
+    let known: HashMap<_, _> = restored
+        .iter()
+        .map(|folder| (folder.directory.path.as_path(), folder))
+        .collect();
+    for record in shared.undo.lock().unwrap().iter_mut() {
+        for change in &mut record.changes {
+            let (from, parent) = match change {
+                Change::Moved {
+                    from,
+                    original_parent,
+                    ..
+                }
+                | Change::RemovedDirectory {
+                    from,
+                    original_parent,
+                    ..
+                } => (from, original_parent),
+                _ => continue,
+            };
+            if let Some(folder) = from.parent().and_then(|p| known.get(p)) {
+                if *parent == folder.original {
+                    *parent = folder.directory.identity().clone();
+                    if let Some(origin) = record.origin.as_mut() {
+                        origin.attempt += 1;
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Result<(), String> {
-    for (dir, _) in &record.pending_modes {
+    // Merged and cross-volume moves can remove the original parent. Trust
+    // only directories recreated by this undo, including a previous attempt.
+    let mut recreated = HashMap::new();
+    for folder in &record.pending_modes {
+        let dir = &folder.directory;
         dir.check()?;
+        recreated.insert(dir.path.clone(), dir.identity().clone());
     }
     let restoring: HashSet<_> = record
         .changes
@@ -104,24 +197,33 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
         if cancelled(shared, id) {
             return Err("任务已取消".into());
         }
-        let from = match change {
+        let (from, original_parent) = match change {
             Change::BatchRename(_) => continue,
-            Change::Moved { from, to, identity } => {
-                verify_move(from, to, identity)?;
-                from
+            Change::Moved {
+                from,
+                to,
+                identity,
+                original_parent,
+            } => {
+                verify_move(from, to, identity, shared, id)?;
+                (from, original_parent)
             }
             Change::MadeDirectory { path, identity } => {
                 verify_item(path, identity)?;
                 continue;
             }
-            Change::RemovedDirectory { from, .. } => {
-                verify_original(from)?;
-                from
+            Change::RemovedDirectory {
+                from,
+                original_parent,
+                ..
+            } => {
+                verify_original(from, shared, id)?;
+                (from, original_parent)
             }
         };
         let parent = from.parent().ok_or("原位置无效")?;
-        if !parent.is_dir() && !restoring.contains(parent) {
-            return Err(format!("原文件夹已不存在：{}", parent.display()));
+        if !restoring.contains(parent) {
+            verify_parent(from, original_parent, &recreated)?;
         }
     }
 
@@ -135,11 +237,17 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
         }
         match change {
             Change::BatchRename(changes) => crate::batch_rename::reverse(changes, shared, id)?,
-            Change::Moved { from, to, identity } => {
+            Change::Moved {
+                from,
+                to,
+                identity,
+                original_parent,
+            } => {
                 update(shared, id, |task| task.current = strpath(to));
                 #[cfg(windows)]
                 let _paused = crate::directory_watches::pause(to);
-                verify_move(from, to, identity)?;
+                verify_move(from, to, identity, shared, id)?;
+                verify_parent(from, original_parent, &recreated)?;
                 match rename_exclusive(to, from) {
                     Ok(()) => update(shared, id, |task| {
                         task.completed += 1;
@@ -153,6 +261,11 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
                         let source = Source::at(to.clone())?;
                         verify_item(to, identity)?;
                         let parent = Directory::parent(from).map_err(|error| error.to_string())?;
+                        if parent.identity()
+                            != recreated.get(&parent.path).unwrap_or(original_parent)
+                        {
+                            return Err(format!("原文件夹已变更：{}", parent.path.display()));
+                        }
                         let mut operation = Transfer::new(shared, id, true);
                         let result = operation.stage(&source, from, &parent, None);
                         update(shared, id, |task| {
@@ -181,10 +294,14 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
             }
             Change::RemovedDirectory {
                 from,
+                original_parent,
+                original,
                 to,
                 permissions,
+                counted,
             } => {
-                verify_original(from)?;
+                verify_original(from, shared, id)?;
+                verify_parent(from, original_parent, &recreated)?;
                 #[cfg(unix)]
                 let created = {
                     use std::os::unix::fs::DirBuilderExt;
@@ -194,9 +311,15 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
                 let created = fs::create_dir(from);
                 created.map_err(|error| error.to_string())?;
                 let directory = Directory::at(from).map_err(|e| e.to_string())?;
-                record.pending_modes.push((directory, permissions.clone()));
+                recreated.insert(from.clone(), directory.identity().clone());
+                record.pending_modes.push(RestoredFolder {
+                    directory,
+                    original: original.clone(),
+                    permissions: permissions.clone(),
+                });
                 restored.insert(to.clone(), strpath(from));
                 update(shared, id, |task| {
+                    task.completed += u64::from(*counted);
                     task.file_changes.push(FileChange {
                         from: strpath(from),
                         to: Some(strpath(from)),
@@ -209,7 +332,10 @@ pub(crate) fn reverse(record: &mut UndoRecord, shared: &Shared, id: &str) -> Res
     }
     // Parents were recreated first. Restore their access modes last so a
     // restrictive parent never blocks child restoration or a later retry.
-    while let Some((dir, permissions)) = record.pending_modes.last() {
+    reconnect_parents(shared, &record.pending_modes);
+    while let Some(folder) = record.pending_modes.last() {
+        let dir = &folder.directory;
+        let permissions = &folder.permissions;
         dir.check()?;
         #[cfg(unix)]
         {
@@ -258,6 +384,7 @@ mod tests {
         );
         let mut record = UndoRecord {
             label: "撤销移动",
+            origin: None,
             changes: Vec::new(),
             pending_modes: Vec::new(),
         };
@@ -320,6 +447,7 @@ mod tests {
             .insert("task".into(), TaskState::default());
         let mut record = UndoRecord {
             label: "撤销移动",
+            origin: None,
             changes: Vec::new(),
             pending_modes: Vec::new(),
         };
@@ -335,6 +463,7 @@ mod tests {
         rename_exclusive(&from, &to).unwrap();
         record.changes.push(Change::Moved {
             from: from.clone(),
+            original_parent: Identity::at(from.parent().unwrap()).unwrap(),
             to: to.clone(),
             identity: Identity::at(&to).unwrap(),
         });

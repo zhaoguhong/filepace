@@ -573,14 +573,16 @@ pub(super) async fn check_split(
         key("escape", w, cx);
         draw(w, cx);
         assert!(matches!(first.read(cx).panel, Panel::None));
+        // Release the temporary installer here. AppKit can exit without
+        // dropping the entire desktop after the last window closes.
         assert_eq!(
             first
                 .read(cx)
                 .shared
-                .borrow()
+                .borrow_mut()
                 .update
                 .ready
-                .as_ref()
+                .take()
                 .unwrap()
                 .version(),
             "test"

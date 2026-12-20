@@ -17,6 +17,7 @@ pub use search::{CATEGORIES, Search, SearchFields};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -70,6 +71,12 @@ pub struct Tab {
     pub sort: Sort,
     pub descending: bool,
     pub selected: HashSet<PathBuf>,
+    // User gestures can change the selection without rebuilding the rows.
+    // Interpret this counter only together with Browser::row_version.
+    selection_version: u64,
+    // Bounds in this projection, possibly with holes after a toggle or a
+    // grid selection. The path set is authoritative. None means scan all.
+    selection_span: Option<Range<usize>>,
     pub scroll: f32,
     pub loading: bool,
     pub select_after_load: bool,
@@ -103,6 +110,8 @@ impl Tab {
             sort: Sort::Name,
             descending: false,
             selected: HashSet::new(),
+            selection_version: 0,
+            selection_span: None,
             scroll: 0.0,
             loading: false,
             select_after_load: false,
@@ -155,6 +164,7 @@ impl Tab {
 
     fn clear_paths(&mut self) {
         self.selection_parent = None;
+        self.selection_span = None;
         if self.selected.capacity() > 4096 {
             self.selected = HashSet::new();
         } else {
@@ -162,11 +172,16 @@ impl Tab {
         }
     }
 
-    fn clear_selection(&mut self) {
-        self.missing_selection = 0;
+    fn edit_selection(&mut self) {
+        self.selection_version = self.selection_version.wrapping_add(1);
         self.output_task = None;
         self.pending_reveal = None;
         self.select_after_load = false;
+    }
+
+    fn clear_selection(&mut self) {
+        self.missing_selection = 0;
+        self.edit_selection();
         self.clear_paths();
         self.anchor_index = None;
         self.anchor = None;
@@ -175,6 +190,8 @@ impl Tab {
     }
 
     fn select_rows(&mut self, rows: &[Arc<Entry>]) {
+        self.edit_selection();
+        self.selection_span = Some(0..rows.len());
         self.missing_selection = 0;
         self.selected = rows.iter().map(|row| row.path.clone()).collect();
         self.selection_parent = self.search.is_empty().then(|| self.path.clone());
@@ -182,6 +199,95 @@ impl Tab {
         self.anchor = rows.first().map(|row| row.path.clone());
         self.lead = rows.last().map(|row| row.path.clone());
         self.lead_index = rows.len().checked_sub(1);
+    }
+
+    // Call before adding paths. An existing selection without known bounds
+    // (e.g. restored after sorting) must continue to scan the entire list.
+    fn include_rows(&mut self, added: Range<usize>) {
+        if self.selected.is_empty() {
+            self.selection_span = Some(added);
+        } else if let Some(span) = &mut self.selection_span {
+            span.start = span.start.min(added.start);
+            span.end = span.end.max(added.end);
+        }
+    }
+
+    fn resize_range(&mut self, rows: &[Arc<Entry>], index: usize) -> bool {
+        let (Some(anchor), Some(lead)) = (self.anchor_index, self.lead_index) else {
+            return false;
+        };
+        let old = anchor.min(lead)..anchor.max(lead) + 1;
+        if self.selection_span.as_ref() != Some(&old) || self.selected.len() != old.len() {
+            return false;
+        }
+        let new = anchor.min(index)..anchor.max(index) + 1;
+        if new.len() < old.len() / 2 {
+            return false; // Rebuild a small selection and release the large allocation.
+        }
+        // Both ranges include the anchor, even when Shift crosses it.
+        for i in (old.start..new.start).chain(new.end..old.end) {
+            self.selected.remove(&rows[i].path);
+        }
+        for i in (new.start..old.start).chain(old.end..new.end) {
+            self.selected.insert(rows[i].path.clone());
+        }
+        self.selection_span = Some(new);
+        true
+    }
+
+    // A watcher can add or remove a run of entries anywhere in a sorted
+    // folder. Check both sides of the edit before changing a single path.
+    fn keep_snapshot_selection(&mut self, old: &[Arc<Entry>], new: &[Arc<Entry>]) -> bool {
+        let same_path =
+            |(a, b): (&Arc<Entry>, &Arc<Entry>)| a.path.as_os_str() == b.path.as_os_str();
+        if old.len() == new.len() {
+            return old.iter().zip(new).all(same_path);
+        }
+        if self.loading || self.error.is_some() {
+            return false;
+        }
+        let start = old
+            .iter()
+            .zip(new)
+            .take_while(|pair| same_path(*pair))
+            .count();
+        let tail = old.len().min(new.len()) - start;
+        let before = old.len() - tail;
+        let after = new.len() - tail;
+        if !old[before..].iter().zip(&new[after..]).all(same_path) {
+            return false;
+        }
+        for row in &old[start..before] {
+            self.selected.remove(&row.path);
+        }
+        let shift = |path: &mut Option<PathBuf>, index: &mut Option<usize>| {
+            path.take_if(|p| !self.selected.contains(p));
+            if path.is_none() {
+                *index = None;
+            } else if let Some(i) = index
+                && *i >= before
+            {
+                *i = *i - before + after;
+            }
+        };
+        shift(&mut self.anchor, &mut self.anchor_index);
+        shift(&mut self.lead, &mut self.lead_index);
+        true
+    }
+
+    fn resolve_endpoints(&mut self, rows: &[Arc<Entry>]) {
+        let resolve = |path: &Option<PathBuf>, index: Option<usize>| {
+            let path = path.as_ref()?;
+            index
+                .filter(|&i| rows.get(i).is_some_and(|row| row.path == *path))
+                .or_else(|| rows.iter().position(|row| row.path == *path))
+        };
+        self.lead_index = resolve(&self.lead, self.lead_index);
+        self.anchor_index = if self.anchor == self.lead {
+            self.lead_index
+        } else {
+            resolve(&self.anchor, self.anchor_index)
+        };
     }
 
     pub fn search_text(&self) -> &str {
@@ -289,17 +395,71 @@ impl Browser {
         self.row_versions[side]
     }
 
+    pub fn selection_version(&self, side: usize) -> u64 {
+        self.tab(side).selection_version
+    }
+
+    fn invalidate_rows(&mut self, side: usize) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // A reviewed file list can outlive the pane or even its Browser when
+        // a workspace is restored. Never reuse another projection's version.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.row_versions[side] = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.tab_mut(side).selection_span = None;
+    }
+
     fn visible(&self) -> std::ops::RangeInclusive<usize> {
         0..=usize::from(self.split)
     }
 
     fn sync_side(&mut self, side: usize) {
-        // Keep the peer's projections, including both auxiliary columns.
-        // The directory cache still shares subscriptions across both panes.
-        self.columns[side * 2] = Default::default();
-        self.columns[side * 2 + 1] = Default::default();
+        self.sync_sides([side == 0, side == 1], [None, None]);
+    }
+
+    fn sync_sides(&mut self, dirty: [bool; 2], renamed: [Option<Vec<PathBuf>>; 2]) {
+        if !dirty.contains(&true) {
+            return;
+        }
+        for (side, &changed) in dirty.iter().enumerate() {
+            if changed {
+                self.columns[side * 2] = Default::default();
+                self.columns[side * 2 + 1] = Default::default();
+            }
+        }
         self.subscribe();
-        self.update_rows(side);
+        for (side, paths) in renamed.into_iter().enumerate() {
+            if !dirty[side] {
+                continue;
+            }
+            // A refresh keeps the old projection until polling delivers new
+            // rows. Only the rewritten paths may be missing in the meantime.
+            if let Some(paths) = paths
+                && self
+                    .directories
+                    .get(&self.tab(side).query(self.show_hidden))
+                    .is_some_and(|l| l.loading())
+            {
+                self.invalidate_rows(side);
+                let pane = &mut self.panes[side];
+                let tab = &mut pane.tabs[pane.active];
+                let rows = &self.rows[side];
+                tab.loading = true;
+                tab.error = None;
+                // Require the exact spelling while the old entries are
+                // displayed. The completed scan resolves path aliases.
+                tab.missing_selection = paths
+                    .iter()
+                    .filter(|path| {
+                        !rows
+                            .iter()
+                            .any(|row| row.path.as_os_str() == path.as_os_str())
+                    })
+                    .count();
+                tab.resolve_endpoints(rows);
+            } else {
+                self.update_rows(side);
+            }
+        }
     }
 
     fn sync(&mut self) {
@@ -320,7 +480,7 @@ impl Browser {
     }
 
     fn project(&mut self, side: usize, snapshot_only: bool) {
-        self.row_versions[side] += 1;
+        self.invalidate_rows(side);
         let pane = &mut self.panes[side];
         let tab = &mut pane.tabs[pane.active];
         let Some(listing) = self.directories.get(&tab.query(self.show_hidden)) else {
@@ -371,11 +531,7 @@ impl Browser {
             }),
         }
         if let Some(previous) = previous
-            && previous.len() == rows.len()
-            && previous
-                .iter()
-                .zip(rows.iter())
-                .all(|(a, b)| a.path.as_os_str() == b.path.as_os_str())
+            && tab.keep_snapshot_selection(&previous, rows)
         {
             return;
         }
@@ -409,18 +565,7 @@ impl Browser {
             tab.anchor.take_if(|path| !tab.selected.contains(path));
             tab.lead.take_if(|path| !tab.selected.contains(path));
         }
-        // Resolve a path only when the projection changes. Repeated arrow
-        // presses in a large folder can then advance by index in constant time.
-        let resolve = |path: &Option<PathBuf>| {
-            path.as_ref()
-                .and_then(|path| rows.iter().position(|row| row.path == *path))
-        };
-        tab.lead_index = resolve(&tab.lead);
-        tab.anchor_index = if tab.anchor == tab.lead {
-            tab.lead_index
-        } else {
-            resolve(&tab.anchor)
-        };
+        tab.resolve_endpoints(rows);
     }
 
     /// Drain ready batches and directory notifications without waiting on I/O.
@@ -440,15 +585,27 @@ impl Browser {
 
     pub fn refresh(&mut self) {
         self.directories.refresh();
-        self.refresh_columns(None);
+        self.mark_refresh(None);
+    }
+
+    pub fn refresh_destinations(&mut self, folders: &[&Path]) {
+        let changed = self.directories.refresh_destinations(folders);
+        self.mark_refresh(Some(&changed));
+    }
+
+    fn mark_refresh(&mut self, changed: Option<&[Query]>) {
+        self.refresh_columns(changed);
         for side in self.visible() {
             let query = self.tab(side).query(self.show_hidden);
+            if changed.is_some_and(|queries| !queries.contains(&query)) {
+                continue;
+            }
             if self
                 .directories
                 .get(&query)
                 .is_some_and(|listing| listing.loading())
             {
-                self.row_versions[side] += 1;
+                self.invalidate_rows(side);
                 let tab = self.tab_mut(side);
                 tab.loading = true;
                 tab.error = None;
@@ -631,7 +788,7 @@ impl Browser {
         tab.clear_selection();
         if narrowing {
             // Reuse the already sorted subset on each additional keystroke.
-            self.row_versions[side] += 1;
+            self.invalidate_rows(side);
             self.rows[side].retain(|row| row.matches(&needle));
         } else {
             self.update_rows(side);
@@ -655,8 +812,13 @@ impl Browser {
         if !tab.search.is_empty() {
             let query = tab.query(hidden);
             self.directories.refresh_existing(&query);
+            // Only a pane subscribed to this exact search also starts loading.
+            // Leave unrelated selections, side columns and gestures intact.
+            if self.split && self.tab(1 - side).query(hidden) == query {
+                self.update_rows(1 - side);
+            }
         }
-        self.sync();
+        self.sync_side(side);
     }
 
     pub fn change_search(&mut self, side: usize, exhaustive: bool) {
@@ -677,7 +839,7 @@ impl Browser {
         let tab = self.tab(side);
         if sort == Sort::Name && tab.sort == sort && !tab.loading && !tab.restoring_selection() {
             // Name order is total, with directories first in either direction.
-            self.row_versions[side] += 1;
+            self.invalidate_rows(side);
             let rows = &mut self.rows[side];
             let folders = rows.partition_point(|row| row.is_dir);
             let len = rows.len();
@@ -721,42 +883,70 @@ impl Browser {
             // An explicit new selection supersedes restoration, even with Shift.
             tab.clear_selection();
         }
-        tab.output_task = None;
-        tab.pending_reveal = None;
-        tab.select_after_load = false;
+        let resized = extend && !toggle && tab.resize_range(rows, index);
+        tab.edit_selection();
         let path = &row.path;
+        tab.lead = Some(path.clone());
+        tab.lead_index = Some(index);
+        if resized {
+            return;
+        }
         if !toggle {
             tab.clear_paths();
             tab.selection_parent = tab.search.is_empty().then(|| tab.path.clone());
         }
         if extend && let Some(anchor) = tab.anchor_index {
-            tab.selected.extend(
-                rows[anchor.min(index)..=anchor.max(index)]
-                    .iter()
-                    .map(|row| row.path.clone()),
-            );
+            let range = anchor.min(index)..anchor.max(index) + 1;
+            tab.include_rows(range.clone());
+            tab.selected
+                .extend(rows[range].iter().map(|row| row.path.clone()));
         } else {
             if !toggle || !tab.selected.remove(path) {
+                tab.include_rows(index..index + 1);
                 tab.selected.insert(path.clone());
             }
             tab.anchor_index = Some(index);
             tab.anchor = Some(path.clone());
         }
-        tab.lead = Some(path.clone());
-        tab.lead_index = Some(index);
     }
 
-    // Keep the current filter or search available in its original tab. A
-    // pending location must never become an actionable, invisible selection.
+    // Locating one result should not replace a batch, a pending select-all
+    // or a filtered view. Keep the original tab available in that case.
     pub fn reveal_result(&mut self, side: usize, path: &Path) {
-        let Some(parent) = path.parent() else { return };
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return;
+        };
         let tab = self.tab(side);
-        if tab.path != parent || !tab.filter.is_empty() || !tab.search.is_empty() {
-            self.new_tab(side, parent.to_owned());
+        let same = changes::path_key(&tab.path) == changes::path_key(parent);
+        if !same
+            || !tab.filter.is_empty()
+            || !tab.search.is_empty()
+            || tab.selected.len() > 1
+            || tab.select_after_load
+            || tab.restoring_selection()
+        {
+            self.new_tab(
+                side,
+                if same {
+                    tab.path.clone()
+                } else {
+                    parent.to_owned()
+                },
+            );
         }
         let tab = self.tab_mut(side);
         tab.clear_selection();
-        tab.pending_reveal = Some(Ok(path.to_owned()));
+        tab.pending_reveal = Some(Ok(tab.path.join(name)));
+    }
+
+    pub fn expect_output(&mut self, side: usize, id: &str) {
+        // A copy into the other pane must not redirect an existing batch
+        // selection to the first result. Check at submission, before the user
+        // can switch focus while the transfer waits for a conflict decision.
+        let tab = self.tab(side);
+        if side == self.active_pane || (tab.selected.len() <= 1 && !tab.select_after_load) {
+            self.tab_mut(side).output_task = Some(id.to_owned());
+        }
     }
 
     // Resolve only within the intended tab. Workers canonicalize the parent
@@ -788,6 +978,8 @@ impl Browser {
         let Some(index) = self.rows[side].iter().position(|row| row.path == path) else {
             return Some(Err(path));
         };
+        tab.edit_selection();
+        tab.include_rows(index..index + 1);
         tab.selected.insert(path.clone());
         tab.anchor_index = Some(index);
         tab.anchor = Some(path.clone());
@@ -802,9 +994,7 @@ impl Browser {
         if !toggle || tab.restoring_selection() {
             tab.clear_selection();
         }
-        tab.output_task = None;
-        tab.pending_reveal = None;
-        tab.select_after_load = false;
+        tab.edit_selection();
         if tab.selected.is_empty() && tab.search.is_empty() {
             tab.selection_parent = Some(tab.path.clone());
         }
@@ -814,6 +1004,7 @@ impl Browser {
                 continue;
             };
             if !toggle || !tab.selected.remove(&row.path) {
+                tab.include_rows(index..index + 1);
                 tab.selected.insert(row.path.clone());
             }
             if first {
@@ -829,8 +1020,6 @@ impl Browser {
     }
 
     pub fn select_all(&mut self, side: usize) {
-        self.tab_mut(side).output_task = None;
-        self.tab_mut(side).pending_reveal = None;
         let pane = &mut self.panes[side];
         let tab = &mut pane.tabs[pane.active];
         if tab.loading {
@@ -864,8 +1053,9 @@ impl Browser {
 
     /// A partially restored selection cannot be submitted as a smaller job.
     fn map_selected<T>(&self, side: usize, f: impl Fn(&Entry) -> T) -> Vec<T> {
-        let selected = &self.tab(side).selected;
-        if selected.is_empty() || self.tab(side).restoring_selection() {
+        let tab = self.tab(side);
+        let selected = &tab.selected;
+        if selected.is_empty() || tab.restoring_selection() {
             return Vec::new();
         }
         if selected.len() == 1
@@ -875,7 +1065,15 @@ impl Browser {
         {
             return vec![f(row)];
         }
-        let items: Vec<_> = self.rows[side]
+        // Always check membership and completeness, including for a narrow
+        // marquee whose first and last hit need not bound the selected rows.
+        let rows = self.entries(side);
+        let rows = tab
+            .selection_span
+            .clone()
+            .and_then(|span| rows.get(span))
+            .unwrap_or(rows);
+        let items: Vec<_> = rows
             .iter()
             .filter(|row| selected.contains(&row.path))
             .map(|row| f(row))

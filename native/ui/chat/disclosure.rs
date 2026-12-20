@@ -63,12 +63,28 @@ impl Files {
         bar
     }
 
-    fn attachment_choices(&self, cx: &Context<Self>) -> Div {
+    fn attachment_choices(&self, stale: bool, cx: &Context<Self>) -> Div {
         let p = colors(cx);
         let mut bar = row().flex_wrap().gap_1().text_xs();
         let attachment = self.chat.attachment.as_ref();
         let overview = attachment.is_some_and(|a| a.overview.is_some());
-        if !self.detached() && (attachment.is_none() || overview) {
+        if stale {
+            if let Some(a) = attachment.filter(|a| self.can_refresh_attachment(a)) {
+                let label = if a.overview.is_some() {
+                    "更新概况"
+                } else {
+                    "更新清单"
+                };
+                bar = bar.child(
+                    control("scope-refresh", "refresh-cw", label, p)
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.refresh_attachment(w, cx);
+                            this.dialog_focus.focus(w, cx);
+                        }))
+                        .test_support(),
+                );
+            }
+        } else if !self.detached() && (attachment.is_none() || overview) {
             let selected = !self
                 .browser
                 .tab(self.browser.active_pane)
@@ -220,8 +236,17 @@ impl Files {
             });
         // Show the question and lightweight summary above the controls, even
         // in a small window. A long list stays below its editing controls.
-        let controls = self.attachment_choices(cx);
-        if short {
+        let stale = attachment.is_some_and(|a| a.stale(&self.browser));
+        let controls = self.attachment_choices(stale, cx);
+        if stale {
+            content =
+                content
+                    .child(div().text_color(p.danger).child(
+                        "附件与当前列表或选区不符，暂不能发送。请核对位置后更新或移除附件。",
+                    ))
+                    .child(controls)
+                    .child(current);
+        } else if short {
             content = content.child(current).child(controls);
             if !self.detached() {
                 content = content.child(div().text_xs().text_color(p.muted).child(
@@ -284,7 +309,8 @@ impl Files {
                         .test_support(),
                 )
                 .when(
-                    !chat.busy()
+                    !stale
+                        && !chat.busy()
                         && !chat.input.read(cx).value().trim().is_empty()
                         && chat.providers.get(chat.active).is_some(),
                     |el| {

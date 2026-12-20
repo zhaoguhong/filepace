@@ -310,8 +310,16 @@ fn main() -> Result<(), String> {
                 ),
             ]);
             ui::menus::install(cx);
-            cx.on_window_closed(|cx, _: WindowId| {
+            // AppKit can terminate without unwinding main. Release only the
+            // smoke fixture we created, after the last window has saved it.
+            #[cfg(all(feature = "ui-smoke", target_os = "macos"))]
+            let mut smoke_fixture = Some(fixture);
+            cx.on_window_closed(move |cx, _: WindowId| {
                 if cx.windows().is_empty() {
+                    #[cfg(all(feature = "ui-smoke", target_os = "macos"))]
+                    if let Some(fixture) = smoke_fixture.take() {
+                        fixture.close().expect("remove isolated smoke fixture");
+                    }
                     cx.quit();
                 }
             })

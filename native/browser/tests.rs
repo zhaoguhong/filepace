@@ -218,6 +218,62 @@ fn cancelled_reads_cannot_publish_over_newer_locations_or_filter_changes() {
 }
 
 #[test]
+fn searching_and_cancelling_preserve_the_other_panes_rows_columns_and_selection() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let sub = path.join("相册");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("嵌套.jpg"), b"nested").unwrap();
+    for name in ["a.jpg", "b.jpg", "c.txt"] {
+        fs::write(path.join(name), name).unwrap();
+    }
+    let mut b = Browser::new(path.to_owned());
+    b.toggle_split();
+    b.set_columns([None, None, Some(path.to_owned()), Some(sub.clone())]);
+    settle(&mut b);
+    until(&mut b, |b| !b.column(3).loading);
+    b.set_filter(1, ".jpg".into());
+    b.sort_by(1, Sort::Name);
+    b.select(1, 0, false, false);
+    b.select(1, 1, true, false);
+    b.tab_mut(1).scroll = -40.;
+    b.focus(0);
+    let version = b.row_version(1);
+    let check_peer = |b: &Browser| {
+        assert_eq!(b.active_pane, 0);
+        assert_eq!(b.row_version(1), version);
+        assert_eq!(b.column(2).entries[0].path, sub);
+        assert_eq!(b.column(3).entries[0].path, sub.join("嵌套.jpg"));
+        assert_eq!(b.tab(1).filter, ".jpg");
+        assert_eq!(b.tab(1).scroll, -40.);
+        assert_eq!(b.lead(1), Some(1));
+        assert_eq!(
+            b.selected_paths(1),
+            [path.join("b.jpg"), path.join("a.jpg")]
+        );
+    };
+    let query = Search::new(SearchFields {
+        query: "嵌套".into(),
+        exhaustive: true,
+        ..Default::default()
+    })
+    .unwrap();
+    b.search_with(0, query.clone());
+    check_peer(&b);
+    b.change_search(0, false);
+    check_peer(&b);
+    b.search_with(0, query);
+    settle(&mut b);
+    assert_eq!(names(&b, 0), ["嵌套.jpg"]);
+    b.select(0, 0, false, false);
+    b.new_tab(0, sub.clone());
+    b.activate_tab(0, 0);
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0), [sub.join("嵌套.jpg")]);
+    check_peer(&b);
+}
+
+#[test]
 fn explicit_resubmission_refreshes_nested_matches_only_for_the_requested_query() {
     let dir = tempdir().unwrap();
     let nested = dir.path().join("nested");
@@ -251,6 +307,50 @@ fn explicit_resubmission_refreshes_nested_matches_only_for_the_requested_query()
     assert!(Arc::ptr_eq(&browser.entries(0)[0], &browser.entries(1)[0]));
     assert_eq!(browser.selected_paths(0), [nested.join("second.txt")]);
     assert!(browser.selected_paths(1).is_empty());
+}
+
+#[test]
+fn refreshing_a_range_tracks_only_surviving_paths_and_endpoints() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    for name in ["b", "c", "e", "g"] {
+        fs::write(path.join(name), []).unwrap();
+    }
+    let mut b = Browser::new(path.to_owned());
+    settle(&mut b);
+    b.select(0, 3, false, false);
+    b.select(0, 1, true, false);
+    let original = b.selected_paths(0);
+    for name in ["a", "d", "f"] {
+        fs::write(path.join(name), []).unwrap();
+        b.refresh();
+        settle(&mut b);
+        assert_eq!(b.selected_paths(0), original);
+    }
+    assert_eq!(b.tab(0).anchor_index, Some(6));
+    assert_eq!(b.lead(0), Some(2));
+    b.step(0, 1, true);
+    assert_eq!(
+        b.selected_paths(0),
+        ["d", "e", "f", "g"].map(|n| path.join(n))
+    );
+    for name in ["b", "c", "d"] {
+        fs::remove_file(path.join(name)).unwrap();
+    }
+    b.refresh();
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0), ["e", "f", "g"].map(|n| path.join(n)));
+    assert_eq!(b.tab(0).anchor_index, Some(3));
+    assert_eq!(b.lead(0), None);
+    fs::remove_file(path.join("g")).unwrap();
+    b.refresh();
+    settle(&mut b);
+    assert_eq!(b.tab(0).anchor_index, None);
+    fs::rename(path.join("e"), path.join("i")).unwrap();
+    fs::write(path.join("b"), []).unwrap();
+    b.refresh();
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0), [path.join("f")]);
 }
 
 #[test]
@@ -316,6 +416,9 @@ fn benchmark_directory() {
     for i in 0..N {
         fs::write(root.path().join(format!("项目{i:05}.txt")), []).unwrap();
     }
+    let mut rapid = Vec::new();
+    let mut search = Vec::new();
+    let mut cancel = Vec::new();
     let mut peer_switch = Vec::new();
     let mut first = Vec::new();
     let mut complete = Vec::new();
@@ -368,7 +471,32 @@ fn benchmark_directory() {
         assert_eq!(b.tab(0).selected.len(), N);
         assert_eq!(b.lead(0), Some(N - 1));
         assert!(b.tab(1).selected.is_empty());
+        let start = Instant::now();
+        b.search_with(
+            1,
+            Search::new(SearchFields {
+                query: ".txt".into(),
+                exhaustive: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        until(&mut b, |b| !b.entries(1).is_empty());
+        search.push(start.elapsed());
+        let start = Instant::now();
+        b.change_search(1, false);
+        cancel.push(start.elapsed());
+        assert_eq!(b.entries(1).len(), N);
+        assert_eq!(b.tab(0).selected.len(), N);
+
         let empty = tempdir().unwrap();
+        let start = Instant::now();
+        for _ in 0..4 {
+            b.go(1, empty.path().to_owned());
+            b.back(1);
+        }
+        rapid.push(start.elapsed());
+        assert_eq!(b.entries(1).len(), N);
         b.go(1, empty.path().to_owned());
         b.new_tab(1, empty.path().to_owned());
         settle(&mut b);
@@ -380,6 +508,9 @@ fn benchmark_directory() {
             assert_eq!(b.lead(0), Some(N - 1));
         }
     }
+    eprintln!(
+        "search to first result {search:?}, cancel to shared list {cancel:?}, four rapid round trips {rapid:?}"
+    );
     peer_switch.sort();
     eprintln!(
         "peer switch with {N} selected median {:?}",
@@ -411,6 +542,17 @@ fn dragging_selected_items_preserves_order_and_never_picks_an_invisible_source()
         [(dir.clone(), true), (file.clone(), false)]
     );
     assert_eq!(b.drag_items(0, &other), [(other.clone(), false)]);
+    b.select(0, 2, false, false);
+    b.select(0, 1, true, false);
+    assert_eq!(
+        b.drag_items(0, &other),
+        [(file.clone(), false), (other.clone(), false)]
+    );
+    // Same cardinality and endpoints must never bypass the membership check.
+    b.tab_mut(0).selected.remove(&file);
+    b.tab_mut(0).selected.insert(root.path().join("missing"));
+    assert!(b.drag_items(0, &other).is_empty());
+    assert!(b.selected_paths(0).is_empty());
     b.set_filter(0, "file".into());
     // During restoration a path may be selected before it is listed.
     b.tab_mut(0)
@@ -647,6 +789,85 @@ fn rename_and_undo_follow_subfolders_histories_tabs_and_two_windows() {
 }
 
 #[test]
+fn a_filtered_rename_blocks_incomplete_actions_until_the_final_listing() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    for name in ["a.jpg", "b.jpg", "c.jpg", "d.txt"] {
+        fs::write(dir.join(name), name).unwrap();
+    }
+    let mut b = Browser::new(dir.to_owned());
+    b.toggle_split();
+    settle(&mut b);
+    b.set_filter(0, ".jpg".into());
+    b.select_all(0);
+    b.select_all(1);
+    let original = dir.join("c.jpg");
+    let hidden = dir.join("c.txt");
+    fs::rename(&original, &hidden).unwrap();
+    let change = Arc::new(Changes::new(vec![filepace_engine::FileChange {
+        from: original.to_string_lossy().into_owned(),
+        to: Some(hidden.to_string_lossy().into_owned()),
+        kind: "rename".into(),
+    }]));
+    b.reconcile(&[change]);
+    for side in [0, 1] {
+        assert_eq!(b.tab(side).missing_selection, 1);
+        assert!(b.selected_paths(side).is_empty());
+        assert!(b.selected_items(side).is_empty());
+        assert!(b.drag_items(side, &dir.join("a.jpg")).is_empty());
+    }
+    assert_eq!(b.lead(0), None);
+    settle(&mut b);
+    assert_eq!(b.selected_paths(0), ["a.jpg", "b.jpg"].map(|n| dir.join(n)));
+    assert_eq!(b.selected_paths(1).len(), 4);
+    assert!(b.tab(1).selected.contains(&hidden));
+    assert_eq!(b.entries(1)[b.lead(1).unwrap()].name, "d.txt");
+    assert_eq!(fs::read(hidden).unwrap(), b"c.jpg");
+}
+
+#[test]
+fn selected_siblings_follow_simultaneous_renames_and_replacements_once() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        fs::write(dir.join(name), name).unwrap();
+    }
+    let mut b = Browser::new(dir.to_owned());
+    b.toggle_split();
+    settle(&mut b);
+    b.select_all(0);
+    b.select_box(1, [0, 2, 3, 4, 5, 6].into_iter(), false);
+    fs::rename(dir.join("a"), dir.join("temp")).unwrap();
+    fs::rename(dir.join("b"), dir.join("a")).unwrap();
+    fs::rename(dir.join("temp"), dir.join("b")).unwrap();
+    fs::rename(dir.join("c"), dir.join("i")).unwrap();
+    fs::rename(dir.join("d"), dir.join("aside")).unwrap();
+    fs::write(dir.join("d"), "replacement").unwrap();
+    let event = |old: &str, new: Option<&str>| filepace_engine::FileChange {
+        from: dir.join(old).to_string_lossy().into_owned(),
+        to: new.map(|new| dir.join(new).to_string_lossy().into_owned()),
+        kind: "move".into(),
+    };
+    b.reconcile(&[Arc::new(Changes::new(vec![
+        event("a", Some("b")),
+        event("b", Some("a")),
+        event("c", Some("i")),
+        event("d", None),
+    ]))]);
+    settle(&mut b);
+    assert_eq!(
+        b.selected_paths(0),
+        ["a", "b", "e", "f", "g", "h", "i"].map(|n| dir.join(n))
+    );
+    assert_eq!(
+        b.selected_paths(1),
+        ["b", "e", "f", "g", "i"].map(|n| dir.join(n))
+    );
+    assert_eq!(b.tab(1).anchor.as_ref(), Some(&dir.join("b")));
+    assert_eq!(fs::read(dir.join("b")).unwrap(), b"a");
+}
+
+#[test]
 fn swaps_are_simultaneous_but_a_later_commit_uses_the_new_name() {
     let root = tempdir().unwrap();
     let dir = root.path();
@@ -764,6 +985,77 @@ fn application_search_stays_outside_packages_until_explicit_navigation() {
     b.search_with(0, query("images"));
     settle(&mut b);
     assert_eq!(names(&b, 0), ["Icon.png"]);
+}
+
+#[test]
+fn cross_pane_transfers_leave_a_prepared_target_selection_in_place() {
+    let root = tempdir().unwrap();
+    let left = root.path().join("left");
+    let right = root.path().join("right");
+    fs::create_dir(&left).unwrap();
+    fs::create_dir(&right).unwrap();
+    for name in ["copy.jpg", "drag.jpg", "move.jpg"] {
+        fs::write(left.join(name), name).unwrap();
+    }
+    for name in ["one.jpg", "two.jpg"] {
+        fs::write(right.join(name), name).unwrap();
+    }
+    let engine = filepace_engine::Engine::new(root.path().join("profile")).unwrap();
+    let mut b = Browser::restore([Pane::new(left.clone()), Pane::new(right.clone())], 0, true);
+    settle(&mut b);
+    b.select_all(1);
+    b.tab_mut(1).scroll = -64.;
+    let selection = b.selected_paths(1);
+    assert_eq!(selection.len(), 2);
+    for (index, name) in ["copy.jpg", "drag.jpg", "move.jpg"].into_iter().enumerate() {
+        b.select(0, index, false, false);
+        let id = if index == 0 {
+            engine.copy(b.selected_paths(0), right.clone())
+        } else {
+            let items = b.drag_items(0, &left.join(name));
+            let paths = items.into_iter().map(|item| item.0).collect();
+            if name == "drag.jpg" {
+                engine.copy(paths, right.clone())
+            } else {
+                engine.move_items(paths, right.clone())
+            }
+        }
+        .unwrap();
+        b.expect_output(1, &id);
+        let start = Instant::now();
+        while engine.has_active() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(5));
+        }
+        let task = engine.tasks().into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(task.status, "done", "{:?}", task.errors);
+        assert_eq!(fs::read(right.join(name)).unwrap(), name.as_bytes());
+        if name != "move.jpg" {
+            assert!(task.output.is_some());
+            assert_eq!(fs::read(left.join(name)).unwrap(), name.as_bytes());
+        } else {
+            assert!(!left.join(name).exists());
+        }
+        b.refresh();
+        settle(&mut b);
+        assert!(b.tab(1).output_task.is_none());
+        assert_eq!(b.active_pane, 0);
+        assert_eq!(b.selected_paths(1), selection);
+        assert_eq!(b.tab(1).scroll, -64.);
+    }
+    b.focus(1);
+    b.expect_output(1, "local");
+    assert_eq!(b.tab(1).output_task.as_deref(), Some("local"));
+    b.clear_selection(1);
+    b.focus(0);
+    b.expect_output(1, "empty");
+    assert_eq!(b.tab(1).output_task.as_deref(), Some("empty"));
+    b.refresh();
+    b.select_all(1);
+    b.expect_output(1, "queued");
+    assert!(b.tab(1).output_task.is_none());
+    settle(&mut b);
+    assert_eq!(b.selected_paths(1).len(), 5);
 }
 
 #[test]
@@ -933,6 +1225,80 @@ fn reactivated_search_never_publishes_a_partial_selection() {
 }
 
 #[test]
+fn shift_ranges_cross_the_anchor_and_rebuild_after_toggle_or_sort() {
+    let root = tempdir().unwrap();
+    for i in 0..9 {
+        fs::write(root.path().join(format!("{i}.jpg")), []).unwrap();
+    }
+    fs::create_dir(root.path().join("folder")).unwrap();
+    let mut b = Browser::new(root.path().to_owned());
+    settle(&mut b);
+    let count = b.entries(0).len();
+    for anchor in 0..count {
+        for old in 0..count {
+            for next in 0..count {
+                b.select(0, anchor, false, false);
+                b.select(0, old, true, false);
+                b.select(0, next, true, false);
+                let range = &b.entries(0)[anchor.min(next)..=anchor.max(next)];
+                let expected = range.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+                assert_eq!(b.selected_paths(0), expected);
+                assert_eq!(b.lead(0), Some(next));
+            }
+        }
+    }
+    b.select_all(0);
+    b.select(0, 6, false, true);
+    b.step(0, -1, true);
+    assert_eq!(b.tab(0).selected.len(), 2);
+    b.select(0, 0, true, false);
+    b.sort_by(0, Sort::Name);
+    // The directory stayed first, but file 5 is now at index 4.
+    b.step(0, 1, true);
+    assert_eq!(
+        b.selected_paths(0),
+        ["8.jpg", "7.jpg", "6.jpg", "5.jpg"].map(|s| root.path().join(s))
+    );
+}
+
+#[test]
+fn a_grid_drag_checks_holes_even_when_its_endpoints_suggest_a_full_range() {
+    let dir = tempdir().unwrap();
+    for i in 0..15 {
+        fs::write(dir.path().join(format!("photo-{i:02}")), []).unwrap();
+    }
+    let mut b = Browser::new(dir.path().to_owned());
+    settle(&mut b);
+    // Three columns selected from right to left across three five-wide rows.
+    // Nine hits, but the first and last indices (3 and 11) miss both edges.
+    let hits = [3, 2, 1, 8, 7, 6, 13, 12, 11];
+    let paths = |indices: &[usize]| {
+        indices
+            .iter()
+            .map(|i| dir.path().join(format!("photo-{i:02}")))
+            .collect::<Vec<_>>()
+    };
+    b.select_box(0, hits.into_iter(), false);
+    let visible = paths(&[1, 2, 3, 6, 7, 8, 11, 12, 13]);
+    assert_eq!(b.selected_paths(0), visible);
+    let dragged = b.drag_items(0, &visible[0]);
+    assert_eq!(
+        dragged.into_iter().map(|(p, _)| p).collect::<Vec<_>>(),
+        visible
+    );
+    b.select(0, 9, true, false);
+    assert_eq!(b.selected_paths(0), paths(&[3, 4, 5, 6, 7, 8, 9]));
+    b.select_box(0, hits.into_iter(), false);
+    for i in [0, 14, 1, 13] {
+        b.select(0, i, false, true);
+    }
+    assert_eq!(b.selected_paths(0), paths(&[0, 2, 3, 6, 7, 8, 11, 12, 14]));
+    b.sort_by(0, Sort::Name);
+    b.select_box(0, [0, 1, 7].into_iter(), true);
+    assert_eq!(b.selected_paths(0), paths(&[13, 12, 11, 8, 6, 3, 2, 0]));
+}
+
+#[test]
 fn box_selection_preserves_drag_order_and_shift_anchor() {
     let dir = tempdir().unwrap();
     for name in ["a", "b", "c", "d", "e"] {
@@ -1052,4 +1418,195 @@ fn history_preserves_mixed_and_non_unicode_paths() {
         paths.insert(Path::new("same").join(std::ffi::OsStr::from_bytes(b"x\xff")));
         assert_eq!(SavedSelection::from(paths.clone()).restore(), paths);
     }
+}
+
+#[test]
+fn destination_refresh_preserves_unrelated_search_and_reloads_affected_columns() {
+    let root = tempdir().unwrap();
+    let source = root.path().join("left");
+    let target = root.path().join("right");
+    let nested = target.join("album");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(source.join("first.jpg"), b"first").unwrap();
+    fs::write(source.join("second.jpg"), b"second").unwrap();
+    let mut b = Browser::new(source.clone());
+    b.toggle_split();
+    b.go(1, target.clone());
+    let photos = Search::new(SearchFields {
+        query: ".jpg".into(),
+        exhaustive: true,
+        ..Default::default()
+    })
+    .unwrap();
+    b.search_with(0, photos.clone());
+    settle(&mut b);
+    b.select_all(0);
+    b.tab_mut(0).scroll = 87.;
+    let version = b.row_version(0);
+    let original = b.entries(0)[1].clone();
+    b.set_columns([None, None, None, Some(nested.clone())]);
+    until(&mut b, |b| !b.column(3).loading);
+    fs::write(nested.join("first.jpg"), b"first").unwrap();
+    b.refresh_destinations(&[&target.canonicalize().unwrap()]);
+    assert!(!b.tab(0).loading && b.tab(1).loading && b.column(3).loading);
+    until(&mut b, |b| !b.column(3).loading && !b.tab(1).loading);
+    assert_eq!(b.column(3).entries[0].name, "first.jpg");
+    assert_eq!(b.row_version(0), version);
+    assert!(Arc::ptr_eq(&b.entries(0)[1], &original));
+    assert_eq!(b.tab(0).scroll, 87.);
+    assert_eq!(b.selected_paths(0).len(), 2);
+    b.go(0, root.path().into());
+    b.search_with(0, photos);
+    b.go(1, nested.clone());
+    settle(&mut b);
+    assert_eq!(b.entries(0).len(), 3);
+    fs::write(nested.join("second.jpg"), b"second").unwrap();
+    b.refresh_destinations(&[&target]);
+    assert!(b.tab(0).loading && b.tab(1).loading);
+    settle(&mut b);
+    assert_eq!(b.entries(0).len(), 4);
+    assert_eq!(names(&b, 1), ["first.jpg", "second.jpg"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn destination_refresh_resolves_aliases_and_drops_stale_idle_lists() {
+    let root = tempdir().unwrap();
+    let dest = root.path().join("target");
+    let alias = root.path().join("via-link");
+    let other = root.path().join("unrelated");
+    fs::create_dir(&dest).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(dest.join("old"), []).unwrap();
+    std::os::unix::fs::symlink(&dest, &alias).unwrap();
+    let mut b = Browser::new(alias);
+    settle(&mut b);
+    let actual = dest.canonicalize().unwrap();
+    b.refresh_destinations(&[&actual]);
+    assert!(b.tab(0).loading);
+    settle(&mut b);
+    b.go(0, other);
+    settle(&mut b);
+    let version = b.row_version(0);
+    fs::remove_file(dest.join("old")).unwrap();
+    fs::write(dest.join("new"), []).unwrap();
+    b.refresh_destinations(&[&actual]);
+    assert_eq!(b.row_version(0), version);
+    b.back(0);
+    assert!(
+        b.entries(0).is_empty(),
+        "the removed path cannot be actionable"
+    );
+    settle(&mut b);
+    assert_eq!(names(&b, 0), ["new"]);
+}
+
+/// Compare both refresh policies on identical, already loaded directories.
+/// This measures model completion including polling, not transfer or drawing.
+#[test]
+#[ignore = "compares copy refresh policies with 100,000 temporary files"]
+fn benchmark_copy_refresh() {
+    let root = tempdir().unwrap();
+    let left = root.path().join("left");
+    let right = root.path().join("right");
+    fs::create_dir(&left).unwrap();
+    fs::create_dir(&right).unwrap();
+    const COUNT: usize = 100_000;
+    for n in 0..COUNT {
+        fs::write(left.join(format!("相片-{n:05}.jpg")), []).unwrap();
+    }
+    fs::write(right.join("相片-00000.jpg"), []).unwrap();
+    let mut b = Browser::new(left);
+    b.toggle_split();
+    b.go(1, right.clone());
+    settle(&mut b);
+    b.select_all(0);
+    let destination = right.canonicalize().unwrap();
+    let mut all = Vec::new();
+    let mut scoped = Vec::new();
+    for round in 0..5 {
+        for targeted in [round % 2 == 1, round % 2 == 0] {
+            let version = b.row_version(0);
+            let start = Instant::now();
+            if targeted {
+                b.refresh_destinations(&[&destination]);
+            } else {
+                b.refresh();
+            }
+            assert!(b.tab(1).loading);
+            settle(&mut b);
+            let elapsed = start.elapsed();
+            assert_eq!(b.row_version(0) == version, targeted);
+            assert_eq!(b.tab(0).selected.len(), COUNT);
+            assert_eq!(b.entries(1).len(), 1);
+            if targeted {
+                scoped.push(elapsed);
+            } else {
+                all.push(elapsed);
+            }
+        }
+    }
+    all.sort();
+    scoped.sort();
+    eprintln!("copy refresh, {COUNT} selected, all panes {all:?}, destination only {scoped:?}");
+    // Time only the synchronous change notification, before polling for
+    // the refreshed directory. Keep the same 100,000 selected paths.
+    let mut renamed = Vec::new();
+    let mut old = b.tab(0).path.join("相片-50000.jpg");
+    let mut new = b.tab(0).path.join("相片-50000b.jpg");
+    for _ in 0..7 {
+        fs::rename(&old, &new).unwrap();
+        let change = Arc::new(Changes::new(vec![filepace_engine::FileChange {
+            from: old.to_string_lossy().into_owned(),
+            to: Some(new.to_string_lossy().into_owned()),
+            kind: "rename".into(),
+        }]));
+        let now = Instant::now();
+        b.reconcile(&[change]);
+        renamed.push(now.elapsed());
+        assert!(b.tab(0).restoring_selection());
+        assert!(b.selected_paths(0).is_empty());
+        settle(&mut b);
+        assert_eq!(b.tab(0).selected.len(), COUNT);
+        assert!(!b.tab(0).selected.contains(&old));
+        assert!(b.tab(0).selected.contains(&new));
+        std::mem::swap(&mut old, &mut new);
+    }
+    renamed.sort();
+    eprintln!("apply a single same-directory rename, {COUNT} selected {renamed:?}");
+}
+
+#[test]
+fn locating_a_result_preserves_the_batch_in_its_original_tab() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        fs::write(path.join(name), name).unwrap();
+    }
+    let mut b = Browser::new(path.to_owned());
+    b.toggle_split();
+    settle(&mut b);
+    b.select_box(0, 0..2, false);
+    b.select_all(1);
+    b.tab_mut(0).scroll = 56.;
+    let peer_version = b.row_version(1);
+    let result = path.join("c.jpg");
+    b.reveal_result(0, &result);
+    assert_eq!(b.panes[0].tabs.len(), 2);
+    assert_eq!(b.finish_reveal(0), Some(Ok(2)));
+    assert_eq!(b.selected_paths(0), std::slice::from_ref(&result));
+    assert_eq!(b.row_version(1), peer_version);
+    assert_eq!(b.selected_paths(1).len(), 3);
+    b.activate_tab(0, 0);
+    assert_eq!(
+        b.selected_paths(0),
+        [path.join("a.jpg"), path.join("b.jpg")]
+    );
+    assert_eq!(b.tab(0).scroll, 56.);
+    b.activate_tab(0, 1);
+    b.reveal_result(0, &result.canonicalize().unwrap());
+    assert_eq!(b.panes[0].tabs.len(), 2, "reuse a plain one-item tab");
+    assert_eq!(b.finish_reveal(0), Some(Ok(2)));
+    assert_eq!(b.selected_paths(0), [result]);
 }

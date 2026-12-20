@@ -1,5 +1,54 @@
 use super::*;
 
+pub(super) fn references(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui::AsyncApp) {
+    // Each text input or submit emits an event at the end of its update.
+    handle
+        .update(cx, |_, w, cx| {
+            view.update(cx, |v, cx| {
+                v.demo_connect_fixture();
+                v.chat.visible = true;
+                v.chat.focus(w, cx);
+            });
+            draw(w, cx);
+            assert!(view.read(cx).chat.has_focus(w, cx));
+            w.input("核对 @", cx);
+        })
+        .unwrap();
+    handle
+        .update(cx, |_, w, cx| {
+            capture("reference-first.png", w, cx);
+            assert!(w.try_find(("mention", 0usize)).is_some());
+            key("up", w, cx);
+            capture("reference-last.png", w, cx);
+            key("enter", w, cx);
+        })
+        .unwrap();
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            view.read(cx).check_reference("核对", Some(5), cx);
+            view.update(cx, |v, cx| v.demo_reset(w, cx));
+            draw(w, cx);
+            w.input("保留草稿 @", cx);
+        })
+        .unwrap();
+    handle
+        .update(cx, |_, w, cx| {
+            draw(w, cx);
+            key("down", w, cx);
+            draw(w, cx);
+            key("escape", w, cx);
+            draw(w, cx);
+            view.read(cx).check_reference("保留草稿 @", None, cx);
+            assert!(view.read(cx).chat.has_focus(w, cx));
+            view.update(cx, |v, cx| {
+                v.demo_reset(w, cx);
+                v.act(Action::Assistant, w, cx);
+            });
+        })
+        .unwrap();
+}
+
 pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mut gpui::AsyncApp) {
     let assistant_key = if cfg!(target_os = "macos") {
         "cmd-j"
@@ -533,6 +582,18 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
             window.click("scope-remove",cx);
             draw(window,cx);
             window.click("overview-selection",cx);
+            view.read(cx).demo_overview(true, false);
+            // A changed selection of the same size must not be confirmed.
+            view.update(cx, |v, cx| {
+                let count = v.browser.tab(0).selected.len();
+                v.browser.select_box(0, 3..3 + count, false);
+                assert_eq!(v.browser.tab(0).selected.len(), count);
+                cx.notify();
+            });
+            draw(window,cx);
+            assert!(window.try_find("scope-send").is_none());
+            capture("assistant-review-stale.png",window,cx);
+            window.click("scope-refresh",cx);
             view.read(cx).demo_overview(true, false);
             draw(window,cx);
             window.click("scope-send",cx);

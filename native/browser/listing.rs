@@ -9,7 +9,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
@@ -84,7 +84,8 @@ impl Entry {
         self.folded.starts_with(prefix)
     }
 
-    pub(super) fn matches(&self, needle: &str) -> bool {
+    /// The caller folds its query once before scanning the visible rows.
+    pub(crate) fn matches(&self, needle: &str) -> bool {
         needle.is_empty() || self.folded.contains(needle)
     }
 
@@ -468,6 +469,9 @@ pub(super) struct Listing {
     pub watching: bool,
     loading: bool,
     complete: bool,
+    // An open tab can spell the engine's canonical destination through a
+    // symlink, junction or mount alias. Resolve it only on the read worker.
+    resolved: Arc<Mutex<Option<PathBuf>>>,
     cancelled: Arc<AtomicBool>,
     changed: Arc<AtomicBool>,
     refresh_after: Option<Instant>,
@@ -519,6 +523,7 @@ impl Listing {
         let (tx, results) = mpsc::sync_channel(2);
         let cancelled = Arc::new(AtomicBool::new(false));
         let changed = Arc::new(AtomicBool::new(false));
+        let resolved = Arc::new(Mutex::new(None));
         let mut listing = Self {
             requests,
             results,
@@ -531,6 +536,7 @@ impl Listing {
             watching: true,
             refresh_after: None,
             complete: cached.is_some(),
+            resolved: resolved.clone(),
             rows: cached.unwrap_or_default(),
         };
         // Register and tear down the watcher off the UI thread. Only visible
@@ -551,6 +557,8 @@ impl Listing {
                     if watch.is_none() {
                         watch = watch_directory(&query.path, changed.clone()).ok();
                     }
+                    let physical = query.path.canonicalize().ok();
+                    *resolved.lock().unwrap() = physical;
                     let mut scan = Scan {
                         used_index: false,
                         tx: &tx,
@@ -666,7 +674,13 @@ pub(super) struct DirectoryCache {
     ready: async_channel::Sender<()>,
     pub events: async_channel::Receiver<()>,
     // Least recently used first. Only completed directory snapshots go idle.
-    idle: VecDeque<(PathBuf, Rows)>,
+    idle: VecDeque<Idle>,
+}
+
+struct Idle {
+    path: PathBuf,
+    resolved: Option<PathBuf>,
+    rows: Rows,
 }
 
 impl DirectoryCache {
@@ -682,7 +696,8 @@ impl DirectoryCache {
         }
     }
     pub fn invalidate_paths(&mut self, changes: &[Arc<super::Changes>]) {
-        self.idle.retain(|(path, _)| {
+        self.idle.retain(|cached| {
+            let path = &cached.path;
             !changes
                 .iter()
                 .any(|c| c.affects(path) || c.touches_contents(path, false))
@@ -717,8 +732,11 @@ impl DirectoryCache {
             }
             if !query.tree && query.search.is_empty() && listing.complete && listing.error.is_none()
             {
-                self.idle
-                    .push_back((query.path.clone(), std::mem::take(&mut listing.rows)));
+                self.idle.push_back(Idle {
+                    path: query.path.clone(),
+                    resolved: listing.resolved.lock().unwrap().clone(),
+                    rows: std::mem::take(&mut listing.rows),
+                });
             }
             false
         });
@@ -729,9 +747,9 @@ impl DirectoryCache {
             let cached = if query.search.is_empty() {
                 self.idle
                     .iter()
-                    .position(|(path, _)| path == &query.path)
+                    .position(|entry| entry.path == query.path)
                     .and_then(|index| self.idle.remove(index))
-                    .map(|(_, rows)| rows)
+                    .map(|entry| entry.rows)
             } else {
                 None
             };
@@ -741,7 +759,12 @@ impl DirectoryCache {
             );
         }
         while self.idle.len() > 20
-            || self.idle.iter().map(|(_, rows)| rows.len()).sum::<usize>() > 75_000
+            || self
+                .idle
+                .iter()
+                .map(|entry| entry.rows.len())
+                .sum::<usize>()
+                > 75_000
         {
             self.idle.pop_front();
         }
@@ -751,6 +774,46 @@ impl DirectoryCache {
         if let Some(listing) = self.active.get_mut(query) {
             listing.refresh();
         }
+    }
+
+    /// A copy can merge into any child of its destination. A recursive search
+    /// above the destination also needs another pass, even if the watcher
+    /// does not see events in that subtree. Keep unrelated subscriptions live.
+    pub fn refresh_destinations(&mut self, folders: &[&Path]) -> Vec<Query> {
+        use super::changes::path_key;
+        let roots: Vec<_> = folders.iter().map(|folder| path_key(folder)).collect();
+        let affected = |path: &Path, recursive: bool| {
+            let path = path_key(path);
+            roots.iter().any(|root| {
+                path.starts_with(root.as_ref())
+                    || root.parent() == Some(path.as_ref())
+                    || (recursive && root.starts_with(path.as_ref()))
+            })
+        };
+        self.idle.retain(|item| {
+            !affected(&item.path, false)
+                && item
+                    .resolved
+                    .as_deref()
+                    .is_some_and(|path| !affected(path, false))
+        });
+        let mut changed = Vec::new();
+        for (query, listing) in &mut self.active {
+            let recursive = !query.search.is_empty();
+            if query.search.tag_filter().is_some()
+                || affected(&query.path, recursive)
+                || listing
+                    .resolved
+                    .lock()
+                    .unwrap()
+                    .as_deref()
+                    .is_none_or(|path| affected(path, recursive))
+            {
+                listing.refresh();
+                changed.push(query.clone());
+            }
+        }
+        changed
     }
 
     pub fn refresh(&mut self) {
@@ -855,6 +918,9 @@ impl TreeCache {
         self.changed = true;
         self.inner.refresh_existing(&Self::query(path));
     }
+    pub fn refresh_destinations(&mut self, folders: &[&Path]) {
+        self.changed |= !self.inner.refresh_destinations(folders).is_empty();
+    }
     pub fn invalidate(&mut self, changes: &[Arc<super::Changes>]) {
         self.changed = true;
         self.inner.invalidate_paths(changes);
@@ -864,6 +930,120 @@ impl TreeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "times projection and Shift+Arrow with 100,000 in-memory entries"]
+    fn benchmark_selection_refresh() {
+        use crate::browser::Browser;
+        const COUNT: usize = 100_000;
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("sample");
+        fs::write(&file, []).unwrap();
+        let meta = fs::metadata(file).unwrap();
+        let row = |i| {
+            Arc::new(Entry::read(
+                root.path().join(format!("相片-{i:06}.jpg")),
+                &meta,
+            ))
+        };
+        let mut b = Browser::new(root.path().into());
+        let query = b.tab(0).query(false);
+        let listing = b.directories.active.get_mut(&query).unwrap();
+        listing.rows = (0..COUNT).map(|i| row(2 * i)).collect();
+        listing.loading = false;
+        b.update_rows(0);
+        b.select_all(0);
+        let mut insert = Vec::new();
+        let mut remove = Vec::new();
+        let mut extend = Vec::new();
+        for _ in 0..7 {
+            let mid = COUNT / 2;
+            let extra = row(COUNT - 1);
+            b.directories
+                .active
+                .get_mut(&query)
+                .unwrap()
+                .rows
+                .insert(mid, extra.clone());
+            let start = Instant::now();
+            b.project(0, true);
+            insert.push(start.elapsed());
+            assert_eq!(b.lead(0), Some(COUNT));
+            assert_eq!(b.tab(0).selected.len(), COUNT);
+            assert!(!b.tab(0).selected.contains(&extra.path));
+            b.directories
+                .active
+                .get_mut(&query)
+                .unwrap()
+                .rows
+                .remove(mid);
+            let start = Instant::now();
+            b.project(0, true);
+            remove.push(start.elapsed());
+            assert_eq!(b.lead(0), Some(COUNT - 1));
+            assert_eq!(b.tab(0).selected.len(), COUNT);
+        }
+        for _ in 0..7 {
+            b.select_all(0);
+            let start = Instant::now();
+            for delta in [-1, 1].into_iter().cycle().take(20) {
+                b.step(0, delta, true);
+            }
+            extend.push(start.elapsed());
+            assert_eq!(b.tab(0).selected.len(), COUNT);
+        }
+        let mut drag = Vec::new();
+        for _ in 0..7 {
+            b.select(0, COUNT - 1, false, false);
+            b.select(0, COUNT - 100, true, false);
+            let grabbed = &b.entries(0)[COUNT - 12].path;
+            let start = Instant::now();
+            let batch = b.drag_items(0, grabbed);
+            drag.push(start.elapsed());
+            assert_eq!(batch.len(), 100);
+            assert!(
+                batch
+                    .iter()
+                    .zip(&b.entries(0)[COUNT - 100..])
+                    .all(|((path, folder), row)| path == &row.path && !folder)
+            );
+        }
+        drag.sort();
+        eprintln!("drag final 100 of {COUNT} rows {drag:?}");
+        for mode in ["marquee", "toggle"] {
+            let mut times = Vec::new();
+            for _ in 0..7 {
+                let indices = (COUNT - 200..COUNT).filter(|i| i % 10 < 5);
+                if mode == "marquee" {
+                    b.select_box(0, indices.clone().rev(), false);
+                } else {
+                    b.clear_selection(0);
+                    for i in indices.clone().rev() {
+                        b.select(0, i, false, true);
+                    }
+                }
+                let grabbed = &b.entries(0)[COUNT - 10].path;
+                let start = Instant::now();
+                let batch = b.drag_items(0, grabbed);
+                times.push(start.elapsed());
+                assert_eq!(batch.len(), 100);
+                assert!(
+                    batch
+                        .iter()
+                        .zip(indices)
+                        .all(|((path, _), i)| path == &b.entries(0)[i].path)
+                );
+            }
+            times.sort();
+            eprintln!("drag {mode} 100 of the last 200 in {COUNT} rows {times:?}");
+        }
+        insert.sort();
+        remove.sort();
+        extend.sort();
+        eprintln!(
+            "{COUNT} selected, project one addition {insert:?}, one removal {remove:?}, 20 Shift+Arrow {extend:?}"
+        );
+    }
 
     #[test]
     fn partial_snapshots_are_immutable_and_cancellation_disconnects_the_request() {

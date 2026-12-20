@@ -2,7 +2,7 @@
 //! dragging controls have had a chance to handle the keystroke.
 use super::*;
 
-fn primary_modifier(m: gpui::Modifiers) -> bool {
+pub(super) fn primary_modifier(m: gpui::Modifiers) -> bool {
     if cfg!(target_os = "macos") {
         m.platform && !m.control
     } else {

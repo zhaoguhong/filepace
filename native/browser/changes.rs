@@ -91,6 +91,55 @@ impl Changes {
         }
     }
 
+    fn rewrite_selection(&self, tab: &mut Tab) -> Option<Vec<PathBuf>> {
+        let Some(parent) = tab.selection_parent.take().filter(|p| !self.affects(p)) else {
+            self.rewrite_paths(&mut tab.selected);
+            return None;
+        };
+        // All selected paths are direct children of an unchanged parent.
+        // Only exact entries can be affected. Take every old name first so
+        // a swap or a replacement is still applied as one transaction.
+        let changed: Vec<_> = if cfg!(windows) || self.0.len() >= tab.selected.len() {
+            // Windows folds case in the change map, but keeps the original
+            // spelling in the selection. Probe once per path, never per ancestor.
+            tab.selected
+                .extract_if(|path| self.0.contains_key(path_key(path).as_ref()))
+                .collect()
+        } else {
+            let root = path_key(&parent);
+            self.0
+                .keys()
+                .filter(|key| key.parent() == Some(root.as_ref()))
+                .filter_map(|key| tab.selected.take(&parent.join(key.file_name()?)))
+                .collect()
+        };
+        let mut local = true;
+        let mut renamed = (changed.len() <= 4
+            && !tab.loading
+            && !tab.restoring_selection()
+            && !tab.unavailable
+            && tab.path == parent
+            && tab.search.is_empty())
+        .then(Vec::new);
+        for mut path in changed {
+            if self.rewrite(&mut path, true) {
+                local &= path.parent() == Some(&parent);
+                if let Some(paths) = &mut renamed
+                    && !tab.selected.contains(&path)
+                {
+                    paths.push(path.clone());
+                }
+                tab.selected.insert(path);
+            }
+        }
+        if local {
+            tab.selection_parent = Some(parent);
+            renamed
+        } else {
+            None
+        }
+    }
+
     fn saved(&self, pos: &mut Position) {
         pos.anchor.take_if(|p| !self.rewrite(p, true));
         pos.lead.take_if(|p| !self.rewrite(p, true));
@@ -121,6 +170,7 @@ impl Browser {
             return;
         }
         let mut dirty = [false; 2];
+        let mut renamed = [None, None];
         for change in batches {
             for (side, pane) in self.panes.iter_mut().enumerate() {
                 for (index, tab) in pane.tabs.iter_mut().enumerate() {
@@ -150,8 +200,10 @@ impl Browser {
                         tab.pending_reveal = Some(Err(path.clone()));
                     }
                     if rewrite {
-                        tab.selection_parent = None;
-                        change.rewrite_paths(&mut tab.selected);
+                        let paths = change.rewrite_selection(tab);
+                        if index == pane.active && batches.len() == 1 {
+                            renamed[side] = paths;
+                        }
                     }
                     tab.anchor.take_if(|p| !change.rewrite(p, true));
                     tab.lead.take_if(|p| !change.rewrite(p, true));
@@ -167,12 +219,8 @@ impl Browser {
         // Re-subscribe before pruning selection, including swaps where the
         // two path strings are unchanged but the contents have traded places.
         self.directories.invalidate_paths(batches);
-        match [dirty[0], self.split && dirty[1]] {
-            [true, true] => self.sync(),
-            [true, false] => self.sync_side(0),
-            [false, true] => self.sync_side(1),
-            [false, false] => {}
-        }
+        dirty[1] &= self.split;
+        self.sync_sides(dirty, renamed);
     }
 }
 

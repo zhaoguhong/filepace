@@ -1,5 +1,13 @@
 use super::*;
-use filepace_engine::{Conflict, ConflictInfo};
+mod find;
+mod history;
+mod outcomes;
+mod recovery;
+mod review;
+use filepace_engine::MoveUndo;
+use review::Review;
+const PAGE: usize = 5;
+use filepace_engine::{Conflict, ConflictInfo, RetryBatch, TransferFilter};
 use gpui::TestSupportExt;
 
 #[derive(Default)]
@@ -7,7 +15,32 @@ pub(in crate::ui) struct TaskUi {
     all_for: Option<String>,
     replace_for: Option<String>,
     errors: Option<(String, usize)>,
+    results: Option<(String, TransferFilter, usize)>,
+    search: Option<find::ResultSearch>,
     retry: Option<(String, usize)>,
+    review: Option<(Review, usize)>,
+    recovery: Option<recovery::Check>,
+    history: history::History,
+}
+
+fn page_key(
+    key: &str,
+    mods: gpui::Modifiers,
+    start: usize,
+    count: usize,
+    size: usize,
+) -> Option<usize> {
+    if mods.alt || mods.platform || mods.control || mods.shift {
+        return None;
+    }
+    let last = count.saturating_sub(1) / size * size;
+    match key {
+        "left" | "pageup" => Some(start.saturating_sub(size)),
+        "right" | "pagedown" => Some((start + size).min(last)),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
+    }
 }
 
 fn kind(task: &FileTask) -> &'static str {
@@ -29,10 +62,21 @@ fn kind(task: &FileTask) -> &'static str {
 
 fn status(task: &FileTask) -> &'static str {
     match task.status.as_str() {
-        "done" if task.skipped > 0 && task.completed == 0 => "全部跳过",
+        "done"
+            if task.skipped > 0
+                && task.completed == 0
+                && !task.has_partial
+                && task.unfinished_count == task.transfer_count =>
+        {
+            "全部跳过"
+        }
         "done" if task.skipped > 0 => "部分跳过",
         "done" => "已完成",
-        "error" if task.completed > 0 => "部分完成",
+        "error" if task.failed_check.is_some() => "检查未通过",
+        "error" if task.unstarted_count > 0 && task.unstarted_count == task.transfer_count => {
+            "未执行"
+        }
+        "error" if task.completed > 0 || task.has_partial => "部分完成",
         "error" => "出错",
         "paused" => "已暂停",
         "cancelled" => "已取消",
@@ -46,9 +90,35 @@ fn status(task: &FileTask) -> &'static str {
 }
 
 fn totals(task: &FileTask) -> String {
-    let mut parts = vec![format!("完成 {} 项", task.completed)];
+    // The progress counter can include individual children of a merge.
+    // A completely empty merge may finish without transferring a child.
+    let unstarted = !task.active() && task.unstarted_count > 0;
+    let mut parts = vec![
+        if unstarted && task.unstarted_count == task.transfer_count {
+            format!("共 {} 项，均未执行", task.transfer_count)
+        } else if task.transfer_count > 0
+            && !task.active()
+            && (task.merge_count > 0 || task.completed > task.transfer_count as u64)
+        {
+            format!("完成 {} 项（含子项）", task.completed)
+        } else if task.transfer_count > 0
+            && task.status == "done"
+            && task.completed == 0
+            && task.unfinished_count == 0
+        {
+            format!("合并完成 {} 项", task.transfer_count)
+        } else {
+            format!("完成 {} 项", task.completed)
+        },
+    ];
     if task.skipped > 0 {
         parts.push(format!("跳过 {} 项", task.skipped));
+    }
+    if task.cancelled_item {
+        parts.push("取消 1 项".into());
+    }
+    if unstarted && task.unstarted_count < task.transfer_count {
+        parts.push(format!("未执行 {} 项", task.unstarted_count));
     }
     if task.replaced > 0 {
         parts.push(format!("替换 {} 项", task.replaced));
@@ -56,13 +126,19 @@ fn totals(task: &FileTask) -> String {
     if task.error_count > 0 {
         parts.push(format!("{} 条错误", task.error_count));
     }
-    if task.bytes > 0 {
+    if task.bytes > 0 && (task.active() || task.status == "done" && task.unfinished_count == 0) {
         parts.push(display_size(task.bytes));
     }
     parts.join("  ·  ")
 }
 
 pub(in crate::ui) fn task_notice(completed: &[&FileTask]) -> Option<String> {
+    let interruptions = completed.iter().filter(|t| t.is_recovery()).count();
+    if interruptions > 0 {
+        return Some(format!(
+            "有 {interruptions} 条中断记录，请在文件任务中核对来源和目标。"
+        ));
+    }
     let affected: Vec<_> = completed
         .iter()
         .filter(|task| {
@@ -76,7 +152,16 @@ pub(in crate::ui) fn task_notice(completed: &[&FileTask]) -> Option<String> {
         [] => None,
         [task] => {
             let mut message = format!("{}{}，{}", kind(task), status(task), totals(task));
-            if let Some(error) = task.errors.first() {
+            if let Some(index) = task.failed_check {
+                message.push_str(&format!("  ·  请在文件任务中核对第 {} 项", index + 1));
+            } else if task.has_partial {
+                message.push_str("  ·  请在文件任务中核对来源和目标");
+            } else if task.unfinished_count > 0 && task.transfer_count > 1 {
+                message.push_str(&format!(
+                    "  ·  在文件任务中查看未完成的 {} 项",
+                    task.unfinished_count
+                ));
+            } else if let Some(error) = task.errors.first() {
                 message.push_str(&format!("  ·  {error}"));
             }
             Some(message)
@@ -104,8 +189,53 @@ fn info_line(info: Option<&ConflictInfo>) -> String {
 }
 
 impl TaskUi {
+    // The engine is shared. A different window may clear the record or
+    // consume a retry while this window is editing its filename filter.
+    pub(in crate::ui) fn reconcile(&mut self, tasks: &[FileTask], engine: &Engine) {
+        let gone = |id: &str| !tasks.iter().any(|task| task.id == id);
+        if self.results.take_if(|(id, ..)| gone(id)).is_some() {
+            self.search = None;
+        }
+        self.errors.take_if(|(id, _)| gone(id));
+        self.retry
+            .take_if(|(id, index)| engine.retry_destination(id, *index).is_none());
+        let resolved = |id: &mut String| {
+            !tasks
+                .iter()
+                .any(|task| task.conflict.as_ref().is_some_and(|c| c.id == *id))
+        };
+        self.all_for.take_if(resolved);
+        self.replace_for.take_if(resolved);
+        // Leave an open batch review visible with its invalidation message.
+    }
+
+    pub(super) fn review_title(&self) -> Option<&'static str> {
+        if self.history.clear.is_some() {
+            return Some("清理任务记录");
+        }
+        if self.recovery.is_some() {
+            return Some("核对中断的文件任务");
+        }
+        self.review.as_ref().map(|(review, _)| match review {
+            Review::Transfer(batch) if batch.after_cancel() => "核对剩余文件",
+            Review::Transfer(_) => "核对重试文件",
+            Review::Undo(_) => "核对撤销移动",
+        })
+    }
+
     pub(super) fn cancel_confirmation(&mut self) -> bool {
-        self.replace_for.take().is_some() || self.retry.take().is_some()
+        if self.history.clear.take().is_some() {
+            return true;
+        }
+        if let Some(state) = &mut self.recovery {
+            if !state.back() {
+                self.recovery = None;
+            }
+            return true;
+        }
+        self.replace_for.take().is_some()
+            || self.retry.take().is_some()
+            || self.review.take().is_some()
     }
 }
 
@@ -287,6 +417,82 @@ impl Files {
             .child(choices)
     }
 
+    fn retry_controls(
+        &self,
+        control_id: usize,
+        task: &FileTask,
+        index: usize,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = colors(cx);
+        let mut item = col().gap_1();
+        if let Some(target) = self.engine.retry_destination(&task.id, index) {
+            let id = task.id.clone();
+            let confirm = self
+                .task_ui
+                .retry
+                .as_ref()
+                .is_some_and(|(key, pos)| *key == id && *pos == index);
+            let verb = if task.kind == "move" {
+                "确认移动"
+            } else {
+                "确认复制"
+            };
+            let handle = button(
+                (
+                    if confirm {
+                        "confirm-retry"
+                    } else {
+                        "retry-file"
+                    },
+                    control_id,
+                ),
+                "refresh-cw",
+                if confirm { verb } else { "仅重试此项…" },
+                p,
+            )
+            .bg(p.surface)
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                if confirm && ev.click_count() != 1 {
+                    return;
+                }
+                if confirm {
+                    this.task_ui.retry = None;
+                    this.submitted(this.engine.retry_transfer(&id, index));
+                    this.tasks = this.engine.task_summaries();
+                } else {
+                    this.task_ui.retry = Some((id.clone(), index));
+                }
+                cx.notify();
+            }))
+            .test_support();
+            item = item
+                .when(confirm, |el| {
+                    el.child(div().text_color(p.muted).child(format!(
+                        "重试目标为 {}。如有同名项目，会再次询问。",
+                        target.display()
+                    )))
+                })
+                .child(
+                    row()
+                        .gap_2()
+                        .when(confirm, |el| {
+                            el.child(
+                                button(("cancel-retry", control_id), "", "取消", p).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.task_ui.retry = None;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                        })
+                        .child(handle),
+                );
+        }
+
+        item
+    }
+
     fn error_details(&self, i: usize, task: &FileTask, cx: &Context<Self>) -> Div {
         const PAGE: usize = 10;
         let p = colors(cx);
@@ -305,66 +511,10 @@ impl Files {
         };
         for (slot, error) in errors.into_iter().enumerate() {
             let index = start + slot;
-            let mut item = col().gap_1().child(div().child(error));
-            if let Some(target) = self.engine.retry_destination(&task.id, index) {
-                let id = task.id.clone();
-                let confirm = self
-                    .task_ui
-                    .retry
-                    .as_ref()
-                    .is_some_and(|(key, pos)| *key == id && *pos == index);
-                let verb = if task.kind == "move" {
-                    "确认移动"
-                } else {
-                    "确认复制"
-                };
-                let handle = button(
-                    (
-                        if confirm {
-                            "confirm-retry"
-                        } else {
-                            "retry-file"
-                        },
-                        i * PAGE + slot,
-                    ),
-                    "refresh-cw",
-                    if confirm { verb } else { "仅重试此项…" },
-                    p,
-                )
-                .bg(p.surface)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if confirm {
-                        this.task_ui.retry = None;
-                        this.submitted(this.engine.retry_transfer(&id, index));
-                        this.tasks = this.engine.tasks();
-                    } else {
-                        this.task_ui.retry = Some((id.clone(), index));
-                    }
-                    cx.notify();
-                }))
-                .test_support();
-                item = item
-                    .when(confirm, |el| {
-                        el.child(div().text_color(p.muted).child(format!(
-                            "原定目标为 {}，如有同名项目会再次询问。",
-                            target.display()
-                        )))
-                    })
-                    .child(
-                        row()
-                            .gap_2()
-                            .when(confirm, |el| {
-                                el.child(
-                                    button(("cancel-retry", i * PAGE + slot), "", "取消", p)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.task_ui.retry = None;
-                                            cx.notify();
-                                        })),
-                                )
-                            })
-                            .child(handle),
-                    );
-            }
+            let item = col()
+                .gap_1()
+                .child(div().child(error))
+                .child(self.retry_controls(i * PAGE + slot, task, index, cx));
             details = details.child(item);
         }
         let change = |label: &'static str, next: Option<usize>| {
@@ -405,6 +555,15 @@ impl Files {
     }
 
     pub(super) fn task_list(&self, cx: &Context<Self>) -> Div {
+        if let Some(review) = &self.task_ui.history.clear {
+            return self.clear_review(review, cx);
+        }
+        if let Some(state) = &self.task_ui.recovery {
+            return self.recovery_page(state, cx);
+        }
+        if let Some((review, start)) = &self.task_ui.review {
+            return self.review_task(review, *start, cx);
+        }
         let p = colors(cx);
         let mut list = col().gap_2().p_3();
         if self.tasks.is_empty() {
@@ -418,21 +577,15 @@ impl Files {
                 task.queue_position.map_or(0, |n| n + 1),
             )
         });
-        if tasks.iter().all(|t| t.conflict.is_none())
-            && tasks.iter().any(|t| !t.active() && !t.is_recovery())
-        {
-            list = list.child(row().justify_end().child(
-                button("clear", "list-checks", "清除已结束的任务", p).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.engine.clear_history();
-                        this.tasks = this.engine.tasks();
-                        this.task_ui.errors = None;
-                        cx.notify();
-                    },
-                )),
-            ));
+        if let Some(toolbar) = self.history_toolbar(&mut tasks, cx) {
+            list = list.child(toolbar);
         }
+        let undo = self.engine.preview_undo_move();
         for (i, t) in tasks.into_iter().enumerate() {
+            if t.is_recovery() {
+                list = list.child(self.recovery_card(i, t, cx));
+                continue;
+            }
             let mut card = col()
                 .gap_2()
                 .p_3()
@@ -441,6 +594,7 @@ impl Files {
                 .child(
                     row()
                         .gap_2()
+                        .flex_wrap()
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -456,17 +610,31 @@ impl Files {
                         .child(div().flex_1())
                         .child(div().text_xs().text_color(p.muted).child(totals(t))),
                 )
-                .when(!t.current.is_empty() && t.conflict.is_none(), |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(p.muted)
-                            .truncate()
-                            .text_ellipsis_middle()
-                            .child(t.current.clone()),
-                    )
-                });
-            if let Some(total) = t.total_bytes.filter(|n| *n > 0 && t.conflict.is_none()) {
+                .when(
+                    !t.current.is_empty()
+                        && t.conflict.is_none()
+                        && (t.active()
+                            || t.transfer_count == 0
+                            || self
+                                .task_ui
+                                .results
+                                .as_ref()
+                                .is_none_or(|(id, ..)| *id != t.id)),
+                    |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .truncate()
+                                .text_ellipsis_middle()
+                                .child(t.current.clone()),
+                        )
+                    },
+                );
+            if let Some(total) = t
+                .total_bytes
+                .filter(|n| *n > 0 && t.conflict.is_none() && t.active())
+            {
                 let ratio = (t.bytes as f32 / total as f32).min(1.);
                 card = card.child(
                     row()
@@ -488,13 +656,87 @@ impl Files {
             if t.active() && t.conflict.is_none() && !t.phase.is_empty() {
                 card = card.child(div().text_xs().text_color(p.muted).child(t.phase.clone()));
             }
-            if t.error_count > 0 {
+            if !t.active() && t.transfer_count > 0 {
+                if t.move_undo != MoveUndo::NotUndone {
+                    let complete = t.move_undo == MoveUndo::Undone;
+                    card = card.child(
+                        div()
+                            .text_xs()
+                            .text_color(if complete { p.muted } else { p.danger })
+                            .child(if complete {
+                                "已撤销这次移动。下方保留移动时的记录。"
+                            } else {
+                                "撤销尚未完成，请核对来源和目标。"
+                            }),
+                    );
+                }
+                card = card.child(self.transfer_results(i, t, cx));
+            }
+            if t.error_count > 0
+                && self
+                    .task_ui
+                    .results
+                    .as_ref()
+                    .is_none_or(|(id, ..)| *id != t.id)
+            {
                 card = card.child(self.error_details(i, t, cx));
             }
             if let Some(conflict) = &t.conflict {
                 card = card.child(self.conflict(i, t, conflict, cx));
             }
+            // A later operation may have placed the original file back there.
+            if self.tasks.first().is_some_and(|latest| latest.id == t.id)
+                && !t.active()
+                && let Some(path) = t.undo_conflict.clone()
+            {
+                card = card.child(
+                    row()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            button(("undo-conflict", i), "folder-open", "定位同名项目", p)
+                                .bg(p.surface)
+                                .test_support()
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.locate_result(&path, w, cx)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child("请先核对原位置的文件，处理后再撤销。"),
+                        ),
+                );
+            }
             let mut buttons = row().gap_2();
+            let can_review = undo
+                .as_ref()
+                .is_some_and(|preview| preview.task_id() == t.id)
+                && self.task_ui.search.is_none();
+            if can_review {
+                let id = t.id.clone();
+                buttons = buttons.child(
+                    button(("review-move-undo", i), "undo-2", "核对撤销…", p)
+                        .test_support()
+                        .bg(p.surface)
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            if let Some(review) = this
+                                .engine
+                                .preview_undo_move()
+                                .filter(|r| r.task_id() == id)
+                            {
+                                this.task_ui.retry = None;
+                                this.task_ui.review = Some((Review::Undo(review), 0));
+                                this.dialog_focus.focus(w, cx);
+                            } else {
+                                this.message = "撤销记录已变化，请重新核对".into();
+                                this.tasks = this.engine.task_summaries();
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
             if t.replaced > 0 {
                 card = card.child(div().text_xs().text_color(p.muted).child(format!(
                     "原目标已移到{TRASH_NAME}。撤销移动不会恢复原目标。"
@@ -508,19 +750,6 @@ impl Files {
                         cx,
                     )
                     .bg(p.surface),
-                );
-            }
-            if t.is_recovery() {
-                let id = t.id.clone();
-                buttons = buttons.child(
-                    button(("acknowledge", i), "check", "已核对，移除记录", p)
-                        .bg(p.surface)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Err(e) = this.engine.acknowledge_recovery(&id) {
-                                this.message = e;
-                            }
-                            cx.notify();
-                        })),
                 );
             }
             if let Some(position) = t.queue_position {
@@ -545,9 +774,11 @@ impl Files {
                         continue;
                     }
                     let id = t.id.clone();
-                    buttons =
-                        buttons.child(button((label, i), "", label, p).bg(p.surface).on_click(
-                            cx.listener(move |this, _, _, cx| {
+                    buttons = buttons.child(
+                        button((label, i), "", label, p)
+                            .test_support()
+                            .bg(p.surface)
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 let result = match label {
                                     "暂停" => this.engine.pause(&id),
                                     "继续" => this.engine.resume(&id),
@@ -557,15 +788,13 @@ impl Files {
                                     this.message = e;
                                 }
                                 cx.notify();
-                            }),
-                        ));
+                            })),
+                    );
                 }
             }
-            list = list.child(
-                card.when(t.active() || t.is_recovery() || t.replaced > 0, |el| {
-                    el.child(buttons)
-                }),
-            );
+            list = list.child(card.when(t.active() || t.replaced > 0 || can_review, |el| {
+                el.child(buttons)
+            }));
         }
         list
     }
@@ -574,6 +803,58 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_conflict_is_counted_separately_from_the_untouched_suffix() {
+        let mut task = FileTask {
+            status: "cancelled".into(),
+            kind: "move".into(),
+            transfer_count: 5,
+            completed: 1,
+            skipped: 1,
+            cancelled_item: true,
+            unstarted_count: 2,
+            unfinished_count: 4,
+            remaining_count: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            totals(&task),
+            "完成 1 项  ·  跳过 1 项  ·  取消 1 项  ·  未执行 2 项"
+        );
+        let notice = task_notice(&[&task]).unwrap();
+        assert!(notice.contains("取消 1 项") && notice.contains("未完成的 4 项"));
+        task.cancelled_item = false;
+        task.unstarted_count = 3;
+        assert!(!totals(&task).contains("取消"));
+    }
+
+    #[test]
+    fn partial_or_cancelled_staging_never_reports_bytes_as_moved() {
+        let mut task = FileTask {
+            status: "error".into(),
+            kind: "move".into(),
+            transfer_count: 1,
+            unfinished_count: 1,
+            has_partial: true,
+            bytes: 2048,
+            error_count: 1,
+            ..Default::default()
+        };
+        assert_eq!(status(&task), "部分完成");
+        assert_eq!(totals(&task), "完成 0 项  ·  1 条错误");
+        assert!(task_notice(&[&task]).unwrap().contains("核对来源和目标"));
+        task.status = "cancelled".into();
+        task.error_count = 0;
+        task.completed = 2;
+        task.merge_count = 3;
+        assert_eq!(totals(&task), "完成 2 项（含子项）");
+        task.status = "done".into();
+        task.completed = 1;
+        task.skipped = 1;
+        assert_eq!(totals(&task), "完成 1 项（含子项）  ·  跳过 1 项");
+        assert_eq!(status(&task), "部分跳过");
+    }
 
     #[test]
     fn skipped_items_are_never_reported_as_successes() {
