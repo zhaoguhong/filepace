@@ -420,7 +420,6 @@ pub(crate) struct Transfer<'a> {
     shared: &'a Shared,
     id: &'a str,
     moving: bool,
-    #[cfg(not(windows))]
     buffer: Vec<u8>,
     pub(crate) journal: Vec<Change>,
     // The actual top-level path chosen by conflict resolution, before commit.
@@ -441,7 +440,6 @@ impl<'a> Transfer<'a> {
             moving,
             batch: None,
             direct: None,
-            #[cfg(not(windows))]
             buffer: Vec::new(),
             journal: Vec::new(),
             resolved_target: None,
@@ -593,6 +591,41 @@ impl<'a> Transfer<'a> {
 
     fn check_cancelled(&self) -> Result<(), String> {
         check_cancelled(self.shared, self.id)
+    }
+
+    // A rewrite can fit within a single filesystem clock tick, even when
+    // the change time is available. Check the published bytes before
+    // removing a staged move's source. Direct renames do not copy data.
+    fn verify_move(
+        &mut self,
+        source: &Source,
+        target: &Path,
+        published: &Snapshot,
+    ) -> Result<(), String> {
+        source.check_transferable()?;
+        crate::fs_safety::check_ancestors(target).map_err(|e| e.to_string())?;
+        let (shared, id) = (self.shared, self.id);
+        update(shared, id, |task| {
+            task.current = strpath(&source.path);
+            task.phase = "核对移动后的文件内容".into();
+        });
+        if self.buffer.is_empty() {
+            self.buffer.resize(1024 * 1024, 0);
+        }
+        let equal = crate::comparison::compare_bytes(
+            [(&source.path, &source.snapshot), (target, published)],
+            source.metadata.len(),
+            || crate::cancelled(shared, id),
+            &mut self.buffer,
+        );
+        self.check_cancelled()?;
+        if equal != Some(true) {
+            return Err(format!(
+                "无法确认目标与源文件内容相同，已保留源文件：{}",
+                target.display()
+            ));
+        }
+        Ok(())
     }
 
     // A new target seen as absent during comparison must still be absent.
@@ -876,9 +909,8 @@ impl<'a> Transfer<'a> {
             recovery.phase("目标已提交，准备核对并完成源项目处理")?;
             if self.moving {
                 parent.check()?;
-                if !published.matches(target) {
-                    return Err("目标在提交后已变更，保留源项目".into());
-                }
+                self.verify_move(source, target, &published)?;
+                parent.check()?;
                 source.remove()?;
                 self.journal.push(Change::Moved {
                     original_parent: source.parent_identity(),
@@ -1014,7 +1046,9 @@ impl<'a> Transfer<'a> {
             let to = target.join(relative);
             // Renaming the top-level folder did not rename its children.
             // Preserve their original change-time check as well.
-            if !identity.matches(&to) {
+            if child.regular_file() {
+                self.verify_move(&child, &to, &identity)?;
+            } else if !identity.matches(&to) {
                 return Err(format!("目标已变更，保留剩余源项目：{}", to.display()));
             }
             child.remove()?;
@@ -1715,6 +1749,41 @@ mod tests {
             assert!(!to.exists());
             assert_eq!(fs::read(&trash).unwrap(), b"target");
         }
+    }
+
+    #[test]
+    fn move_verification_requires_equal_bytes_even_when_both_snapshots_match() {
+        let (fixture, state) = setup();
+        let root = dunce::canonicalize(fixture.path()).unwrap();
+        let from = root.join("source");
+        let to = root.join("target");
+        let mut bytes = vec![9; 1024 * 1024 + 1];
+        fs::write(&from, &bytes).unwrap();
+        let source = Source::at(from.clone()).unwrap();
+        let mut operation = Transfer::new(&state, "task", true);
+        *bytes.last_mut().unwrap() = 8;
+        fs::write(&to, &bytes).unwrap();
+        let published = snapshot_at(&to).unwrap();
+        assert!(operation.verify_move(&source, &to, &published).is_err());
+        assert_eq!(fs::read(&to).unwrap(), bytes);
+        *bytes.last_mut().unwrap() = 9;
+        assert_eq!(fs::read(&from).unwrap(), bytes);
+        fs::write(&to, &bytes).unwrap();
+        let published = snapshot_at(&to).unwrap();
+        operation.verify_move(&source, &to, &published).unwrap();
+        state
+            .tasks
+            .lock()
+            .unwrap()
+            .get_mut("task")
+            .unwrap()
+            .cancelled = true;
+        assert_eq!(
+            operation.verify_move(&source, &to, &published).unwrap_err(),
+            crate::TASK_CANCELLED
+        );
+        assert_eq!(fs::read(&from).unwrap(), bytes);
+        assert_eq!(fs::read(&to).unwrap(), bytes);
     }
 
     #[test]

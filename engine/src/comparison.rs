@@ -104,9 +104,21 @@ pub(super) fn equal_contents(
     cancel: &AtomicBool,
     scratch: &mut [u8],
 ) -> Option<bool> {
+    compare_bytes(files, size, || cancel.load(Ordering::Relaxed), scratch)
+}
+
+pub(super) fn compare_bytes(
+    files: [(&Path, &Snapshot); 2],
+    size: u64,
+    mut cancelled: impl FnMut() -> bool,
+    scratch: &mut [u8],
+) -> Option<bool> {
+    if scratch.len() < 2 || cancelled() {
+        return None;
+    }
     let open = |(path, snapshot): (&Path, &Snapshot)| {
         let meta = path.symlink_metadata().ok()?;
-        if is_placeholder(&meta) {
+        if is_placeholder(&meta) || meta.len() != size {
             return None;
         }
         let file = open_regular_file(path, false).ok()?;
@@ -119,7 +131,9 @@ pub(super) fn equal_contents(
     let mut remaining = size;
     let mut same = true;
     while remaining > 0 {
-        check(cancel).ok()?;
+        if cancelled() {
+            return None;
+        }
         let n = remaining.min(x.len() as u64) as usize;
         left.read_exact(&mut x[..n]).ok()?;
         right.read_exact(&mut y[..n]).ok()?;

@@ -62,7 +62,7 @@ A cut made in Filepace authorizes a single move submission. A different file at 
 
 ### File tasks and recovery
 
-Open File Tasks (文件任务) to follow progress, pause, resume or cancel supported tasks. A cross-volume move commits the destination before removing the source. Task cards show completed, skipped and replaced items, plus errors. Cancelling leaves files already moved at their destinations.
+Open File Tasks (文件任务) to follow progress, pause, resume or cancel supported tasks. A cross-volume move writes the destination and compares each regular file byte by byte before removing its source. If you cancel during verification or the contents differ, both files remain. Task cards show completed, skipped and replaced items, plus errors. Cancelling leaves files already moved at their destinations.
 
 #### Find a file after a transfer
 
