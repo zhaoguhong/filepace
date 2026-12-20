@@ -31,7 +31,7 @@ trap cleanup EXIT
 # DiskImages can briefly hold a device after creating or reading a DMG.
 # Retry a busy create/detach or an explicit transient verification error.
 retry_busy_image_operation() {
-    local delay output status
+    local delay output status unavailable detail
     for delay in 1 2 0; do
         if output="$(LC_ALL=C hdiutil "$@" 2>&1)"; then
             if [[ "$1" == verify ]]; then printf '%s\n' "$output"; fi
@@ -43,7 +43,9 @@ retry_busy_image_operation() {
         if [[ "$delay" == 0 ]]; then return "$status"; fi
         if [[ "$1" == verify ]]; then
             # Never retry a checksum mismatch or other verification failure.
-            if [[ "$output" != "hdiutil: verify failed - Resource temporarily unavailable" ]]; then
+            unavailable="hdiutil: verify failed - Resource temporarily unavailable"
+            detail="hdiutil: verify: unable to recognize \"$2\" as a disk image. (Resource temporarily unavailable)"
+            if [[ "$output" != "$unavailable" && "$output" != "$detail"$'\n'"$unavailable" ]]; then
                 return "$status"
             fi
         elif [[ "$output" != *"Resource busy"* ]]; then
