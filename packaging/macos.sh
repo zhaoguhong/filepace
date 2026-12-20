@@ -29,17 +29,24 @@ cleanup() {
 trap cleanup EXIT
 
 # DiskImages can briefly hold a device after creating or reading a DMG.
-# Retry only an explicit busy response during creation or detachment.
+# Retry a busy create/detach or an explicit transient verification error.
 retry_busy_image_operation() {
     local delay output status
     for delay in 1 2 0; do
         if output="$(LC_ALL=C hdiutil "$@" 2>&1)"; then
+            if [[ "$1" == verify ]]; then printf '%s\n' "$output"; fi
             return 0
         else
             status=$?
         fi
         printf 'hdiutil %s (%s) failed with exit %s\n%s\n' "$1" "$arch" "$status" "$output" >&2
-        if [[ "$output" != *"Resource busy"* || "$delay" == 0 ]]; then
+        if [[ "$delay" == 0 ]]; then return "$status"; fi
+        if [[ "$1" == verify ]]; then
+            # Never retry a checksum mismatch or other verification failure.
+            if [[ "$output" != "hdiutil: verify failed - Resource temporarily unavailable" ]]; then
+                return "$status"
+            fi
+        elif [[ "$output" != *"Resource busy"* ]]; then
             return "$status"
         fi
         echo "Retrying hdiutil $1 in ${delay}s" >&2
@@ -82,7 +89,7 @@ df -h "$stage"
 # Only the private staging directory can contain a partial image from a prior attempt.
 retry_busy_image_operation create -ov -size "${image_mib}m" -volname Filepace \
     -srcfolder "$stage/image" -format UDZO "$stage/$dmg"
-hdiutil verify "$stage/$dmg"
+retry_busy_image_operation verify "$stage/$dmg"
 mkdir "$stage/mount"
 hdiutil attach -readonly -nobrowse -mountpoint "$stage/mount" "$stage/$dmg"
 mounted=true

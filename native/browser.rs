@@ -910,6 +910,19 @@ impl Browser {
         }
     }
 
+    // The engine reports a resolved parent, while the tab can use a Windows
+    // short name or a directory alias. Reuse the listing worker's resolution
+    // without making a blocking filesystem call on the UI thread.
+    fn displays_parent(&self, side: usize, parent: &Path) -> bool {
+        let tab = self.tab(side);
+        let key = changes::path_key(parent);
+        changes::path_key(&tab.path) == key
+            || self
+                .directories
+                .get(&tab.query(self.show_hidden))
+                .is_some_and(|listing| listing.resolves_to(key.as_ref()))
+    }
+
     // Locating one result should not replace a batch, a pending select-all
     // or a filtered view. Keep the original tab available in that case.
     pub fn reveal_result(&mut self, side: usize, path: &Path) {
@@ -917,7 +930,7 @@ impl Browser {
             return;
         };
         let tab = self.tab(side);
-        let same = changes::path_key(&tab.path) == changes::path_key(parent);
+        let same = self.displays_parent(side, parent);
         if !same
             || !tab.filter.is_empty()
             || !tab.search.is_empty()
@@ -952,12 +965,13 @@ impl Browser {
     // Resolve only within the intended tab. Workers canonicalize the parent
     // while a pane can be displaying its /var or /tmp spelling on macOS.
     pub fn reveal_output(&mut self, side: usize, path: &Path) {
-        let tab = self.tab_mut(side);
+        let tab = self.tab(side);
         if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
-            && changes::path_key(parent) == changes::path_key(&tab.path)
+            && self.displays_parent(side, parent)
             && tab.filter.is_empty()
             && tab.search.is_empty()
         {
+            let tab = self.tab_mut(side);
             tab.clear_selection();
             tab.pending_reveal = Some(Ok(tab.path.join(name)));
         }

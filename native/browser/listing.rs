@@ -605,6 +605,16 @@ impl Listing {
         self.loading
     }
 
+    pub(super) fn resolves_to(&self, parent_key: &Path) -> bool {
+        !self.failed
+            && self
+                .resolved
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|path| super::changes::path_key(path).as_ref() == parent_key)
+    }
+
     fn fail(&mut self, message: String) {
         // An old snapshot must not remain actionable after the folder
         // disappears or is replaced by another object.

@@ -1610,3 +1610,32 @@ fn locating_a_result_preserves_the_batch_in_its_original_tab() {
     assert_eq!(b.finish_reveal(0), Some(Ok(2)));
     assert_eq!(b.selected_paths(0), [result]);
 }
+
+#[cfg(unix)]
+#[test]
+fn locating_a_resolved_file_reuses_its_directory_alias() {
+    let root = tempdir().unwrap();
+    let folder = root.path().join("photos");
+    let alias = root.path().join("alias");
+    let other = root.path().join("other");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&other).unwrap();
+    std::os::unix::fs::symlink(&folder, &alias).unwrap();
+    for dir in [&folder, &other] {
+        fs::write(dir.join("a.jpg"), b"photo").unwrap();
+    }
+    let mut b = Browser::new(alias.clone());
+    settle(&mut b);
+    let target = folder.join("a.jpg").canonicalize().unwrap();
+    b.reveal_result(0, &target);
+    assert_eq!(b.panes[0].tabs.len(), 1);
+    assert_eq!(b.finish_reveal(0), Some(Ok(0)));
+    assert_eq!(b.selected_paths(0), [alias.join("a.jpg")]);
+    b.reveal_output(0, &target);
+    assert_eq!(b.finish_reveal(0), Some(Ok(0)));
+    b.reveal_result(0, &other.join("a.jpg").canonicalize().unwrap());
+    assert_eq!(b.panes[0].tabs.len(), 2);
+    settle(&mut b);
+    assert_eq!(b.finish_reveal(0), Some(Ok(0)));
+    assert_eq!(b.tab(0).path, other.canonicalize().unwrap());
+}
