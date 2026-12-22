@@ -205,7 +205,12 @@ The built-in terminal follows the Filepace theme by default. Click a swatch to p
 - **Windows** supports Windows Terminal, PowerShell, Command Prompt, Git Bash, WezTerm and Alacritty. Built-in tabs prefer PowerShell 7 and fall back to Windows PowerShell. You can also choose CMD. Use PowerShell for network shares.
 - **Custom apps** can be local `.app` bundles or `.exe` files. Review the app and folder before confirming. The app determines whether it honors the starting folder.
 
-Ctrl+C interrupts a command. Copy and paste with Command+C and Command+V on macOS or Ctrl+Shift+C and Ctrl+Shift+V on Windows. Filepace cannot undo file changes made by shell commands. Filepace does not save terminal sessions. Your shell controls its own command history.
+Drag to select text in the built-in terminal. If the running program captures the mouse, hold **Shift** while dragging.
+
+- On **Windows**, press **Ctrl+C** to copy the selected text and clear the selection. With no text selected, **Ctrl+C** interrupts the command. Press **Ctrl+V** to paste. **Ctrl+Shift+C** and **Ctrl+Shift+V** also copy and paste.
+- On **macOS**, press **Command+C** to copy, **Command+V** to paste and **Ctrl+C** to interrupt the command.
+
+Filepace cannot undo file changes made by shell commands. Filepace does not save terminal sessions. Your shell controls its own command history.
 
 ## AI assistant
 

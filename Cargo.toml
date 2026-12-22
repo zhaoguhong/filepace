@@ -4,7 +4,7 @@ exclude = ["migration"]
 resolver = "3"
 
 [workspace.package]
-version = "0.27.0"
+version = "0.27.1"
 license = "GPL-3.0-only"
 
 [package]
@@ -39,8 +39,9 @@ roxmltree = "0.21"
 encoding_rs = "0.8"
 filepace-engine = { path = "engine" }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
-# This TerminalView uses the same gpui-kit as the desktop (the crates.io
-# gpui-terminal package is a different project).
+# Use the same emulator as gpui-terminal. Filepace handles the selection
+# directly and shares the terminal's key, mouse and paste encoders.
+alacritty_terminal = "0.26"
 gpui-terminal = { git = "https://github.com/pilgrimagesoftware/gpui-terminal", rev = "bcdf048a6dc94365fc917cf66aac31b52f4f3544", default-features = false }
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
@@ -54,6 +55,9 @@ chrono = "0.4"
 open = "5"
 fs2 = "0.4"
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["test-support"] }
 
 [profile.dev]
 debug = 0

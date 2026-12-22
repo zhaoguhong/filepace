@@ -158,6 +158,7 @@ pub(super) fn run(task: gpui::Task<gpui::Result<(AnyWindowHandle, Entity<Files>)
         let root = view.read_with(cx, |v, _| v.shared.borrow().dir.clone());
         if let Ok(which) = std::env::var("FILEPACE_SMOKE_ONLY") {
             match which.as_str() {
+                "terminal" => terminal::check(handle, &view, cx).await,
                 "references" => workspace::references(handle, &view, cx),
                 "retries" => retries::check(&root, handle, &view, cx).await,
                 "undo" => undo::check(&root, handle, &view, cx).await,

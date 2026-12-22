@@ -11,6 +11,7 @@ mod windows;
 #[cfg(windows)]
 use windows as platform;
 mod pty;
+mod screen;
 pub mod session;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

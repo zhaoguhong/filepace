@@ -274,7 +274,7 @@ impl Files {
             return;
         }
         if self.terminals.maximized() || self.terminals.has_focus(window) {
-            // TerminalView handles PTY input before GPUI key bindings. Even
+            // The terminal handles input before GPUI key bindings. Even
             // unmapped keys and keys after shell exit stay out of the files.
             if cfg!(target_os = "macos")
                 && m.platform

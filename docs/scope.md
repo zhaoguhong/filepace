@@ -1,5 +1,13 @@
 # Native desktop verification
 
+## Built-in terminal selection and clipboard · 2026-12-23
+
+On Apple Silicon, dragging backwards across `READY42` in a live zsh session selected only `EADY4` before the fix. Both drag directions now select the full string. A click clears the selection. The graphical check used a disposable profile and left the file pane's selection intact. Run this scenario with `FILEPACE_SMOKE_ONLY=terminal cargo run --locked --features ui-smoke`.
+
+GPUI tests used an in-memory clipboard and recorded the bytes sent to the shell. With Windows input conventions, Ctrl+C copied `草稿.txt` without sending an interrupt. The next Ctrl+C sent one interrupt. Ctrl+V pasted once with bracketed paste enabled. With mouse reporting enabled, a regular drag reached the program and Shift-drag selected text for Ctrl+Shift+C and Ctrl+Shift+V. The macOS test checked Command+C and Command+V across two lines and Ctrl+C with a selection. A grid test checked wrapped lines and scrollback.
+
+The locked workspace passed 375 tests with 18 ignored. The macOS release build and full graphical run passed with 230 captures, including 16 terminal views. The first run stopped at a file retry assertion that compared paths through a temporary directory alias. The isolated retry scenario and full run passed with a canonical temporary directory. Clippy passed for macOS and the Windows GNU target with and without the UI harness. Windows input was simulated on macOS. The system clipboard and ConPTY still need testing together on Windows.
+
 ## Filepace 0.27.0 · Transfers, split panes and assistant review · 2026-12-20
 
 Tested on Apple Silicon with temporary directories and isolated profiles. The locked workspace passed 372 tests in each of the debug and release profiles with 18 ignored by default. All 14 benchmarks passed separately during development. The other four checks require assistant integrations, a CLI download or the system iCloud Drive location and stayed disabled. The 132 engine tests also passed five consecutive release runs with eight test threads (660 executions). Both standalone exporter tests passed. The locked release build, formatting, Clippy and the native graphical harness passed. The Windows GNU target passed a workspace check and Clippy including all targets and the graphical harness. A separate Windows job reached the ten-second timeout at 250 of 256 moves and passed the test on rerun with the original timeout.

@@ -3,15 +3,15 @@
 //! browser history, saved layouts, file task engine or assistant protocols.
 pub(super) mod appearance;
 mod input;
+mod surface;
 mod view;
 
 use super::*;
 use crate::terminal::session;
 use gpui::{Div, Focusable, Stateful, TestSupportExt};
-use gpui_terminal::{TerminalEvent, TerminalView};
+use gpui_terminal::TerminalEvent;
 use std::sync::Arc;
-
-type View = TerminalView<session::LocalPty>;
+use surface::View;
 
 #[derive(Default)]
 pub(super) struct Dock {
@@ -32,11 +32,7 @@ struct Tab {
 
 enum State {
     Starting(Arc<()>),
-    Ready {
-        shell: String,
-        view: Entity<View>,
-        input: Entity<input::Composition>,
-    },
+    Ready { shell: String, view: Entity<View> },
     Failed(String),
 }
 
@@ -44,7 +40,7 @@ impl Tab {
     fn running(&self, cx: &App) -> bool {
         match &self.state {
             State::Starting(_) => true,
-            State::Ready { view, .. } => view.read(cx).terminal().exit_report().is_none(),
+            State::Ready { view, .. } => view.read(cx).session.exit_report().is_none(),
             State::Failed(_) => false,
         }
     }
@@ -54,7 +50,7 @@ impl Dock {
     #[cfg(feature = "ui-smoke")]
     pub(super) fn probe(&self, cx: &App) -> Option<session::Session> {
         match &self.tabs.get(self.active)?.state {
-            State::Ready { view, .. } => Some(view.read(cx).terminal().clone()),
+            State::Ready { view, .. } => Some(view.read(cx).session.clone()),
             State::Failed(error) => panic!("{error}"),
             State::Starting(_) => None,
         }
@@ -65,7 +61,7 @@ impl Dock {
         let State::Ready { view, .. } = &self.tabs[self.active].state else {
             panic!("no live view")
         };
-        view.read(cx).style().clone()
+        view.read(cx).style.clone()
     }
 
     #[cfg(feature = "ui-smoke")]
@@ -201,7 +197,7 @@ impl Files {
                     Ok((shell, terminal)) => {
                         let style =
                             appearance::style(&this.shared.borrow().profile.preferences, cx);
-                        let view = cx.new(|cx| View::new(terminal, style, cx));
+                        let view = cx.new(|cx| View::new(terminal, style, w, cx));
                         cx.subscribe(&view, |this, _, event: &TerminalEvent, cx| {
                             match event {
                                 TerminalEvent::TransportFailed(error) => {
@@ -214,12 +210,11 @@ impl Files {
                             cx.notify();
                         })
                         .detach();
-                        let input = cx.new(|cx| input::Composition::new(&view, w, cx));
                         tab.focus = view.read(cx).focus_handle(cx);
                         if focus {
                             tab.focus.focus(w, cx);
                         }
-                        State::Ready { shell, view, input }
+                        State::Ready { shell, view }
                     }
                     Err(error) => State::Failed(error),
                 };
@@ -402,7 +397,7 @@ impl Files {
                 if paste {
                     view.paste_clipboard(cx)
                 } else {
-                    view.copy_selection(cx)
+                    view.copy_selection(cx);
                 }
             });
         }

@@ -205,7 +205,12 @@ Windows 根据系统隐藏属性判断文件是否隐藏，普通的 `.env`、`.
 - **Windows** 支持 Windows Terminal、PowerShell、CMD、Git Bash、WezTerm 和 Alacritty。内置终端优先使用 PowerShell 7，其次使用 Windows PowerShell。也可选 CMD。访问网络共享目录时请选择 PowerShell。
 - **自定义终端** 可添加本机的 `.app` 或 `.exe`。启动前请核对程序和目录。能否直接进入指定目录取决于该程序。
 
-在终端里，Ctrl+C 用来中断命令。复制和粘贴在 macOS 上用 ⌘C 和 ⌘V，在 Windows 上用 Ctrl+Shift+C 和 Ctrl+Shift+V。Shell 直接执行命令，文件改动无法通过 Filepace 撤销。Filepace 不保存终端会话，命令历史由 Shell 管理。
+在内置终端里，按住鼠标左键拖选文字。如果正在运行的程序接管了鼠标，按住 **Shift** 再拖选。
+
+- **Windows**　选中文字后按 **Ctrl+C** 复制并清除选区。没有选中文字时，**Ctrl+C** 中断命令。按 **Ctrl+V** 粘贴。也可以用 **Ctrl+Shift+C** 和 **Ctrl+Shift+V** 复制、粘贴。
+- **macOS**　按 **⌘C** 复制，**⌘V** 粘贴，**Ctrl+C** 中断命令。
+
+Shell 直接执行命令，文件改动无法通过 Filepace 撤销。Filepace 不保存终端会话，命令历史由 Shell 管理。
 
 ## AI 助手
 

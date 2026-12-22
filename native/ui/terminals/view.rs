@@ -151,7 +151,7 @@ impl Files {
             ("maximize-2", "最大化终端")
         };
         let info = match &dock.tabs[dock.active].state {
-            State::Ready { shell, view, .. } => match view.read(cx).terminal().exit_report() {
+            State::Ready { shell, view, .. } => match view.read(cx).session.exit_report() {
                 Some(report) => report
                     .code
                     .map(|code| format!("已退出 · {code}"))
@@ -260,16 +260,16 @@ impl Files {
                             cx,
                         )),
                 ),
-            State::Ready { view, input, .. } => {
+            State::Ready { view, .. } => {
                 let style = appearance::style(&self.shared.borrow().profile.preferences, cx);
                 let background = gpui::rgb(style.palette.background);
-                if *view.read(cx).style() != style {
+                if view.read(cx).style != style {
                     view.update(cx, |view, cx| view.set_style(style, cx));
                 }
                 body.bg(background)
                     .cursor_text()
                     .whitespace_nowrap()
-                    .child(input.clone())
+                    .child(view.clone())
             }
         });
         if !dock.expanded {

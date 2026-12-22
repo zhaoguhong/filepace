@@ -33,6 +33,10 @@ on:
         description: Verify Windows sidebar discovery, Home, This PC and tree gestures with temporary profiles
         type: boolean
         default: false
+      verify_terminal:
+        description: Check Windows terminal selection, system clipboard and PowerShell input on the disposable runner
+        type: boolean
+        default: false
       run_ui_smoke:
         description: Run the native GUI tests (requires a graphical session)
         type: boolean
@@ -99,6 +103,13 @@ jobs:
       - name: Exercise the native desktop with a temporary profile
         if: github.event_name == 'workflow_dispatch' && inputs.run_ui_smoke
         timeout-minutes: 25
+        run: cargo run --locked --features ui-smoke
+      - name: Verify the Windows terminal with the system clipboard
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.verify_terminal
+        timeout-minutes: 20
+        env:
+          FILEPACE_SMOKE_ONLY: terminal
+          FILEPACE_SMOKE_TERMINAL_CLIPBOARD: '1'
         run: cargo run --locked --features ui-smoke
       - name: Verify optional Antigravity CLI setup without signing in
         if: github.event_name == 'workflow_dispatch' && inputs.verify_antigravity

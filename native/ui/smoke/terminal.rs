@@ -159,9 +159,58 @@ pub(super) async fn check(handle: AnyWindowHandle, view: &Entity<Files>, cx: &mu
         })
         .unwrap();
     wait_screen(view, cx, "READY42").await;
+    // Only the disposable Windows runner opts in to replacing the clipboard.
+    let clipboard =
+        cfg!(windows) && std::env::var("FILEPACE_SMOKE_TERMINAL_CLIPBOARD").as_deref() == Ok("1");
     handle
         .update(cx, |_, w, cx| {
             capture("terminal-single.png", w, cx);
+            let dock = &view.read(cx).terminals;
+            let term = dock.probe(cx).unwrap();
+            let b = w.find("terminal-grid").bounds();
+            let style = dock.active_style(cx);
+            let text = cx.text_system();
+            let font = text.resolve_font(&gpui::font(style.font_family));
+            let width = text.em_advance(font, style.font_size).unwrap();
+            let height = (text.ascent(font, style.font_size)
+                + text.descent(font, style.font_size).abs())
+            .ceil();
+            let row = term.with_grid(|grid| {
+                (0..grid.size().rows)
+                    .find(|&r| grid.row_text(r).starts_with("READY42"))
+                    .unwrap()
+            });
+            let pos = |x: f32| b.origin + point(width * x, height * (row as f32 + 0.5));
+            for (from, to) in [(0.3, 6.6), (6.6, 0.3)] {
+                w.drag(pos(from), pos(to), cx);
+                assert_eq!(
+                    term.with_grid(|g| g.term.selection_to_string()).as_deref(),
+                    Some("READY42")
+                );
+            }
+            capture("terminal-selection.png", w, cx);
+            if clipboard {
+                key("ctrl-c", w, cx);
+                assert_eq!(
+                    cx.read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .as_deref(),
+                    Some("READY42")
+                );
+                w.input("#", cx);
+                key("ctrl-v", w, cx);
+            } else {
+                w.click("terminal-grid", cx);
+            }
+            assert!(term.with_grid(|g| g.term.selection_to_string()).is_none());
+        })
+        .unwrap();
+    if clipboard {
+        wait_screen(view, cx, "#READY42").await;
+        eprintln!("Filepace Windows terminal clipboard OK");
+    }
+    handle
+        .update(cx, |_, w, cx| {
             key("ctrl-c", w, cx);
             key("f6", w, cx);
             key("delete", w, cx);

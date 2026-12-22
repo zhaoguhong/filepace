@@ -1,7 +1,7 @@
 //! Connect gpui-terminal to the system PTY through portable-pty. A foreground
 //! program can leave its input pipe full indefinitely. Keep the writer off
 //! the window thread and independent of resize, output and shutdown.
-use gpui_terminal::{Error, ExitReport, GridSize, Result, TerminalSink, Transport};
+use gpui_terminal::{DEFAULT_GRID_SIZE, Error, ExitReport, GridSize, Result, Transport};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
     io::{self, Read, Write},
@@ -27,13 +27,25 @@ fn size(grid: GridSize) -> PtySize {
 }
 
 impl LocalPty {
+    #[cfg(test)]
+    pub(super) fn fixture(input: async_channel::Sender<Vec<u8>>) -> Self {
+        Self {
+            master: Arc::default(),
+            input,
+            killer: None,
+            pid: None,
+        }
+    }
+
     pub(super) fn spawn(
         command: CommandBuilder,
-        sink: TerminalSink,
+        sink: super::screen::Screen,
         startup: Option<tempfile::TempDir>,
+        input: async_channel::Sender<Vec<u8>>,
+        queue: async_channel::Receiver<Vec<u8>>,
     ) -> Result<Self> {
         let pair = native_pty_system()
-            .openpty(size(sink.size()))
+            .openpty(size(DEFAULT_GRID_SIZE))
             .map_err(Error::transport)?;
         let mut reader = pair.master.try_clone_reader().map_err(Error::transport)?;
         #[cfg(windows)]
@@ -48,7 +60,6 @@ impl LocalPty {
             let owned = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
             std::fs::File::from(owned)
         };
-        let (input, queue) = async_channel::bounded::<Vec<u8>>(256);
         let output = sink.clone();
         let drain = thread::Builder::new()
             .name("terminal-output".into())

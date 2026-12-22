@@ -1,11 +1,8 @@
 //! No shells, listeners or history buffers are created until a user opens a
 //! tab. The last handle to the view owns the child through LocalPty.
-pub use super::pty::LocalPty;
+pub use super::screen::{Grid, Session};
 use super::*;
-use gpui_terminal::TerminalBuilder;
 use portable_pty::CommandBuilder;
-
-pub type Session = gpui_terminal::Terminal<LocalPty>;
 
 // Only explicit built-ins are accepted here. A custom external application
 // from a settings file must never become an implicit in-process shell.
@@ -225,8 +222,7 @@ pub fn start(
     #[cfg(windows)]
     let startup = None;
     command.env("PWD", directory);
-    TerminalBuilder::new()
-        .connect(move |sink| LocalPty::spawn(command, sink, startup))
+    Session::start(command, startup)
         .map(|terminal| (name.clone(), terminal))
         .map_err(|error| format!("无法在 {} 启动 {name}。{error}", directory.display()))
 }
