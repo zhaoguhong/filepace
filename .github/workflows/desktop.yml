@@ -62,7 +62,7 @@ jobs:
       matrix:
         include:
           # Pushes use the Intel pool. PRs and manual releases test on Apple
-          # Silicon by default. Both hosts still build and verify all three DMGs.
+          # Silicon by default. Either host can build all three DMGs.
           - runner: ${{ (github.event_name == 'push' || inputs.use_intel_mac) && 'macos-15-intel' || 'macos-latest' }}
             artifact: Filepace-macos-latest
           - runner: windows-latest
@@ -72,7 +72,36 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # Compare the entire push or the PR merge against its base.
+          fetch-depth: 0
           persist-credentials: false
+      - name: Decide whether to build installers
+        id: installers
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          UPLOAD_INSTALLERS: ${{ inputs.upload_installers }}
+        run: |
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            build="$UPLOAD_INSTALLERS"
+          else
+            # New branches have no previous tip. Fall back to packaging if
+            # the comparison is unavailable, including after a force push.
+            if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+              BASE_SHA="$(git merge-base "origin/$DEFAULT_BRANCH" HEAD || true)"
+            fi
+            # A routine version bump accompanies the manual release build.
+            if [[ -z "$BASE_SHA" ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              echo "::warning::No comparison commit available. Building all installers."
+            elif git diff --quiet "$BASE_SHA" HEAD -- packaging/ icons/ examples/icons.rs LICENSE NOTICE \
+                 .github/workflows/desktop.yml .gitattributes .cargo/ rust-toolchain.toml engine/Cargo.toml &&
+               git diff --quiet -I '^version = "[0-9]+\.[0-9]+\.[0-9]+[^"]*"$' "$BASE_SHA" HEAD -- Cargo.toml Cargo.lock; then
+              build=false
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - name: Select the repository Rust toolchain
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
@@ -81,6 +110,7 @@ jobs:
             .
             migration
       - name: Exclude cached installers from this release
+        if: steps.installers.outputs.build == 'true'
         shell: bash
         run: rm -rf -- target/release/bundle target/x86_64-apple-darwin/release/bundle
       - name: Match the Metal shader target on an Intel host
@@ -155,11 +185,11 @@ jobs:
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: cargo test --workspace --locked --no-fail-fast
       - name: Build the native app
-        if: runner.os != 'macOS' || runner.arch != 'X64'
+        if: (github.event_name == 'pull_request' || steps.installers.outputs.build == 'true') && (runner.os != 'macOS' || runner.arch != 'X64')
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: cargo build --release --locked --bin filepace
       - name: Package and verify the Apple Silicon app and DMG
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.installers.outputs.build == 'true'
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: |
           target="$GITHUB_WORKSPACE/target"
@@ -172,7 +202,7 @@ jobs:
           test "$(lipo -archs "$target/release/filepace")" = arm64
           bash packaging/macos.sh
       - name: Build, package and verify the Intel Mac app and DMG
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.installers.outputs.build == 'true'
         working-directory: ${{ steps.source.outputs.root || '.' }}
         env:
           # Match GPUI's precompiled Metal shaders.
@@ -185,7 +215,7 @@ jobs:
           CARGO_TARGET_DIR="$intel" bash packaging/macos.sh
           mv "$intel"/release/bundle/Filepace_*_x64.dmg "$target/release/bundle/"
       - name: Combine and verify the Universal Mac app and DMG
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.installers.outputs.build == 'true'
         working-directory: ${{ steps.source.outputs.root || '.' }}
         run: |
           target="$GITHUB_WORKSPACE/target"
@@ -198,7 +228,7 @@ jobs:
           lipo "$bundle/Filepace.app/Contents/MacOS/filepace" -verify_arch arm64 x86_64
           mv "$bundle"/Filepace_*_universal.dmg "$target/release/bundle/"
       - name: Package the current-user Windows installer
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.installers.outputs.build == 'true'
         shell: powershell
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {

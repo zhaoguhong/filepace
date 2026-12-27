@@ -1,16 +1,19 @@
 # Native desktop releases
 
-The desktop workflow builds Universal, Apple Silicon and Intel Mac disk images and a Windows x64 current-user installer. These builds use the Rust workspace and the platform packaging scripts. The optional [settings exporter](../migration/README.md) is a separate project. Keep it outside native application bundles and installers.
+The desktop workflow tests the Rust workspace and the standalone [settings exporter](../migration/README.md) on macOS and Windows. A full build produces Universal, Apple Silicon and Intel Mac disk images and a Windows x64 current-user installer. Keep the exporter outside native application bundles and installers.
 
 ## Desktop checks
 
-| Trigger | Mac test host | Windows test host |
-| --- | --- | --- |
-| Branch push | Intel | Windows x64 |
-| Pull request | Apple Silicon | Windows x64 |
-| Manual run | Apple Silicon by default, Intel on request | Windows x64 |
+| Trigger | Mac test host | Windows test host | After tests |
+| --- | --- | --- | --- |
+| Branch push | Intel | Windows x64 | Build release binaries and installers only for packaging changes |
+| Pull request | Apple Silicon | Windows x64 | Always compile release binaries. Build installers only for packaging changes |
+| Manual checks | Apple Silicon by default, Intel on request | Windows x64 | No release build |
+| Manual run with **Upload native installers and matching source** | Apple Silicon by default, Intel on request | Windows x64 | Build, verify and upload all installers and source |
 
-Pushes use the Intel pool to avoid delays when Apple Silicon runners are scarce. Both Mac hosts build and verify all three disk images. The Rust tests run on the host architecture. Use a manual run on the same commit to check the other architecture when needed.
+Pushes use the Intel pool to avoid delays when Apple Silicon runners are scarce. The Rust tests run on the host architecture. Either Mac host can build and verify all three disk images.
+
+The workflow checks the whole push or the pull request's merged changes against its base. Changes to `packaging/`, `icons/`, `examples/icons.rs`, `LICENSE`, `NOTICE`, the desktop workflow, `.gitattributes`, `.cargo/`, the Rust toolchain or the workspace and engine manifests trigger full packaging. Changes to `Cargo.lock` also qualify. Version-only edits in the root `Cargo.toml` and `Cargo.lock` are exempt so a routine version bump can use the manual release build. New branches use the merge base with the default branch. If Git cannot compare revisions, the workflow builds the installers.
 
 Pushes that change only the top-level guides, `docs/` or `migration/README.md` skip desktop builds. Pull requests and manual runs still check these commits. A newer automatic run supersedes an older one for the same branch or pull request. Manual builds and explicit reruns run independently.
 

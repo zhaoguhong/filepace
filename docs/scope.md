@@ -1,5 +1,11 @@
 # Native desktop verification
 
+## Desktop workflow · 2026-12-27
+
+`actionlint` passed. Ran the workflow's installer decision step locally in a temporary Git clone for 34 cases. Replaying `5845a31` and `3273ea6` skipped packaging. Changes to the DMG script in `225f12b` and Windows setup in `6cc000f` selected full packaging. Other cases covered multi-commit pushes, new branches, a missing base, deleted installer files and manual runs with and without uploads.
+
+Locally evaluated the step conditions across 48 combinations of event, branch, inputs and runner. Both platform test suites stayed enabled. Ordinary pull requests kept release compilation. Only manual installer builds selected uploads, and signing still required both platform jobs and an explicit request on `main`. These checks did not run hosted builds or sign any downloads.
+
 ## Filepace 0.27.1 · Built-in terminal selection and clipboard · 2026-12-23
 
 On Apple Silicon, dragging backwards across `READY42` in a live zsh session selected only `EADY4` before the fix. Both drag directions now select the full string. A click clears the selection. The graphical check used a disposable profile and left the file pane's selection intact. Run this scenario with `FILEPACE_SMOKE_ONLY=terminal cargo run --locked --features ui-smoke`.
