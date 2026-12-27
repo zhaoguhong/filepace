@@ -114,3 +114,15 @@ if [[ "$version" == "$numeric" && "$arch" == aarch64 ]]; then
     COPYFILE_DISABLE=1 tar -C "$bundle" -czf "$bundle/Filepace.app.tar.gz" Filepace.app
     shasum -a 256 "$bundle/Filepace.app.tar.gz"
 fi
+
+# Native self-updates carry a complete, signed app without the DMG's
+# Applications link. Keep DMGs and the Tauri archive for older clients.
+if [[ "$version" == "$numeric" ]]; then
+    update="Filepace_${version}_${arch}.app.zip"
+    (cd "$bundle" && /usr/bin/zip -q -r -X "$stage/$update" Filepace.app)
+    /usr/bin/unzip -qq "$stage/$update" -d "$stage/check"
+    codesign --verify --deep --strict "$stage/check/Filepace.app"
+    diff -qr "$bundle/Filepace.app" "$stage/check/Filepace.app"
+    mv "$stage/$update" "$bundle/$update"
+    shasum -a 256 "$bundle/$update"
+fi

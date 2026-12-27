@@ -20,7 +20,7 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 | [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_x64.dmg) | 18.7 MB | 适用于搭载 Intel 处理器的 Mac，需 macOS 12 或更高版本和支持 Metal 的显卡。 |
 | [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_x64-setup.exe) | 9.9 MB | 适用于 64 位 Windows，需要 Direct3D 11。 |
 
-**Mac**　打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。想下载更小的安装包，可以在苹果菜单 →「关于本机」中查看芯片或处理器。Intel 版已通过 Rosetta 测试，尚未在 Intel Mac 上实测。应用内更新会按当前运行架构下载单独版。要保留通用版，请手动下载 macOS Universal。
+**Mac**　打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。想下载更小的安装包，可以在苹果菜单 →「关于本机」中查看芯片或处理器。Intel 版已通过 Rosetta 测试，尚未在 Intel Mac 上实测。使用 0.27.1 的通用版时，首次升级请手动下载 macOS Universal。支持「安装并重启」的版本会保留通用版。
 
 **Windows**　运行安装程序，安装到当前用户目录。安装程序没有发布者签名，SmartScreen 可能发出提醒。[安装与卸载](docs/windows-installation.md)
 

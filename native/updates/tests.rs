@@ -78,7 +78,11 @@ fn requires_exact_platform_name_size_and_repository_url() {
     data["assets"][1]["browser_download_url"] = "https://example.invalid/signature".into();
     let manual = parse(&data, MAC).unwrap();
     assert!(!manual.can_install());
-    assert!(manual.download(&AtomicBool::new(false)).is_err());
+    assert!(
+        manual
+            .download(&AtomicBool::new(false), &DownloadProgress::default())
+            .is_err()
+    );
     for size in [0, MAX_INSTALLER + 1] {
         data["assets"][0]["size"] = size.into();
         assert!(parse(&data, MAC).is_none());
@@ -233,5 +237,228 @@ fn strips_only_the_http_trailer_and_distinguishes_network_errors() {
                 .unwrap_err()
                 .contains(reason)
         );
+    }
+}
+
+#[test]
+fn universal_requires_its_own_installer_and_only_signed_manifests_supply_notes() {
+    let target = "universal.dmg";
+    assert!(parse(&release("0.16.0", MAC), target).is_none());
+    assert!(parse(&release("0.16.0", INTEL_MAC), target).is_none());
+    let mut manifest = release("0.16.0", target);
+    manifest["notes"] = "  支持一键更新\n保留通用版  ".into();
+    let signed = select_release(
+        serde_json::from_value(manifest.clone()).unwrap(),
+        "0.15.0",
+        target,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(signed.notes, "支持一键更新\n保留通用版");
+    assert_eq!(signed.name, "Filepace_0.16.0_universal.dmg");
+    assert!(signed.can_install());
+    assert!(parse(&manifest, target).unwrap().notes.is_empty());
+}
+
+fn private_temp() -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("filepace-cache-test-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir().unwrap()
+}
+
+fn cache_release() -> Release {
+    let mut release = parse(&release("0.16.0", MAC), MAC).unwrap();
+    release.size = b"fixture installer".len() as u64;
+    release
+}
+
+#[test]
+fn reuses_verified_cache_but_rejects_modified_bytes_and_partial_downloads() {
+    use std::io::Write;
+    let temp = private_temp();
+    let path = temp.path().join(NAME);
+    let cache = || Some(temp.path().to_path_buf());
+    let release = cache_release();
+    let write = |file: &mut File| file.write_all(b"fixture installer").map_err(io_error);
+    let first = cache::get(&release, TEST_SIG.as_bytes(), TEST_KEY, cache(), write).unwrap();
+    assert_eq!(first.path, path);
+    drop(first);
+    let second = cache::get(&release, TEST_SIG.as_bytes(), TEST_KEY, cache(), |_| {
+        panic!("unexpected transfer")
+    })
+    .unwrap();
+    assert_eq!(second.path, path);
+    drop(second);
+    fs::write(&path, b"changed installer").unwrap();
+    assert!(
+        cache::get(&release, TEST_SIG.as_bytes(), TEST_KEY, cache(), |file| {
+            file.write_all(b"cancelled").unwrap();
+            Err("cancelled".into())
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"changed installer");
+    assert!(
+        cache::get(&release, TEST_SIG.as_bytes(), TEST_KEY, cache(), |file| {
+            file.write_all(b"another installer").map_err(io_error)
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"changed installer");
+    drop(cache::get(&release, TEST_SIG.as_bytes(), TEST_KEY, cache(), write).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), b"fixture installer");
+    // An invalid signature cannot make an existing cached package acceptable.
+    assert!(cache::get(&release, TEST_SIG.as_bytes(), PUBLIC_KEY, cache(), write).is_err());
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    let fallback = cache::get(&release, TEST_SIG.as_bytes(), TEST_KEY, None, write).unwrap();
+    let temporary = fallback.path.clone();
+    assert_ne!(temporary, path);
+    drop(fallback);
+    assert!(!temporary.exists());
+}
+
+#[test]
+fn cache_cleanup_keeps_future_versions_foreign_files_directories_and_links() {
+    let root = private_temp();
+    let old = root.path().join(NAME);
+    let current = root.path().join("Filepace_0.20.0_x64-setup.exe");
+    let future = root.path().join("Filepace_0.21.0_universal.dmg");
+    let foreign = root.path().join("Filepace_0.19.0_log.txt");
+    let child = root.path().join("Filepace_0.17.0_x64.dmg");
+    for path in [&old, &current, &future, &foreign] {
+        fs::write(path, b"keep").unwrap();
+    }
+    fs::create_dir(&child).unwrap();
+    #[cfg(unix)]
+    let link = root.path().join("Filepace_0.18.0_x64.dmg");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&foreign, &link).unwrap();
+    cache::prune(root.path(), &Version::new(0, 20, 0));
+    assert!(!old.exists() && !current.exists());
+    assert!(child.is_dir());
+    assert_eq!(fs::read(&future).unwrap(), b"keep");
+    assert_eq!(fs::read(&foreign).unwrap(), b"keep");
+    #[cfg(unix)]
+    assert!(link.is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_does_not_follow_symlinks_or_overwrite_their_targets() {
+    use std::{io::Write, os::unix::fs::symlink};
+    let temp = private_temp();
+    let outside = private_temp();
+    let victim = outside.path().join(NAME);
+    fs::write(&victim, b"fixture installer").unwrap();
+    let release = cache_release();
+    symlink(&victim, temp.path().join(NAME)).unwrap();
+    let mut fetched = false;
+    drop(
+        cache::get(
+            &release,
+            TEST_SIG.as_bytes(),
+            TEST_KEY,
+            Some(temp.path().to_owned()),
+            |file| {
+                fetched = true;
+                file.write_all(b"fixture installer").map_err(io_error)
+            },
+        )
+        .unwrap(),
+    );
+    assert!(fetched);
+    assert_eq!(fs::read(&victim).unwrap(), b"fixture installer");
+    let alias = temp.path().join("alias");
+    symlink(outside.path(), &alias).unwrap();
+    cache::prune(&alias, &Version::new(0, 20, 0));
+    assert_eq!(fs::read(&victim).unwrap(), b"fixture installer");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn manual_fallback_rechecks_signature_and_rejects_replaced_source() {
+    use std::io::Write;
+    assert!(Installer::smoke_fixture().still_valid());
+    let installer = cache::get(
+        &cache_release(),
+        TEST_SIG.as_bytes(),
+        TEST_KEY,
+        None,
+        |file| file.write_all(b"fixture installer").map_err(io_error),
+    )
+    .unwrap();
+    // A fixture accepted by the test key must fail the real release key check.
+    assert!(!installer.still_valid());
+    let original = installer.path.with_extension("original");
+    fs::rename(&installer.path, &original).unwrap();
+    fs::copy(&original, &installer.path).unwrap();
+    assert!(
+        installer
+            .verify(&installer.path)
+            .unwrap_err()
+            .contains("校验后发生变化")
+    );
+    assert!(!installer.still_valid());
+}
+
+#[test]
+fn mac_prefers_signed_archives_with_an_exact_architecture_and_dmg_fallback() {
+    for dmg in [MAC, INTEL_MAC, "universal.dmg"] {
+        let zip = dmg.replace(".dmg", ".app.zip");
+        let mut data = release("0.16.0", &zip);
+        let expected = format!("Filepace_0.16.0_{zip}");
+        assert_eq!(parse(&data, dmg).unwrap().name, expected);
+        for other in [MAC, INTEL_MAC, "universal.dmg", WINDOWS] {
+            if other != dmg {
+                assert!(parse(&data, other).is_none());
+            }
+        }
+        data["assets"]
+            .as_array_mut()
+            .unwrap()
+            .extend(release("0.16.0", dmg)["assets"].as_array().unwrap().clone());
+        let signed = select_release(serde_json::from_value(data.clone()).unwrap(), "0.15.0", dmg)
+            .unwrap()
+            .unwrap();
+        assert_eq!(signed.name, expected);
+        assert!(signed.can_install());
+        let mut invalid_zip = data.clone();
+        invalid_zip["assets"][0]["size"] = (MAX_INSTALLER + 1).into();
+        let mut invalid_signature = data.clone();
+        invalid_signature["assets"][1]["browser_download_url"] =
+            "https://example.invalid/forged.sig".into();
+        let mut missing_zip = data;
+        missing_zip["assets"].as_array_mut().unwrap().remove(0);
+        for invalid in [invalid_zip, invalid_signature, missing_zip] {
+            assert_eq!(
+                parse(&invalid, dmg).unwrap().name,
+                format!("Filepace_0.16.0_{dmg}")
+            );
+        }
+        let mut unsigned_archive = release("0.16.0", &zip);
+        unsigned_archive["assets"].as_array_mut().unwrap().pop();
+        assert!(parse(&unsigned_archive, dmg).is_none());
+        assert!(decode_signature(TEST_SIG.as_bytes(), "0.16.0", &expected).is_err());
+    }
+}
+
+#[test]
+fn cleanup_only_removes_recognized_app_archives_at_or_below_current_version() {
+    let root = private_temp();
+    for arch in ["aarch64", "x64", "universal"] {
+        let known = root.path().join(format!("Filepace_0.20.0_{arch}.app.zip"));
+        let newer = root.path().join(format!("Filepace_0.21.0_{arch}.app.zip"));
+        let other = root.path().join(format!("Filepace_0.20.0_{arch}.zip"));
+        for path in [&known, &newer, &other] {
+            fs::write(path, b"archive").unwrap();
+        }
+        cache::prune(root.path(), &Version::new(0, 20, 0));
+        assert!(!known.exists());
+        assert!(newer.exists() && other.exists());
     }
 }

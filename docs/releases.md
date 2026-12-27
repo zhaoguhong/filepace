@@ -1,6 +1,6 @@
 # Native desktop releases
 
-The desktop workflow tests the Rust workspace and the standalone [settings exporter](../migration/README.md) on macOS and Windows. A full build produces Universal, Apple Silicon and Intel Mac disk images and a Windows x64 current-user installer. Keep the exporter outside native application bundles and installers.
+The desktop workflow tests the Rust workspace and the standalone [settings exporter](../migration/README.md) on macOS and Windows. A full build produces Universal, Apple Silicon and Intel Mac disk images and a Windows x64 current-user installer. Stable builds also include a signed-app ZIP per Mac architecture for native updates. Keep the exporter outside native application bundles and installers.
 
 ## Desktop checks
 
@@ -49,7 +49,7 @@ MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --bin filepace --ta
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/x86_64-apple-darwin" bash packaging/macos.sh
 ```
 
-The Intel disk image is `target/x86_64-apple-darwin/release/bundle/Filepace_<version>_x64.dmg`. The workflow moves only this DMG into the shared macOS artifact. The native updater selects each Mac architecture separately. The legacy Tauri feed still offers Apple Silicon and Windows only.
+The Intel disk image is `target/x86_64-apple-darwin/release/bundle/Filepace_<version>_x64.dmg`. The workflow collects the Intel DMG and, for stable releases, the matching `Filepace_*_x64.app.zip` in the shared macOS artifact. Include both when collecting stable builds by hand. The legacy Tauri feed still offers Apple Silicon and Windows only.
 
 ### Universal Mac build
 
@@ -65,7 +65,7 @@ CARGO_TARGET_DIR="$universal" bash packaging/macos.sh
 lipo "$universal/release/bundle/Filepace.app/Contents/MacOS/filepace" -verify_arch arm64 x86_64
 ```
 
-The workflow collects all three disk images in the Mac artifact. The Universal DMG has its own signature for manual downloads. In-app updates still offer the smaller installer for the running architecture. Users who want to keep both architectures can download Universal manually.
+The workflow collects all three disk images in the Mac artifact. Keep the corresponding Universal ZIP with the other two native ZIPs. Native clients preserve the installed architecture, including Universal. Older versions select the smaller DMG for the running architecture.
 
 ### Package verification
 
@@ -93,7 +93,9 @@ Publish previews as GitHub pre-releases and leave the current stable release mar
 
 For a stable release, set `version` in the root `[workspace.package]` table to `X.Y.Z` and refresh both local package entries in `Cargo.lock` before building. Use the matching tag `vX.Y.Z` and upload the final installers under their original filenames. The [native updater](../native/updates.rs) checks the latest regular GitHub release. It accepts versions from `0.15.0` onward that are newer than the running build. For example, `0.20.0-rc.1` can update to `0.20.0`. Drafts, pre-releases and tags with build metadata are ignored.
 
-For stable builds, also enable **Sign stable updates from main**. After both platform jobs pass, the workflow signs the installers using the existing repository update key on a separate runner. Download **Filepace-updates**. Publish all four installer signatures, `native-latest.json`, `native-latest.json.sig`, `latest.json`, `Filepace.app.tar.gz` and its signature alongside the installers and source. The Windows installer has a second, Tauri-compatible signature embedded in the manifest. Verify both formats against the pinned public key. Never substitute the Tauri signature for the native installer signature.
+For stable builds, also enable **Sign stable updates from main**. After both platform jobs pass, the workflow signs the installers using the existing repository update key on a separate runner. Download **Filepace-updates**. Publish the three `Filepace_<version>_<arch>.app.zip` archives, all seven native signatures, `native-latest.json`, `native-latest.json.sig`, `latest.json`, `Filepace.app.tar.gz` and its signature alongside the installers and source. The Windows installer has a second, Tauri-compatible signature embedded in the manifest. Verify both formats against the pinned public key. Never substitute the Tauri signature for the native installer signature.
+
+Supply a short plain-text summary in the manual workflow or commit it to `docs/updates/<version>.txt` before building. The workflow input takes precedence. The signing job includes up to 4,096 characters of notes in `native-latest.json` and rejects longer input. Check the signed manifest lists all four installers and three ZIPs with their signatures. Keep the ZIP names and the app layout in sync with the native extractor and its tests.
 
 The new native updater first downloads the signed manifest and its signature from `releases/latest/download/`. Verify both files through this route after publishing. If the manifest is unavailable or fails verification, the app checks the GitHub API. Versions 0.20.0 and 0.20.1 use only the API. Users who hit the API limit on these versions can install the newer release manually.
 
@@ -103,7 +105,7 @@ The new native updater first downloads the signed manifest and its signature fro
 
 Complete any platform signing and notarization before signing updates. Filepace uses a separate Minisign signature for each final installer. This signature authenticates the download inside Filepace. Gatekeeper and SmartScreen still apply their own checks.
 
-For offline native signing, on the signing machine, install Minisign and set `FILEPACE_MINISIGN_KEY` to the path of the existing Filepace update secret key in Minisign format. Keep the key outside the checkout. Place all four final installers in the same bundle directory. Run the following from the repository root, replacing the example version with the release version.
+For offline native signing, on the signing machine, install Minisign and set `FILEPACE_MINISIGN_KEY` to the path of the existing Filepace update secret key in Minisign format. Keep the key outside the checkout. Place all four final installers and the three native Mac archives in the same bundle directory. Run the following from the repository root, replacing the example version with the release version.
 
 ```sh
 version=0.20.0
@@ -116,18 +118,25 @@ bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$mac"
 bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$intel"
 bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$universal"
 bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$win"
+for arch in aarch64 x64 universal; do
+    update="$bundle/Filepace_${version}_${arch}.app.zip"
+    bash packaging/sign-update.sh "$FILEPACE_MINISIGN_KEY" "$update"
+    shasum -a 256 "$update"
+done
 shasum -a 256 "$mac" "$intel" "$universal" "$win"
 ```
 
 The [signing script](../packaging/sign-update.sh) binds the native channel, version and exact installer filename to the signature. It verifies the result against the [public key](../packaging/update.pub) embedded in Filepace and refuses to replace an existing signature.
 
-Upload each installer and its adjacent `.sig` file to the same release. Publish the final SHA-256 digests in the release notes. Filepace accepts installers up to 512 MiB and signatures up to 8 KiB. Check the uploaded filenames and digests against the signed originals before marking the release as latest.
+Upload each installer and update archive with its adjacent `.sig` file to the same release. Publish the final SHA-256 digests in the release notes. Filepace accepts installers up to 512 MiB and signatures up to 8 KiB. Check the uploaded filenames and digests against the signed originals before marking the release as latest.
 
 ## Download and install an update
 
 By default, Filepace checks on startup and every six hours. Failed background requests retry after 5, 15 and 60 minutes before returning to the six-hour interval. The download setting controls whether to fetch a signed stable installer automatically. Disabling automatic checks disables automatic downloads too. Runs with `FILEPACE_DATA_DIR` or `ui-smoke` skip all automatic network activity for updates. Manual checks remain available.
 
-Filepace verifies the downloaded bytes, version and platform before offering to open the installer. All windows share one download. Remind me later keeps the verified package for this session and postpones the banner for an hour. Finish any file tasks and confirm to save the workspace, open the installer and exit Filepace.
+Filepace verifies the downloaded bytes, version and platform before offering **Install and restart**. All windows share one download. A retry restarts the transfer after one or three seconds. On the next check the updater reuses completed packages only after fetching their signature and verifying them again. **Remind me later** postpones the banner for an hour. Finish file tasks before updating and confirm any running terminal sessions can close.
+
+With the new updater, macOS replaces the installed bundle using the signed ZIP and Windows runs the current-user installer in passive mode. Filepace saves the workspace before quitting. The new app confirms startup after restoring the windows. A launch failure or an exit before confirmation triggers an attempt to restore and reopen the previous build. Clients through 0.27.1 still use their original installer flow for the first upgrade.
 
 For a preview or a release without a matching signature, download the installer for your platform from [Filepace releases](https://github.com/zhaoguhong/filepace/releases). Compare its SHA-256 digest with the published value. On macOS run `shasum -a 256 <installer>`. On Windows run `Get-FileHash -Algorithm SHA256 -LiteralPath <installer>` in PowerShell. Replace `<installer>` with the quoted download path. If a digest or signature fails verification, discard the download and report the mismatch.
 

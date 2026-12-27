@@ -1,7 +1,14 @@
 //! Synchronous update checks and verified installer downloads for background workers.
 //! The old latest.json feed is intentionally separate from this release channel.
+mod cache;
+mod download;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
 #[cfg(windows)]
 pub(crate) mod setup;
+
+pub(crate) use cache::clean_installed;
+pub use download::DownloadProgress;
 
 mod scheduler;
 pub use scheduler::State;
@@ -15,7 +22,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -33,6 +40,7 @@ const PUBLIC_KEY: &str = include_str!("../packaging/update.pub").trim_ascii();
 #[derive(Debug, Clone)]
 pub struct Release {
     pub version: String,
+    pub notes: String,
     name: String,
     size: u64,
     signed: bool,
@@ -41,6 +49,8 @@ pub struct Release {
 #[derive(Deserialize)]
 struct RepositoryRelease {
     tag_name: String,
+    #[serde(default)]
+    notes: String,
     draft: bool,
     prerelease: bool,
     assets: Vec<Asset>,
@@ -55,6 +65,10 @@ struct Asset {
 }
 
 fn suffix() -> Result<&'static str, String> {
+    #[cfg(target_os = "macos")]
+    if macos::is_universal() {
+        return Ok("universal.dmg");
+    }
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("aarch64.dmg"),
         ("macos", "x86_64") => Ok("x64.dmg"),
@@ -64,6 +78,7 @@ fn suffix() -> Result<&'static str, String> {
 }
 
 pub fn check_cancellable(cancel: &AtomicBool) -> Result<Option<Release>, String> {
+    clean_installed();
     check_sources(CURRENT, suffix()?, PUBLIC_KEY, cancel, |url, limit| {
         fetch(url, limit, cancel)
     })
@@ -118,7 +133,10 @@ fn parse_release(json: &[u8]) -> Result<RepositoryRelease, String> {
 }
 
 fn select(json: &[u8], current: &str, platform: &str) -> Result<Option<Release>, String> {
-    select_release(parse_release(json)?, current, platform)
+    let mut release = parse_release(json)?;
+    // Only display notes authenticated by the signed native manifest.
+    release.notes.clear();
+    select_release(release, current, platform)
 }
 
 fn select_release(
@@ -143,7 +161,6 @@ fn select_release(
     {
         return Ok(None);
     }
-    let name = format!("Filepace_{version}_{platform}");
     let asset = |file: &str, max| {
         let url = format!("{RELEASES}/download/v{version}/{file}");
         release.assets.iter().find(|a| {
@@ -153,10 +170,19 @@ fn select_release(
                 && a.browser_download_url == url
         })
     };
+    // New Mac releases include a dedicated archive for each architecture.
+    // Older manifests still point to a DMG. Never change the installed
+    // architecture or accept an unsigned ZIP as a manual installer.
+    let signed = |name: &str| asset(&format!("{name}.sig"), MAX_SIGNATURE).is_some();
+    let name = platform
+        .strip_suffix(".dmg")
+        .map(|arch| format!("Filepace_{version}_{arch}.app.zip"))
+        .filter(|name| signed(name) && asset(name, MAX_INSTALLER).is_some())
+        .unwrap_or_else(|| format!("Filepace_{version}_{platform}"));
     let Some(installer) = asset(&name, MAX_INSTALLER) else {
         return Ok(None);
     };
-    let signed = asset(&format!("{name}.sig"), MAX_SIGNATURE).is_some();
+    let signed = signed(&name);
     if !signed
         && release
             .assets
@@ -167,19 +193,21 @@ fn select_release(
     }
     Ok(Some(Release {
         version: version.to_string(),
+        notes: release.notes.trim().chars().take(4096).collect(),
         name,
         size: installer.size,
         signed,
     }))
 }
 
+fn open_release(version: &str) -> Result<(), String> {
+    open_system(std::ffi::OsStr::new(&format!("{RELEASES}/tag/v{version}")))
+        .map_err(|e| format!("无法打开发布页。{e}"))
+}
+
 impl Release {
     pub fn open_page(&self) -> Result<(), String> {
-        open_system(std::ffi::OsStr::new(&format!(
-            "{RELEASES}/tag/v{}",
-            self.version
-        )))
-        .map_err(|e| format!("无法打开发布页。{e}"))
+        open_release(&self.version)
     }
 
     pub fn can_install(&self) -> bool {
@@ -190,50 +218,22 @@ impl Release {
         self.size
     }
 
-    /// Keep the private temporary directory only while a verified installer
-    /// is pending or the system installer needs it.
-    pub fn download(&self, cancel: &AtomicBool) -> Result<Installer, String> {
+    pub fn download(
+        &self,
+        cancel: &AtomicBool,
+        progress: &DownloadProgress,
+    ) -> Result<Installer, String> {
         if !self.signed {
             return Err("此版本未提供安装包签名，请查看官方发布页".into());
         }
         let url = format!("{RELEASES}/download/v{}/{}", self.version, self.name);
+        // Never trust a cached signature. Fetch the one for this exact asset.
         let bytes = fetch(&format!("{url}.sig"), MAX_SIGNATURE, cancel)?;
-        let signature = decode_signature(&bytes, &self.version, &self.name)?;
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("filepace-update-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
-        let dir = builder.tempdir().map_err(io_error)?;
-        let path = dir.path().join(&self.name);
-        download_to(
-            &url,
-            self.size,
-            File::create_new(&path).map_err(io_error)?,
-            cancel,
-        )?;
-        mark_download(&path).map_err(io_error)?;
-        let mut options = File::options();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(1); // FILE_SHARE_READ pins the verified file through setup.
-        }
-        let mut file = options.open(&path).map_err(io_error)?;
-        #[cfg(target_os = "macos")]
-        let stamp = file_stamp(file.metadata().map_err(io_error)?);
-        verify(&mut file, &signature, PUBLIC_KEY)?;
-        Ok(Installer {
-            #[cfg(target_os = "macos")]
-            stamp,
-            version: self.version.clone(),
-            path,
-            _verified: file,
-            dir,
-        })
+        let installer = cache::get(self, &bytes, PUBLIC_KEY, cache::directory(), |file| {
+            download::transfer(&url, self.size, file, cancel, progress)
+        })?;
+        progress.downloaded.store(self.size, Ordering::Relaxed);
+        Ok(installer)
     }
 }
 
@@ -352,43 +352,6 @@ fn response(code: Option<i32>, mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     .map_err(String::from)
 }
 
-fn download_to(
-    url: &str,
-    size: u64,
-    mut destination: File,
-    cancel: &AtomicBool,
-) -> Result<(), String> {
-    let mut child = curl(url, size, "300")?
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(io_error)?;
-    // Bound even responses without Content-Length and older system curl builds.
-    let source = child.stdout.take().expect("piped curl output");
-    let reader = std::thread::spawn(move || {
-        let bytes = io::copy(&mut source.take(size + 1), &mut destination)?;
-        destination.sync_all()?;
-        Ok::<_, io::Error>(bytes)
-    });
-    while !reader.is_finished() {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(60));
-    }
-    let status = child.wait().map_err(io_error)?;
-    let bytes = reader
-        .join()
-        .map_err(|_| "读取安装包失败")?
-        .map_err(io_error)?;
-    if bytes != size || !status.success() || cancel.load(Ordering::Relaxed) {
-        return Err("安装包下载不完整，已取消安装".into());
-    }
-    Ok(())
-}
-
 #[cfg(target_os = "macos")]
 fn mark_download(path: &std::path::Path) -> io::Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -459,7 +422,9 @@ pub struct Installer {
     version: String,
     path: PathBuf,
     _verified: File,
-    dir: tempfile::TempDir,
+    _temporary: Option<tempfile::TempDir>,
+    #[cfg(target_os = "macos")]
+    signature: Vec<u8>,
 }
 
 impl Installer {
@@ -474,7 +439,9 @@ impl Installer {
             version: "test".into(),
             path,
             _verified: file,
-            dir,
+            _temporary: Some(dir),
+            #[cfg(target_os = "macos")]
+            signature: Vec::new(),
         }
     }
 
@@ -482,26 +449,62 @@ impl Installer {
         &self.version
     }
 
-    #[cfg(windows)]
-    pub fn open_folder(&self) -> Result<(), String> {
-        open_system(self.dir.path().as_os_str()).map_err(|e| format!("无法打开安装包文件夹。{e}"))
+    pub(super) fn is_archive(&self) -> bool {
+        self.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".app.zip"))
     }
 
-    /// Leave the image in OS temp for the native launcher.
-    #[cfg(not(windows))]
-    pub fn launch(self) -> Result<(), String> {
-        #[cfg(feature = "ui-smoke")]
+    pub(crate) fn manual_download(&self) -> Result<(), String> {
+        if self.is_archive() {
+            return open_release(&self.version);
+        }
+        let folder = self.path.parent().ok_or("无法定位安装包文件夹")?;
+        open_system(folder.as_os_str()).map_err(|e| format!("无法打开安装包文件夹。{e}"))
+    }
+
+    #[cfg(windows)]
+    fn keep_for_setup(&mut self, keep: bool) {
+        if let Some(dir) = &mut self._temporary {
+            dir.disable_cleanup(keep);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn still_valid(&self) -> bool {
+        #[cfg(any(test, feature = "ui-smoke"))]
         if self.version == "test" {
-            return Err("模拟安装器未启动".into());
+            return true;
         }
-        #[cfg(target_os = "macos")]
-        if file_stamp(fs::symlink_metadata(&self.path).map_err(io_error)?) != self.stamp {
-            return Err("安装包在校验后发生变化，请重新下载".into());
+        self.verify(&self.path).is_ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn verify(&self, image: &std::path::Path) -> Result<(), String> {
+        let ensure_unchanged = || {
+            if file_stamp(fs::symlink_metadata(&self.path).map_err(io_error)?) != self.stamp {
+                return Err("安装包在校验后发生变化，请重新下载".to_owned());
+            }
+            Ok(())
+        };
+        ensure_unchanged()?;
+        let name = self
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("安装包名称无效")?;
+        let signature = decode_signature(&self.signature, &self.version, name)?;
+        // The private mount copy can gain new quarantine metadata while
+        // mounted. Verify its bytes and identity on both sides of the mount.
+        let size = self._verified.metadata().map_err(io_error)?.len();
+        let mut file = cache::open(image, size)?;
+        let stamp = file_stamp(file.metadata().map_err(io_error)?);
+        verify(&mut file, &signature, PUBLIC_KEY)?;
+        if file_stamp(fs::symlink_metadata(image).map_err(io_error)?) != stamp {
+            return Err("安装包在校验期间发生变化，请重新下载".into());
         }
-        let launched = open_system(self.path.as_os_str());
-        launched.map_err(|e| format!("无法打开安装包。{e}"))?;
-        let _ = self.dir.keep();
-        Ok(())
+        ensure_unchanged()
     }
 }
 

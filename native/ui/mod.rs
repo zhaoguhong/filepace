@@ -131,6 +131,11 @@ pub fn open(app: Shared, id: usize, state: profile::Window, cx: &mut App) {
             eprintln!("创建窗口失败：{error}");
             let mut desktop = state_owner.borrow_mut();
             desktop.flush_error = Some(format!("创建窗口失败：{error}"));
+            if !desktop.restoring.is_empty() {
+                // Leave the original profile untouched and let setup roll back.
+                cx.update(|app| app.quit());
+                return;
+            }
             desktop.sessions.remove(&id);
             cx.update(|app| {
                 if desktop.sessions.is_empty() && desktop.engine.try_close() {
@@ -177,7 +182,9 @@ enum Panel {
         manage: bool,
     },
     Updates {
-        confirm_terminals: Option<String>,
+        confirm_terminals: Option<(String, Vec<(usize, usize)>)>,
+        #[cfg(target_os = "macos")]
+        preparing: bool,
         error: Option<String>,
     },
     Layouts(UniformListScrollHandle),
@@ -502,6 +509,22 @@ impl Files {
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) -> bool {
+        // This timer first fires on the UI loop after window construction.
+        // Opening a single window is insufficient for a multi-window restore.
+        {
+            let mut desktop = self.shared.borrow_mut();
+            if desktop.restoring.remove(&self.id) && desktop.restoring.is_empty() {
+                #[cfg(target_os = "macos")]
+                crate::updates::macos::confirm_startup();
+                #[cfg(windows)]
+                crate::updates::setup::notify_ready();
+                cx.background_executor()
+                    .spawn(async {
+                        crate::updates::clean_installed();
+                    })
+                    .detach();
+            }
+        }
         #[cfg(windows)]
         if self
             .shared
@@ -510,7 +533,22 @@ impl Files {
             .as_ref()
             .is_some_and(|event| event.requested())
         {
-            crate::request_quit(self.shared.clone(), cx);
+            let desktop = self.shared.clone();
+            let app: &mut App = cx;
+            app.defer(move |cx| {
+                let approved = {
+                    let mut desktop = desktop.borrow_mut();
+                    std::mem::take(&mut desktop.update.approved_terminals)
+                };
+                if terminals::running_sessions(cx)
+                    .iter()
+                    .all(|id| approved.contains(id))
+                {
+                    crate::quit_now(&desktop, cx);
+                } else {
+                    crate::request_quit(desktop, cx);
+                }
+            });
         }
         crate::favorites::poll(&self.shared, cx);
         let mut desktop = self.shared.borrow_mut();

@@ -1,5 +1,15 @@
 # Native desktop verification
 
+## Install and restart · 2026-12-27
+
+On Apple Silicon, the locked workspace passed 391 tests in both debug and release profiles with 18 ignored in each. The release build and full graphical run passed with 231 captures. A failed handoff kept the original window and verified download available for retry. Formatting, workflow lint and Clippy passed, including Clippy for the Windows GNU target with and without the UI harness.
+
+- **Mac packages.** The [Intel runner](https://github.com/zhaoguhong/filepace/actions/runs/52109789630/job/161130077928) passed 391 workspace tests and two exporter tests. It built and verified DMGs and update ZIPs for Apple Silicon, Intel and Universal. The branch run skipped production update signing.
+- **Mac updates.** A local release server, disposable signing key and isolated test clients exercised real app replacement and relaunch for Apple Silicon, Intel under Rosetta and Universal. Interrupting the first Apple Silicon download caused a successful retry. The Universal client fetched the signature again, reused the cached ZIP without a second package request and retained both architectures. The restarted apps matched the staged binaries.
+- **Recovery.** A test replacement exited before acknowledging startup. The updater put back the original app byte for byte and reopened it. After both successful updates and rollback, checks covered two windows, legacy tabs and active index, split panes with right focus, the split ratio, dark mode, four untouched sample files and backup cleanup.
+- **Windows x64.** The [standard-user run](https://github.com/zhaoguhong/filepace/actions/runs/52109789630/job/161130077520) passed 343 workspace tests and two exporter tests. The installed app stayed open when setup received a mismatched process ID. A replacement that exited before confirming startup triggered rollback. Both rollback and a successful passive update reopened the saved folder. The test also checked the interactive upgrade, cancellation and uninstall. It invoked the passive installer directly on a hosted Windows runner.
+- **Earlier clients.** The release scripts signed a local test manifest with seven downloads, their signatures and release notes. A harness using the updater from the 0.27.1 tag selected and verified the two single-architecture DMGs and Windows package using a simulated earlier version. This compatibility test used the existing public Windows installer and a disposable update key. No release was published.
+
 ## Desktop workflow · 2026-12-27
 
 `actionlint` passed. Ran the workflow's installer decision step locally in a temporary Git clone for 34 cases. Replaying `5845a31` and `3273ea6` skipped packaging. Changes to the DMG script in `225f12b` and Windows setup in `6cc000f` selected full packaging. Other cases covered multi-commit pushes, new branches, a missing base, deleted installer files and manual runs with and without uploads.

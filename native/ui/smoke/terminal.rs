@@ -587,7 +587,8 @@ pub(super) async fn check_split(
     main.update(cx, |_, w, cx| {
         first.update(cx, |v, cx| {
             v.shared.borrow_mut().update.error = None;
-            v.shared.borrow_mut().update.ready = Some(crate::updates::Installer::smoke_fixture());
+            v.shared.borrow_mut().update.ready =
+                Some(crate::updates::Installer::smoke_fixture().into());
             cx.notify();
         });
         draw(w, cx);

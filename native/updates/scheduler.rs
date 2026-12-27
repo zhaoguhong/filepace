@@ -1,5 +1,5 @@
 //! One scheduler per desktop. Every window can poll it or open the same download.
-use super::{Installer, Release, check_cancellable};
+use super::{DownloadProgress, Installer, Release, check_cancellable};
 use std::{
     sync::{
         Arc,
@@ -23,7 +23,8 @@ enum Completed {
 }
 struct Pending {
     automatic: bool,
-    downloading: bool,
+    progress: Option<Arc<DownloadProgress>>,
+    shown: (u64, usize),
     cancelled: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<Completed, String>>,
 }
@@ -41,7 +42,12 @@ pub struct State {
     pending: Option<Pending>,
     remind_at: Option<Instant>,
     pub release: Option<Release>,
-    pub ready: Option<Installer>,
+    pub ready: Option<Arc<Installer>>,
+    pub rolled_back: bool,
+    #[cfg(target_os = "macos")]
+    pub preparing: bool,
+    #[cfg(windows)]
+    pub approved_terminals: Vec<(usize, usize)>,
     #[cfg(windows)]
     wizard: Option<super::setup::Wizard>,
     pub error: Option<String>,
@@ -57,6 +63,12 @@ impl State {
             remind_at: None,
             release: None,
             ready: None,
+            rolled_back: std::env::args_os().nth(1).as_deref()
+                == Some(std::ffi::OsStr::new("--filepace-update-rollback")),
+            #[cfg(target_os = "macos")]
+            preparing: false,
+            #[cfg(windows)]
+            approved_terminals: vec![],
             #[cfg(windows)]
             wizard: None,
             error: None,
@@ -67,12 +79,18 @@ impl State {
         self.pending.is_some()
     }
     pub fn downloading(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.downloading)
+        self.progress().is_some()
+    }
+    pub fn progress(&self) -> Option<(u64, usize)> {
+        let job = self.pending.as_ref()?;
+        job.progress.as_ref().map(|_| job.shown)
     }
     pub fn installing(&self) -> bool {
         #[cfg(windows)]
         return self.wizard.is_some();
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        return self.preparing;
+        #[cfg(not(any(windows, target_os = "macos")))]
         false
     }
 
@@ -81,7 +99,7 @@ impl State {
         if self.installing() {
             return Ok(());
         }
-        let Some(installer) = self.ready.as_mut() else {
+        let Some(installer) = self.ready.as_mut().and_then(Arc::get_mut) else {
             return Err("请重新下载更新。".into());
         };
         self.error = None;
@@ -92,21 +110,37 @@ impl State {
         let wizard = super::setup::Wizard::open(&installer.path)?;
         // The installer may still be extracting when Filepace exits. A cancelled
         // wizard restores automatic cleanup and retains the verified retry.
-        installer.dir.disable_cleanup(true);
+        installer.keep_for_setup(true);
         self.wizard = Some(wizard);
         self.pending = None;
         Ok(())
     }
 
     pub fn reminder(&self) -> Option<&str> {
-        if self.installing() {
+        if self.rolled_back || self.installing() {
             return None;
         }
         self.ready
             .as_ref()
             .filter(|_| self.remind_at.is_none())
-            .map(Installer::version)
+            .map(|i| i.version())
     }
+    #[cfg(feature = "ui-smoke")]
+    pub fn simulate_ready(&mut self) {
+        self.release = Some(Release {
+            version: "test".into(),
+            notes: "支持安装并重启，更新后恢复工作区。".into(),
+            name: "fixture".into(),
+            size: 100,
+            signed: true,
+        });
+        self.complete(
+            Ok(Completed::Downloaded(Installer::smoke_fixture())),
+            Instant::now(),
+            false,
+        );
+    }
+
     pub fn later(&mut self) {
         self.remind_at = Some(Instant::now() + REMINDER);
     }
@@ -120,7 +154,7 @@ impl State {
         if self
             .pending
             .as_ref()
-            .is_some_and(|p| p.automatic && (!check || (p.downloading && !download)))
+            .is_some_and(|p| p.automatic && (!check || (p.progress.is_some() && !download)))
         {
             self.cancel();
         }
@@ -157,9 +191,13 @@ impl State {
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let (tx, result) = mpsc::channel();
+        let progress = release
+            .as_ref()
+            .map(|_| Arc::new(DownloadProgress::default()));
         self.pending = Some(Pending {
             automatic,
-            downloading: release.is_some(),
+            progress: progress.clone(),
+            shown: (0, 0),
             cancelled: cancelled.clone(),
             result,
         });
@@ -168,7 +206,9 @@ impl State {
             .spawn(async move {
                 let result = match release {
                     None => check_cancellable(&cancelled).map(Completed::Checked),
-                    Some(r) => r.download(&cancelled).map(Completed::Downloaded),
+                    Some(r) => r
+                        .download(&cancelled, progress.as_ref().unwrap())
+                        .map(Completed::Downloaded),
                 };
                 let _ = tx.send(result);
             })
@@ -188,7 +228,7 @@ impl State {
                 return false;
             }
             Ok(Completed::Checked(release)) => {
-                if self.ready.as_ref().map(Installer::version)
+                if self.ready.as_ref().map(|i| i.version())
                     != release.as_ref().map(|r| r.version.as_str())
                 {
                     self.ready = None;
@@ -204,7 +244,7 @@ impl State {
                 }
             }
             Ok(Completed::Downloaded(installer)) => {
-                self.ready = Some(installer);
+                self.ready = Some(Arc::new(installer));
                 self.remind_at = None;
             }
         }
@@ -220,23 +260,39 @@ impl State {
                 return false;
             };
             self.wizard = None;
-            if let Some(installer) = &mut self.ready {
-                installer.dir.disable_cleanup(false);
+            self.approved_terminals.clear();
+            if let Some(installer) = self.ready.as_mut().and_then(Arc::get_mut) {
+                installer.keep_for_setup(false);
             }
             self.error = Some(message);
             self.later();
             self.schedule(now, false);
             return true;
         }
+        if self.installing() {
+            return false;
+        }
         let automatic = self.enabled && check;
         let remind = self.remind_at.is_some_and(|t| now >= t);
         if remind {
             self.remind_at = None;
         }
-        if let Some(job) = &self.pending {
+        if let Some(job) = &mut self.pending {
             let result = match job.result.try_recv() {
                 Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => return remind,
+                Err(mpsc::TryRecvError::Empty) => {
+                    if let Some(progress) = &job.progress {
+                        let current = (
+                            progress.downloaded.load(Ordering::Relaxed),
+                            progress.retry.load(Ordering::Relaxed),
+                        );
+                        if job.shown != current {
+                            job.shown = current;
+                            return true;
+                        }
+                    }
+                    return remind;
+                }
                 Err(mpsc::TryRecvError::Disconnected) => Err("更新任务中断，请重试".into()),
             };
             self.pending = None;
@@ -261,6 +317,7 @@ mod tests {
         Completed::Checked(Some(Release {
             version: version.into(),
             name: "fixture".into(),
+            notes: String::new(),
             size: 123,
             signed,
         }))
@@ -312,7 +369,8 @@ mod tests {
             let cancelled = Arc::new(AtomicBool::new(false));
             state.pending = Some(Pending {
                 automatic,
-                downloading: true,
+                progress: Some(Default::default()),
+                shown: (0, 0),
                 cancelled: cancelled.clone(),
                 result,
             });

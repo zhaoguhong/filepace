@@ -20,7 +20,7 @@ Filepace is a dual-pane file manager for macOS and Windows. Browse photos on the
 | [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_x64.dmg) | 18.7 MB | For Intel Macs with macOS 12 or later and a Metal-capable GPU. |
 | [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_x64-setup.exe) | 9.9 MB | For 64-bit Windows. Requires Direct3D 11. |
 
-**Mac** Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. For a smaller download, check the chip or processor under Apple menu → About This Mac. The Intel build has been tested under Rosetta. Testing on Intel hardware is still pending. In-app updates use the smaller build for the running architecture. Download Universal manually to keep both architectures.
+**Mac** Open the DMG and drag Filepace into Applications. The app is signed ad hoc and lacks Apple notarization. Gatekeeper may warn you. For a smaller download, check the chip or processor under Apple menu → About This Mac. The Intel build has been tested under Rosetta. Testing on Intel hardware is still pending. To keep both architectures when upgrading from 0.27.1, download Universal manually once. Versions with Install and restart preserve Universal automatically.
 
 **Windows** Run the installer for the current user. The installer is unsigned and may trigger a SmartScreen warning. [Install and uninstall](docs/windows-installation.md)
 

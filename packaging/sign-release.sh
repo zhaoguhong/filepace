@@ -5,9 +5,11 @@ version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 bundle=$1
 win="Filepace_${version}_x64-setup.exe"
-# The native updater requests the smaller installer for its running architecture.
-updates=("Filepace_${version}_aarch64.dmg" "Filepace_${version}_x64.dmg" "$win")
-installers=("${updates[@]}" "Filepace_${version}_universal.dmg")
+# The native updater preserves the installed bundle's architecture.
+installers=("Filepace_${version}_aarch64.dmg" "Filepace_${version}_x64.dmg" "$win" "Filepace_${version}_universal.dmg")
+for arch in aarch64 x64 universal; do
+    installers+=("Filepace_${version}_${arch}.app.zip")
+done
 archive=Filepace.app.tar.gz
 public=$(cat packaging/update.pub)
 umask 077
@@ -29,8 +31,8 @@ mkdir "$bundle/updates"
 for name in "${installers[@]}"; do
     mv "$bundle/$name.sig" "$bundle/updates/"
 done
-python3 - "$version" "$temp" "$bundle/updates" "${updates[@]}" <<'PY'
-import base64, json, pathlib, sys
+python3 - "$version" "$temp" "$bundle/updates" "${installers[@]}" <<'PY'
+import base64, json, os, pathlib, sys
 version, private, output, *installers = sys.argv[1:]
 release = f'https://github.com/zhaoguhong/filepace/releases/download/v{version}'
 # Mirror only the fields validated by the native release selector.
@@ -40,8 +42,14 @@ for name in installers:
     for path in (folder.parent / name, folder / (name + '.sig')):
         assets.append(dict(name=path.name, size=path.stat().st_size, state='uploaded',
                            browser_download_url=f'{release}/{path.name}'))
-native = dict(tag_name=f'v{version}', draft=False, prerelease=False, assets=assets)
-(folder / 'native-latest.json').write_text(json.dumps(native, indent=2) + '\n')
+notes = os.environ.get('FILEPACE_RELEASE_NOTES', '').strip()
+notes_path = pathlib.Path('docs/updates') / f'{version}.txt'
+if not notes and notes_path.is_file():
+    notes = notes_path.read_text(encoding='utf-8').strip()
+if len(notes) > 4096:
+    raise SystemExit('Update notes exceed 4096 characters')
+native = dict(tag_name=f'v{version}', draft=False, prerelease=False, assets=assets, notes=notes)
+(folder / 'native-latest.json').write_text(json.dumps(native, ensure_ascii=False, indent=2) + '\n')
 platforms = {}
 for target, name in [('darwin-aarch64','Filepace.app.tar.gz'),('windows-x86_64', f'Filepace_{version}_x64-setup.exe')]:
     sig = base64.b64encode((pathlib.Path(private) / (name + '.sig')).read_bytes()).decode()

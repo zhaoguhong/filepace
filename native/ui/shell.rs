@@ -891,6 +891,33 @@ impl Render for Files {
                         ))),
                 )
             });
+        let rolled_back = self.shared.borrow().update.rolled_back;
+        let work = work.when(rolled_back, |el| {
+            el.child(
+                row()
+                    .px_3()
+                    .gap_2()
+                    .h(px(38.))
+                    .flex_shrink_0()
+                    .bg(p.selected)
+                    .child(icon("info", 16., p.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child("更新未完成，已恢复原版本和工作区。"),
+                    )
+                    .child(
+                        glyph("dismiss-rollback", "x", "关闭", p).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.shared.borrow_mut().update.rolled_back = false;
+                                cx.refresh_windows();
+                            },
+                        )),
+                    ),
+            )
+        });
         let reminder = self.shared.borrow().update.reminder().map(str::to_owned);
         let work = work.when_some(
             reminder.filter(|_| matches!(self.panel, Panel::None)),

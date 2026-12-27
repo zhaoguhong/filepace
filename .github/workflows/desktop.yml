@@ -21,6 +21,10 @@ on:
         description: Run Mac checks and packaging on an Intel Mac when ARM runners are busy
         type: boolean
         default: false
+      release_notes:
+        description: Short plain text for the signed in-app update (defaults to docs/updates/<version>.txt)
+        type: string
+        required: false
       sign_updates:
         description: Sign stable updates from main after testing both platforms
         type: boolean
@@ -214,6 +218,9 @@ jobs:
           intel="$target/x86_64-apple-darwin"
           CARGO_TARGET_DIR="$intel" bash packaging/macos.sh
           mv "$intel"/release/bundle/Filepace_*_x64.dmg "$target/release/bundle/"
+          for archive in "$intel"/release/bundle/Filepace_*_x64.app.zip; do
+            if [[ -f "$archive" ]]; then mv "$archive" "$target/release/bundle/"; fi
+          done
       - name: Combine and verify the Universal Mac app and DMG
         if: runner.os == 'macOS' && steps.installers.outputs.build == 'true'
         working-directory: ${{ steps.source.outputs.root || '.' }}
@@ -227,6 +234,9 @@ jobs:
           bundle="$universal/release/bundle"
           lipo "$bundle/Filepace.app/Contents/MacOS/filepace" -verify_arch arm64 x86_64
           mv "$bundle"/Filepace_*_universal.dmg "$target/release/bundle/"
+          for archive in "$bundle"/Filepace_*_universal.app.zip; do
+            if [[ -f "$archive" ]]; then mv "$archive" "$target/release/bundle/"; fi
+          done
       - name: Package the current-user Windows installer
         if: runner.os == 'Windows' && steps.installers.outputs.build == 'true'
         shell: powershell
@@ -237,7 +247,7 @@ jobs:
           }
           ./packaging/windows.ps1
       - name: Verify install, native launch and uninstall as a standard user
-        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.upload_installers
+        if: runner.os == 'Windows' && steps.installers.outputs.build == 'true' && github.event_name != 'pull_request'
         shell: powershell
         run: |
           $installers = @(Get-ChildItem target/release/bundle -File -Filter 'Filepace_*_x64-setup.exe')
@@ -256,6 +266,7 @@ jobs:
           if-no-files-found: error
           path: |
             target/release/bundle/*.dmg
+            target/release/bundle/*.app.zip
             target/release/bundle/*-setup.exe
             target/release/bundle/Filepace.app.tar.gz
 
@@ -280,6 +291,7 @@ jobs:
       - name: Sign and verify native and Tauri downloads
         run: bash packaging/sign-release.sh bundle
         env:
+          FILEPACE_RELEASE_NOTES: ${{ inputs.release_notes }}
           FILEPACE_UPDATE_SIGNING_KEY: ${{ secrets.FILEPACE_UPDATE_SIGNING_KEY }}
       - uses: actions/upload-artifact@v7
         with:

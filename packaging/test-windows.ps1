@@ -8,6 +8,19 @@ $staging = Join-Path $env:PUBLIC $name
 $null = New-Item -ItemType Directory $staging
 $stable = (Split-Path $Installer -Leaf) -match '^Filepace_\d+\.\d+\.\d+_x64-setup.exe$'
 if ($stable) {
+    # A real PE that exits before the ready signal. Build a separate fixture
+    # instead of adding a failure switch to the shipping app or installer.
+    $brokenApp = Join-Path $staging 'exit-early.exe'
+    $brokenSetup = Join-Path $staging 'rollback.exe'
+    Add-Type -OutputAssembly $brokenApp -OutputType WindowsApplication -TypeDefinition @"
+public static class ExitEarly {
+    public static int Main() { return 42; }
+}
+"@
+    $compiler = Get-Command makensis.exe -ErrorAction SilentlyContinue
+    $makensis = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe' }
+    & $makensis /INPUTCHARSET UTF8 /V2 /WX /DSTABLE /DVERSION=99.0.0 /DNUMERIC=99.0.0.0 "/DAPP=$brokenApp" "/DOUTPUT=$brokenSetup" "$PSScriptRoot\windows.nsi"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not package the startup failure fixture' }
     foreach ($version in @('0.14.0','0.20.0-rc.2')) {
         $expected = if ($version -eq '0.14.0') {
             '51ddb77b61683ca98a88d64ef9a82875ad847ed42cd0215cd9ee552963e5d1ff'
@@ -272,6 +285,34 @@ try {
         if (!$app -or $app.MainWindowHandle -eq 0) { throw 'Interactive update did not reopen Filepace' }
         $null = $app.Handle
         $null = Wait-FilepaceFolder $opened
+        $wrongCaller = Start-Process (Join-Path $PSScriptRoot 'setup.exe') -ArgumentList "/S /UPDATE /PASSIVE=$PID" -PassThru
+        if (!$wrongCaller.WaitForExit(30000) -or $wrongCaller.ExitCode -ne 3 -or $app.HasExited) {
+            throw 'A different process was allowed to update this installation'
+        }
+        foreach ($package in 'rollback.exe','setup.exe') {
+            $old = $app
+            $wizard = Start-Process (Join-Path $PSScriptRoot $package) -ArgumentList "/UPDATE /PASSIVE=$($old.Id)" -PassThru
+            $code = if ($package -eq 'rollback.exe') { 7 } else { 0 }
+            if (!$wizard.WaitForExit(100000) -or $wizard.ExitCode -ne $code) {
+                throw "Unexpected passive setup result for $package, expected $code, got $($wizard.ExitCode)"
+            }
+            if (!$old.WaitForExit(5000) -or $old.ExitCode -ne 0) { throw 'Passive setup did not shut down normally' }
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+                Start-Sleep -Milliseconds 250
+                $app = Get-Process -Name filepace -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $executable } | Select-Object -First 1
+            } until (($app -and $app.MainWindowHandle -ne 0) -or (Get-Date) -ge $deadline)
+            if (!$app -or $app.MainWindowHandle -eq 0 -or $app.Id -eq $old.Id) { throw "$package did not restart Filepace" }
+            $null = $app.Handle
+            if (!$app.WaitForInputIdle(15000)) { throw "$package did not restore the workspace" }
+            $null = Wait-FilepaceFolder $opened
+            if ((Get-FileHash $executable).Hash -ne $expected -or
+                (Get-ItemProperty $reg).DisplayVersion -ne $registration.DisplayVersion -or
+                (Get-ChildItem -LiteralPath $appFolder -Filter '*.previous')) {
+                throw "$package did not commit or restore the correct executable and registration"
+            }
+            Write-Host "Verified passive $package result $code, relaunch and session $opened"
+        }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Updated window did not close cleanly' }
         if ((Get-FileHash $executable).Hash -ne $expected) { throw 'Unexpected updated executable' }
         Write-Host 'Verified interactive update confirmation, cancellation, normal exit and relaunch.'

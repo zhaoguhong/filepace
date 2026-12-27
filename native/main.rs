@@ -40,6 +40,8 @@ struct Desktop {
     #[cfg(windows)]
     setup_request: Option<updates::setup::SetupRequest>,
     sessions: BTreeMap<usize, SavedWindow>,
+    // Protect the last known-good session until every restored window opens.
+    restoring: std::collections::BTreeSet<usize>,
     pending_changes: BTreeMap<usize, Vec<Arc<browser::Changes>>>,
     // Progress is global. Only interrupt the window that queued a task.
     task_windows: BTreeMap<String, usize>,
@@ -79,7 +81,15 @@ impl Desktop {
         if windows.is_empty() {
             windows.push(one_window(dirs::home_dir().ok_or("未找到主目录")?));
         }
+        let updating = std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg.to_string_lossy().starts_with("--filepace-update="));
         Ok(Self {
+            restoring: if updating {
+                (0..windows.len()).collect()
+            } else {
+                Default::default()
+            },
             next_id: windows.len(),
             sessions: windows.into_iter().enumerate().collect(),
             pending_changes: Default::default(),
@@ -144,7 +154,7 @@ impl Desktop {
             changed = self.flush_error.is_some() || result.is_err();
             self.flush_error = result.err();
         }
-        if self.writer.ready() {
+        if self.restoring.is_empty() && self.writer.ready() {
             self.snapshot_windows();
             if let Err(error) = self.writer.start(self.dir.clone(), self.profile.clone()) {
                 self.flush_error = Some(error);
@@ -160,6 +170,10 @@ impl Desktop {
     }
 
     fn flush_snapshot(&mut self) {
+        if !self.restoring.is_empty() {
+            self.flush_error = Some("正在恢复工作区，请稍后重试".to_owned());
+            return;
+        }
         self.flush_error = self.writer.flush(&self.dir, &self.profile).err();
         if let Some(error) = &self.flush_error {
             eprintln!("保存工作区失败：{error}");
@@ -247,6 +261,10 @@ fn quit_now(app: &Shared, cx: &mut App) {
 }
 
 fn main() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if let Some(result) = updates::macos::run_helper() {
+        return result;
+    }
     #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--list-windows-trash")) {
         return filepace_engine::write_trash_listing().map_err(|e| e.to_string());
@@ -336,6 +354,30 @@ fn main() -> Result<(), String> {
 #[cfg(test)]
 mod exit_tests {
     use super::*;
+
+    #[test]
+    fn incomplete_update_startup_never_overwrites_the_saved_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut first = one_window(temp.path().to_owned());
+        first.right = Some(first.left.clone());
+        first.focused_right = true;
+        first.split_ratio = 0.64;
+        let second = one_window(temp.path().join("offline"));
+        let mut saved = Profile::default();
+        saved.windows.extend([first, second]);
+        saved.save(temp.path()).unwrap();
+        let path = temp.path().join("profile-v1.json");
+        let original = std::fs::read(&path).unwrap();
+        let mut desktop = Desktop::load(temp.path().to_owned()).unwrap();
+        desktop.restoring = desktop.sessions.keys().copied().collect();
+        desktop.restoring.remove(&0);
+        desktop.sessions.get_mut(&0).unwrap().right = None;
+        assert!(desktop.prepare_exit().is_err());
+        assert_eq!(std::fs::read(path).unwrap(), original);
+        drop(desktop);
+        let reopened = Profile::load(temp.path()).unwrap();
+        assert_eq!(reopened.windows, saved.windows);
+    }
 
     #[test]
     fn failed_save_keeps_windows_and_engine_open_and_retry_flushes_latest_settings() {

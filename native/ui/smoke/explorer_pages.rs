@@ -203,15 +203,19 @@ pub(super) async fn check(
         v.read_with(cx, |f, _| f.shared.borrow().profile.favorites.len()),
         2
     );
-    #[cfg(windows)]
     {
         handle
             .update(cx, |_, w, cx| {
                 v.update(cx, |f, cx| {
-                    f.shared.borrow_mut().update.ready =
-                        Some(crate::updates::Installer::smoke_fixture());
+                    f.shared.borrow_mut().update.simulate_ready();
                     cx.notify();
                 });
+                draw(w, cx);
+                w.click("update-details", cx);
+                draw(w, cx);
+                assert!(w.try_find("install-update").is_some());
+                capture("update-details.png", w, cx);
+                key("escape", w, cx);
                 draw(w, cx);
                 w.click("update-now", cx);
             })
@@ -228,6 +232,7 @@ pub(super) async fn check(
                 assert!(v.read(cx).shared.borrow().update.ready.is_some());
                 assert_eq!(v.read(cx).browser.tab(0).path, docs);
                 key("escape", w, cx);
+                v.read(cx).shared.borrow_mut().update = crate::updates::State::new();
             })
             .unwrap();
         eprintln!("Filepace update launch failure retained the window and verified download");

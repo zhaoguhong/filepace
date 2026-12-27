@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sign a final native DMG or NSIS installer, offline. Use the original Filepace
+# Sign a final app archive, DMG or NSIS installer, offline. Use the original Filepace
 # update key in minisign's secret-key file format. Keep it outside the checkout.
 # Usage: bash packaging/sign-update.sh /secure/filepace.key Filepace_0.20.0_aarch64.dmg
 # Attach both the exact input file and its .sig sidecar to a regular vX.Y.Z
@@ -12,7 +12,7 @@ fi
 key=$1
 installer=$2
 name=${installer##*/}
-if [[ ! "$name" =~ ^Filepace_([0-9]+\.[0-9]+\.[0-9]+)_((aarch64|x64|universal)\.dmg|x64-setup\.exe)$ ]]; then
+if [[ ! "$name" =~ ^Filepace_([0-9]+\.[0-9]+\.[0-9]+)_((aarch64|x64|universal)\.(dmg|app\.zip)|x64-setup\.exe)$ ]]; then
     echo "Expected a final native Filepace installer with a stable version" >&2
     exit 2
 fi

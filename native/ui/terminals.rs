@@ -107,6 +107,30 @@ pub(super) enum End {
     Quit,
 }
 
+// Identify sessions across windows so a terminal opened while the installer
+// is staging cannot inherit consent given for another one.
+pub(super) fn running_sessions(cx: &App) -> Vec<(usize, usize)> {
+    let mut sessions = Vec::new();
+    for handle in cx.windows() {
+        if let Some(files) = handle
+            .downcast::<gpui::base::Root>()
+            .and_then(|w| w.read(cx).ok())
+            .and_then(|root| root.view().clone().downcast::<Files>().ok())
+        {
+            let files = files.read(cx);
+            sessions.extend(
+                files
+                    .terminals
+                    .tabs
+                    .iter()
+                    .filter(|t| t.running(cx))
+                    .map(|t| (files.id, t.id)),
+            );
+        }
+    }
+    sessions
+}
+
 // Called after key dispatch, once even the originating window can be read.
 // A hidden dock or a session in a second window also needs protection.
 pub(super) fn running_owner(cx: &App) -> Option<(gpui::AnyWindowHandle, Entity<Files>)> {

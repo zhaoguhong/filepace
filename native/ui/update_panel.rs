@@ -8,6 +8,8 @@ impl Files {
         self.dismiss(w, cx);
         self.panel = Panel::Updates {
             confirm_terminals: None,
+            #[cfg(target_os = "macos")]
+            preparing: false,
             error: None,
         };
         self.dialog_focus.focus(w, cx);
@@ -108,10 +110,18 @@ impl Files {
             .gap_2()
             .bg(p.selected)
             .child(icon("download", 16., p.accent))
-            .child(div().flex_1().min_w_0().truncate().child(format!(
-                "Filepace {version} 已就绪 · {}",
-                platform_label("更新将保存工作区并退出", "在安装窗口确认后退出")
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("Filepace {version} 已就绪 · 更新后会恢复工作区")),
+            )
+            .child(
+                style::button("update-details", "", "更新内容", p)
+                    .test_support()
+                    .on_click(cx.listener(|this, _, w, cx| this.show_updates(w, cx))),
+            )
             .child(
                 style::button("remind-later", "", "稍后提醒", p)
                     .test_support()
@@ -121,7 +131,7 @@ impl Files {
                     })),
             )
             .child(
-                style::button("update-now", "", "立即更新", p)
+                style::button("update-now", "", "安装并重启", p)
                     .test_support()
                     .bg(p.surface)
                     .text_color(p.accent)
@@ -141,6 +151,7 @@ impl Files {
         let Panel::Updates {
             confirm_terminals,
             error,
+            ..
         } = &self.panel
         else {
             unreachable!()
@@ -155,25 +166,50 @@ impl Files {
         if let Some(error) = error {
             body = body.child(div().text_color(p.danger).child(error.clone()));
         }
+        if let Some(release) = &state.release
+            && !release.notes.is_empty()
+            && !state.installing()
+        {
+            body = body.child(
+                col()
+                    .gap_1()
+                    .rounded_md()
+                    .bg(p.sidebar)
+                    .p_3()
+                    .child(format!("{} 更新内容", release.version))
+                    .child(div().text_sm().child(release.notes.clone())),
+            );
+        }
         if let Some(installer) = &state.ready {
             let version = installer.version().to_owned();
             if state.installing() {
-                return body.child(format!("正在等待 Filepace {version} 安装程序。"))
-                    .child("请在安装窗口中确认更新。若没有看到窗口，请按 Alt+Tab 切换，或检查任务栏中的 Windows 安全提示。")
-                    .child(div().text_sm().text_color(p.muted).child("确认后将保存工作区并退出。取消安装可继续使用当前版本。"))
-                    .child(row().justify_end().child(button("hide-setup", "", "返回文件列表", p)
-                        .on_click(cx.listener(|this, _, w, cx| this.cancel_overlay(w, cx)))));
+                return body
+                    .child(format!("正在准备安装 Filepace {version}…"))
+                    .child(platform_label(
+                        "正在核对应用和安装位置。准备完成后将保存工作区并重启。",
+                        "安装完成后 Filepace 会自动重启。如果 Windows 显示安全提示，请先处理提示。",
+                    ))
+                    .child(
+                        row().justify_end().child(
+                            button(
+                                "hide-setup",
+                                "",
+                                platform_label("取消安装", "返回文件列表"),
+                                p,
+                            )
+                            .on_click(cx.listener(|this, _, w, cx| this.cancel_overlay(w, cx))),
+                        ),
+                    );
             }
-            #[cfg(windows)]
-            {
-                if let Some(reason) = &state.error {
-                    body = body.child(div().text_color(p.danger).child(reason.clone()));
-                }
+            if let Some(reason) = &state.error {
+                body = body.child(div().text_color(p.danger).child(reason.clone()));
+            }
+            if error.is_some() || state.error.is_some() {
                 body = body.child(
                     button(
                         "open-installer-folder",
                         "folder-open",
-                        "打开安装包文件夹",
+                        platform_label("手动安装", "打开安装包文件夹"),
                         p,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -183,7 +219,7 @@ impl Files {
                             .update
                             .ready
                             .as_ref()
-                            .map(updates::Installer::open_folder);
+                            .map(|i| i.manual_download());
                         if let Some(Err(reason)) = result
                             && let Panel::Updates { error, .. } = &mut this.panel
                         {
@@ -193,13 +229,12 @@ impl Files {
                     })),
                 );
             }
-            let confirm = confirm_terminals.as_ref() == Some(&version);
-            body = body.child(format!("Filepace {version} 已就绪，安装包已通过签名校验。"))
-                .child(if cfg!(windows) {
-                    "请在安装窗口中确认更新。Filepace 会保存工作区并退出，安装完成后自动重启。"
-                } else {
-                    "Filepace 将保存工作区并退出。请在打开的磁盘映像中将 Filepace 拖到“应用程序”文件夹。"
-                });
+            let confirm = confirm_terminals
+                .as_ref()
+                .is_some_and(|(v, _)| *v == version);
+            body = body
+                .child(format!("Filepace {version} 已就绪，安装包已通过签名校验。"))
+                .child("安装前会保存所有窗口，重启后自动恢复标签页和分栏。");
             if confirm {
                 body = body.child(
                     div()
@@ -240,9 +275,9 @@ impl Files {
                                 "install-update",
                                 "",
                                 if confirm {
-                                    platform_label("结束终端并安装", "继续打开安装程序")
+                                    "结束终端并安装"
                                 } else {
-                                    "立即更新"
+                                    "安装并重启"
                                 },
                                 p,
                             )
@@ -256,12 +291,32 @@ impl Files {
             );
         }
         if state.busy() {
-            let label = if state.downloading() {
+            let label = if let Some((done, retry)) = state.progress() {
                 let release = state.release.as_ref().unwrap();
+                let total = release.size();
+                let fraction = (done as f32 / total.max(1) as f32).min(1.);
+                body = body.child(
+                    div().h(px(6.)).w_full().rounded_full().bg(p.sidebar).child(
+                        div()
+                            .w(gpui::relative(fraction))
+                            .rounded_full()
+                            .h_full()
+                            .bg(p.accent),
+                    ),
+                );
+                let phase = if done >= total {
+                    "正在验证签名".to_owned()
+                } else if retry > 0 {
+                    format!("第 {retry} 次重试")
+                } else {
+                    "正在下载".to_owned()
+                };
                 format!(
-                    "正在后台下载并验证 Filepace {}（{}）…",
+                    "{phase} · Filepace {} · {} / {}（{}%）",
                     release.version,
-                    display_size(release.size())
+                    display_size(done),
+                    display_size(total),
+                    done.saturating_mul(100) / total.max(1)
                 )
             } else {
                 "正在检查更新…".into()
@@ -349,57 +404,114 @@ impl Files {
         let view = cx.weak_entity();
         let app: &mut App = cx;
         app.defer(move |cx| {
-            let running = terminals::running_owner(cx).is_some();
+            let running = terminals::running_sessions(cx);
             let _ = view.update(cx, |this, cx| this.finish_update(version, running, cx));
         });
     }
 
-    fn finish_update(&mut self, version: String, running: bool, cx: &mut Context<Self>) {
+    fn finish_update(
+        &mut self,
+        version: String,
+        running: Vec<(usize, usize)>,
+        cx: &mut Context<Self>,
+    ) {
         let Panel::Updates {
             confirm_terminals,
             error,
+            ..
         } = &mut self.panel
         else {
             return;
         };
         let mut desktop = self.shared.borrow_mut();
-        if desktop
-            .update
-            .ready
-            .as_ref()
-            .map(updates::Installer::version)
-            != Some(&version)
+        if desktop.update.installing()
+            || desktop.update.ready.as_ref().map(|i| i.version()) != Some(version.as_str())
         {
             return;
         }
-        if running && confirm_terminals.as_ref() != Some(&version) {
-            *confirm_terminals = Some(version);
+        let approved = confirm_terminals
+            .take()
+            .filter(|(v, _)| *v == version)
+            .map(|(_, ids)| ids)
+            .unwrap_or_default();
+        if running.iter().any(|id| !approved.contains(id)) {
+            *confirm_terminals = Some((version, running));
             cx.notify();
             return;
         }
-        *confirm_terminals = None;
-        if let Err(reason) = desktop.prepare_exit() {
-            *error = Some(reason);
+        *error = desktop.prepare_exit().err();
+        if error.is_some() {
             cx.notify();
             return;
         }
+        desktop.update.error = None;
         #[cfg(windows)]
         {
-            // The installer requests shutdown only after confirmation. That
-            // path rechecks tasks, terminals and saves all windows again.
             *error = desktop.update.launch_setup().err();
+            if error.is_none() {
+                desktop.update.approved_terminals = running;
+            }
             cx.refresh_windows();
         }
-        #[cfg(not(windows))]
-        match self
-            .engine
-            .close_with(|| desktop.update.ready.take().unwrap().launch())
+        #[cfg(target_os = "macos")]
         {
-            Err(reason) => {
-                *error = Some(reason);
-                cx.refresh_windows();
+            let installer = desktop.update.ready.clone().unwrap();
+            desktop.update.preparing = true;
+            desktop.update.cancel();
+            if let Panel::Updates { preparing, .. } = &mut self.panel {
+                *preparing = true;
             }
-            Ok(()) => cx.quit(),
+            let shared = self.shared.clone();
+            let task = cx.background_executor().spawn(async move {
+                let result = updates::macos::prepare(&installer);
+                let valid = result.is_ok() || installer.still_valid();
+                (result, valid)
+            });
+            cx.refresh_windows();
+            cx.spawn(async move |this, cx| {
+                let (prepared, valid) = task.await;
+                {
+                    let mut desktop = shared.borrow_mut();
+                    desktop.update.preparing = false;
+                    if !valid {
+                        desktop.update.ready = None;
+                        desktop.update.error =
+                            Some("安装包已经变化，请重新下载并验证签名。".into());
+                    }
+                }
+                cx.update(|cx| {
+                    cx.refresh_windows();
+                    let current = terminals::running_sessions(cx);
+                    let _ = this.update(cx, |view, cx| {
+                        // Closing or replacing the panel during staging cancels the handoff.
+                        let Panel::Updates {
+                            preparing,
+                            confirm_terminals,
+                            error,
+                        } = &mut view.panel
+                        else {
+                            return;
+                        };
+                        if !std::mem::take(preparing) || !valid {
+                            return;
+                        }
+                        if current.iter().any(|id| !running.contains(id)) {
+                            *confirm_terminals = Some((version, current));
+                            return;
+                        }
+                        let mut desktop = shared.borrow_mut();
+                        let result = prepared.and_then(|staged| {
+                            desktop.prepare_exit()?;
+                            desktop.engine.close_with(|| staged.launch())
+                        });
+                        match result {
+                            Ok(()) => cx.quit(),
+                            Err(reason) => *error = Some(reason),
+                        }
+                    });
+                });
+            })
+            .detach();
         }
     }
 }
