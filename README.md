@@ -11,14 +11,14 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 ## 安装与升级
 
-[**Filepace 0.27.1**](https://github.com/zhaoguhong/filepace/releases/tag/v0.27.1) 修复了内置终端反向拖选时漏掉首尾字符的问题。在 Windows 上，选中文字后按 **Ctrl+C** 复制，按 **Ctrl+V** 粘贴。没有选中文字时，**Ctrl+C** 仍会中断命令。
+[**Filepace 0.28.0**](https://github.com/zhaoguhong/filepace/releases/tag/v0.28.0) 支持「安装并重启」。从这个版本升级到后续正式版时，Mac 不用再拖动应用，Windows 不用重复确认。重启后，Filepace 会恢复原来的窗口、标签页和分栏。
 
 | 下载 | 大小 | 适用设备 |
 | --- | ---: | --- |
-| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_universal.dmg) | 33.6 MB | Apple 芯片和 Intel 处理器均可使用。不确定选哪个时，下载这个版本。 |
-| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_aarch64.dmg) | 17.4 MB | 适用于搭载 Apple 芯片的 Mac，例如 M 系列。 |
-| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_x64.dmg) | 18.7 MB | 适用于搭载 Intel 处理器的 Mac，需 macOS 12 或更高版本和支持 Metal 的显卡。 |
-| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/Filepace_0.27.1_x64-setup.exe) | 9.9 MB | 适用于 64 位 Windows，需要 Direct3D 11。 |
+| [macOS Universal](https://github.com/zhaoguhong/filepace/releases/download/v0.28.0/Filepace_0.28.0_universal.dmg) | 33.9 MB | Apple 芯片和 Intel 处理器均可使用。不确定选哪个时，下载这个版本。 |
+| [macOS Apple Silicon](https://github.com/zhaoguhong/filepace/releases/download/v0.28.0/Filepace_0.28.0_aarch64.dmg) | 17.7 MB | 适用于搭载 Apple 芯片的 Mac，例如 M 系列。 |
+| [macOS Intel](https://github.com/zhaoguhong/filepace/releases/download/v0.28.0/Filepace_0.28.0_x64.dmg) | 18.7 MB | 适用于搭载 Intel 处理器的 Mac，需 macOS 12 或更高版本和支持 Metal 的显卡。 |
+| [Windows x64](https://github.com/zhaoguhong/filepace/releases/download/v0.28.0/Filepace_0.28.0_x64-setup.exe) | 9.9 MB | 适用于 64 位 Windows，需要 Direct3D 11。 |
 
 **Mac**　打开 DMG，将 Filepace 拖入「应用程序」。应用使用本地签名，未经 Apple 公证，系统可能提示无法验证开发者。想下载更小的安装包，可以在苹果菜单 →「关于本机」中查看芯片或处理器。Intel 版已通过 Rosetta 测试，尚未在 Intel Mac 上实测。使用 0.27.1 的通用版时，首次升级请手动下载 macOS Universal。支持「安装并重启」的版本会保留通用版。
 
@@ -28,7 +28,7 @@ Filepace 是一款适用于 macOS 和 Windows 的双栏文件管理器。你可�
 
 **自动更新**　从 0.24.0 起，Filepace 默认在后台下载并[校验更新](docs/guide.md#检查更新)，准备好后再提醒你安装。可在「设置 → 更新与关于」关闭后台下载。
 
-手动安装前，请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/download/v0.27.1/SHA256SUMS.txt)，并等文件任务完成。Mac 上请先退出 Filepace。Windows 安装程序会请求正在运行的 Filepace 正常退出。若旧版开着多个窗口，请按 **Ctrl+Q** 保存工作区并退出，然后点「重试」。
+手动安装前，请核对 [SHA-256 校验值](https://github.com/zhaoguhong/filepace/releases/download/v0.28.0/SHA256SUMS.txt)，并等文件任务完成。Mac 上请先退出 Filepace。Windows 安装程序会请求正在运行的 Filepace 正常退出。若旧版开着多个窗口，请按 **Ctrl+Q** 保存工作区并退出，然后点「重试」。
 
 <details>
 <summary>从 0.14.0 或候选版升级</summary>
